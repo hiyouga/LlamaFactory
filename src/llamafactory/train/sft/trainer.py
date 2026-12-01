@@ -221,7 +221,14 @@ class CustomSeq2SeqTrainer(Seq2SeqTrainer):
         except AttributeError:
             input_ids_list = list(input_ids_column)
 
-        decoded_inputs = self.processing_class.batch_decode(input_ids_list, skip_special_tokens=False)
+        flat_input_ids = []
+        for ids in input_ids_list:
+            if len(ids) > 0 and isinstance(ids[0], (list, tuple)):
+                flat_input_ids.append([token for chunk in ids for token in chunk])
+            else:
+                flat_input_ids.append(ids)
+
+        decoded_inputs = self.processing_class.batch_decode(flat_input_ids, skip_special_tokens=False)
         decoded_preds = self.processing_class.batch_decode(preds, skip_special_tokens=skip_special_tokens)
         decoded_labels = self.processing_class.batch_decode(labels, skip_special_tokens=skip_special_tokens)
 
