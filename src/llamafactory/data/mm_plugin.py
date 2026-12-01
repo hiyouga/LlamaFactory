@@ -138,6 +138,22 @@ def _check_video_is_nested_images(video: "VideoInput") -> bool:
     return isinstance(video, list) and all(isinstance(frame, (str, BinaryIO, dict, ImageObject)) for frame in video)
 
 
+def _flatten_transparency(image: "ImageObject") -> "ImageObject":
+    r"""Flatten a transparent image onto a white background before converting to RGB.
+
+    Dropping the alpha channel with ``convert("RGB")`` turns transparent pixels black,
+    which hides black text/lines on transparent chart and diagram images. Composite the
+    original onto a white background so transparent regions become white instead.
+    """
+    if image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info:
+        rgba_image = image.convert("RGBA")
+        background = Image.new("RGB", rgba_image.size, (255, 255, 255))
+        background.paste(rgba_image, mask=rgba_image.getchannel("A"))
+        return background
+
+    return image.convert("RGB")
+
+
 @dataclass
 class MMPluginMixin:
     image_token: str | None
@@ -231,7 +247,7 @@ class MMPluginMixin:
             image = image.resize((width, height))
 
         if image.mode != "RGB":
-            image = image.convert("RGB")
+            image = _flatten_transparency(image)
 
         return image
 
