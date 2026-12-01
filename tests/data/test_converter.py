@@ -62,3 +62,125 @@ def test_sharegpt_converter():
         "_videos": None,
         "_audios": None,
     }
+
+
+def _make_openai_attr() -> DatasetAttr:
+    """Create a DatasetAttr configured for OpenAI-format messages."""
+    attr = DatasetAttr("hf_hub", "test", formatting="openai")
+    attr.messages = "messages"
+    attr.role_tag = "role"
+    attr.content_tag = "content"
+    attr.user_tag = "user"
+    attr.assistant_tag = "assistant"
+    attr.system_tag = "system"
+    attr.observation_tag = "tool"
+    attr.function_tag = "function"
+    return attr
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_openai_converter_default_thinking():
+    """When enable_thinking is True (default), system prompt should not be modified."""
+    dataset_attr = _make_openai_attr()
+    data_args = DataArguments()  # enable_thinking defaults to True
+    example = {
+        "messages": [
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": "Hi there!"},
+        ]
+    }
+    dataset_converter = get_dataset_converter("openai", dataset_attr, data_args)
+    result = dataset_converter(example)
+    assert result["_system"] == "", f"Expected empty system, got: {result['_system']!r}"
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_openai_converter_thinking_disabled():
+    """When enable_thinking is False, 'detailed thinking off' should be injected."""
+    dataset_attr = _make_openai_attr()
+    data_args = DataArguments()
+    data_args.enable_thinking = False
+    example = {
+        "messages": [
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": "Hi there!"},
+        ]
+    }
+    dataset_converter = get_dataset_converter("openai", dataset_attr, data_args)
+    result = dataset_converter(example)
+    assert result["_system"] == "detailed thinking off", (
+        f"Expected 'detailed thinking off', got: {result['_system']!r}"
+    )
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_openai_converter_thinking_disabled_with_existing_system():
+    """When enable_thinking is False and system is set, should append 'detailed thinking off'."""
+    dataset_attr = _make_openai_attr()
+    data_args = DataArguments()
+    data_args.enable_thinking = False
+    example = {
+        "messages": [
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": "Hi there!"},
+        ]
+    }
+    dataset_converter = get_dataset_converter("openai", dataset_attr, data_args)
+    result = dataset_converter(example)
+    assert "detailed thinking off" in result["_system"], (
+        f"Expected 'detailed thinking off' in system, got: {result['_system']!r}"
+    )
+    assert "You are a helpful assistant." in result["_system"]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_openai_converter_thinking_disabled_preserves_existing_directive():
+    """When system already contains 'detailed thinking on/off', should not duplicate."""
+    dataset_attr = _make_openai_attr()
+    data_args = DataArguments()
+    data_args.enable_thinking = False
+    example = {
+        "messages": [
+            {"role": "system", "content": "You are helpful. detailed thinking on"},
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": "Hi there!"},
+        ]
+    }
+    dataset_converter = get_dataset_converter("openai", dataset_attr, data_args)
+    result = dataset_converter(example)
+    assert result["_system"] == "You are helpful. detailed thinking on", f"Got: {result['_system']!r}"
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_openai_converter_thinking_none():
+    """When enable_thinking is None, system prompt should not be modified."""
+    dataset_attr = _make_openai_attr()
+    data_args = DataArguments()
+    data_args.enable_thinking = None
+    example = {
+        "messages": [
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": "Hi there!"},
+        ]
+    }
+    dataset_converter = get_dataset_converter("openai", dataset_attr, data_args)
+    result = dataset_converter(example)
+    assert result["_system"] == "", f"Expected empty system, got: {result['_system']!r}"
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_openai_converter_default_thinking_with_system():
+    """When enable_thinking is True and system is set, should not inject thinking directive."""
+    dataset_attr = _make_openai_attr()
+    data_args = DataArguments()  # enable_thinking defaults to True
+    example = {
+        "messages": [
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": "Hi there!"},
+        ]
+    }
+    dataset_converter = get_dataset_converter("openai", dataset_attr, data_args)
+    result = dataset_converter(example)
+    assert result["_system"] == "You are a helpful assistant.", f"Got: {result['_system']!r}"
