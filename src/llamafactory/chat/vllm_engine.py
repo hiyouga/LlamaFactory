@@ -144,6 +144,7 @@ class VllmEngine(BaseEngine):
         skip_special_tokens: Optional[bool] = input_kwargs.pop("skip_special_tokens", None)
         max_length: Optional[int] = input_kwargs.pop("max_length", None)
         max_new_tokens: Optional[int] = input_kwargs.pop("max_new_tokens", None)
+        min_new_tokens: Optional[int] = input_kwargs.pop("min_new_tokens", self.generating_args.get("min_new_tokens"))
         seed: Optional[int] = input_kwargs.pop("seed", None)
         stop: Optional[Union[str, list[str]]] = input_kwargs.pop("stop", None)
 
@@ -182,6 +183,8 @@ class VllmEngine(BaseEngine):
         )
         if seed is not None:
             sampling_kwargs["seed"] = seed
+        if min_new_tokens is not None:
+            sampling_kwargs["min_tokens"] = min_new_tokens
 
         sampling_params = SamplingParams(**sampling_kwargs)
 

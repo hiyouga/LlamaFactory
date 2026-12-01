@@ -128,6 +128,7 @@ class HuggingfaceEngine(BaseEngine):
         skip_special_tokens: Optional[bool] = input_kwargs.pop("skip_special_tokens", None)
         max_length: Optional[int] = input_kwargs.pop("max_length", None)
         max_new_tokens: Optional[int] = input_kwargs.pop("max_new_tokens", None)
+        min_new_tokens: Optional[int] = input_kwargs.pop("min_new_tokens", None)
         seed: Optional[int] = input_kwargs.pop("seed", None)
         stop: Optional[Union[str, list[str]]] = input_kwargs.pop("stop", None)
 
@@ -172,6 +173,9 @@ class HuggingfaceEngine(BaseEngine):
         if max_new_tokens:
             generating_args.pop("max_length", None)
             generating_args["max_new_tokens"] = max_new_tokens
+
+        if min_new_tokens is not None:
+            generating_args["min_new_tokens"] = min_new_tokens
 
         gen_kwargs = dict(
             inputs=inputs,
