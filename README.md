@@ -490,24 +490,22 @@ hf auth login
 
 ## Requirement
 
-| Mandatory    | Minimum | Recommend |
-| ------------ | ------- | --------- |
-| python       | 3.11     | >=3.11   |
-| torch        | 2.0.0   | 2.6.0     |
-| torchvision  | 0.15.0  | 0.21.0    |
-| transformers | 4.49.0  | 4.50.0    |
-| datasets     | 2.16.0  | 3.2.0     |
-| accelerate   | 0.34.0  | 1.2.1     |
-| peft         | 0.14.0  | 0.15.1    |
-| trl          | 0.8.6   | 0.9.6     |
+Source installation resolves dependencies from [`pyproject.toml`](pyproject.toml). If you preinstall packages, use versions that satisfy these core requirements.
 
-| Optional     | Minimum | Recommend |
-| ------------ | ------- | --------- |
-| CUDA         | 11.6    | 12.2      |
-| deepspeed    | 0.10.0  | 0.16.4    |
-| bitsandbytes | 0.39.0  | 0.43.1    |
-| vllm         | 0.4.3   | 0.8.2     |
-| flash-attn   | 2.5.6   | 2.7.2     |
+| Dependency   | Version for source installation        |
+| ------------ | -------------------------------------- |
+| Python       | `>=3.11.0`                             |
+| torch        | `>=2.4.0`                              |
+| torchvision  | `>=0.19.0`                             |
+| torchaudio   | `>=2.4.0`                              |
+| transformers | `>=4.55.0, <=5.17.0, !=4.57.0, !=5.6.0` |
+| datasets     | `>=2.16.0, <=4.0.0`                    |
+| accelerate   | `>=1.3.0, <=1.11.0`                    |
+| peft         | `>=0.18.0, <=0.18.1`                   |
+| trl          | `>=0.18.0, <=0.24.0`                   |
+| torchdata    | `>=0.10.0, <=0.11.0`                   |
+
+For GPU installs, choose matching PyTorch, torchvision, and torchaudio builds for your platform using the [PyTorch installation guide](https://pytorch.org/get-started/locally/). For optional features such as DeepSpeed, bitsandbytes, and vLLM, see the corresponding files in [`requirements/`](requirements/).
 
 ### Hardware Requirement
 
