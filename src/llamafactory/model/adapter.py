@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import torch
 from peft import LoraConfig, LoraModel, OFTConfig, PeftModel, TaskType, get_peft_model
+from peft.tuners.lora.layer import Linear as PeftLoraLinear
 from transformers.integrations import is_deepspeed_zero3_enabled
 
 from ..extras import logging
@@ -142,6 +143,24 @@ def _load_kt_inference_adapter_artifacts(model: "PreTrainedModel", adapter_path:
     from kt_kernel.sft import load_kt_adapter_artifacts
 
     load_kt_adapter_artifacts(model, adapter_path)
+
+
+def _use_grouped_lora_output(model: "PeftModel") -> None:
+    """Keep V4.1 attention output groups independent when PEFT applies LoRA."""
+    for module in model.modules():
+        if not isinstance(module, PeftLoraLinear):
+            continue
+        base = module.get_base_layer()
+        if type(base).__name__ != "DeepseekV41GroupedLinear":
+            continue
+        for name, projection in module.lora_B.items():
+            if isinstance(projection, type(base)):
+                continue
+            # Preserve the initialized or restored PEFT Parameter and its checkpoint key.
+            with torch.device("meta"):
+                grouped = type(base)(projection.in_features, projection.out_features, base.n_groups)
+            grouped.weight = projection.weight
+            module.lora_B[name] = grouped
 
 
 def _setup_lora_tuning(
@@ -308,6 +327,9 @@ def _setup_lora_tuning(
                     **peft_kwargs,
                 )
             model = get_peft_model(model, peft_config)
+
+    if model_args.use_kt and getattr(config, "model_type", None) in {"deepseek_v41", "deepseek_v41_text"}:
+        _use_grouped_lora_output(model)
 
     if is_trainable and cast_trainable_params_to_fp32:
         for param in filter(lambda p: p.requires_grad, model.parameters()):
