@@ -662,7 +662,11 @@ cd bitsandbytes/
 pip install -r requirements-dev.txt
 
 # Install the dependencies for the compilation tools. Note that the commands for this step may vary depending on the operating system. The following are provided for reference
+# Debian/Ubuntu
 apt-get install -y build-essential cmake
+
+# SLES/openSUSE
+zypper install -y gcc gcc-c++ make cmake
 
 # Compile & install  
 cmake -DCOMPUTE_BACKEND=npu -S .
