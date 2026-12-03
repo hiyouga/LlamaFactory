@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import re
 from copy import deepcopy
 from dataclasses import dataclass
@@ -587,6 +588,57 @@ class ReasoningTemplate(Template):
                     encoded_messages[i + 1] = self.get_thought_word_ids(tokenizer) + encoded_messages[i + 1]
 
         return [(encoded_messages[i], encoded_messages[i + 1]) for i in range(0, len(encoded_messages), 2)]
+
+
+@dataclass
+class Gemma4Template(ReasoningTemplate):
+    r"""Gemma 4 template that renders tool results inside the model turn, as the official chat template does.
+
+    A tool call ends with `<|tool_response>` (a stop token in the generation config). The tool results follow as
+    `response:{name}{value:<|"|>...<|"|>}<tool_response|>` blocks, and the model continues in the same turn.
+    """
+
+    @override
+    def _encode(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        messages: list[dict[str, str]],
+        system: Optional[str],
+        tools: Optional[str],
+    ) -> list[list[int]]:
+        messages = deepcopy(messages)
+        tool_names: list[str] = []
+        for message in messages:
+            if message["role"] == Role.FUNCTION:
+                tool_names = self._get_tool_names(message["content"])
+            elif message["role"] == Role.OBSERVATION:
+                message["content"] = self._format_tool_responses(message["content"], tool_names)
+
+        return super()._encode(tokenizer, messages, system, tools)
+
+    def _get_tool_names(self, content: str) -> list[str]:
+        try:
+            tool_calls = json.loads(self.remove_thought(content))
+        except json.JSONDecodeError:
+            return []
+
+        if not isinstance(tool_calls, list):
+            tool_calls = [tool_calls]
+
+        return [tool_call["name"] for tool_call in tool_calls if isinstance(tool_call, dict) and "name" in tool_call]
+
+    @staticmethod
+    def _format_tool_responses(content: str, tool_names: list[str]) -> str:
+        # the OpenAI converter joins the results of parallel calls with this separator
+        responses = content.split("\n</tool_response>\n<tool_response>\n")
+        if len(tool_names) < 2 or len(responses) != len(tool_names):
+            responses, tool_names = [content], tool_names[:1] or ["unknown"]
+
+        # the first `<|tool_response>` is emitted by the model at the end of its tool call
+        return "<|tool_response>".join(
+            f'response:{name}{{value:<|"|>{response}<|"|>}}<tool_response|>'
+            for name, response in zip(tool_names, responses)
+        )
 
 
 @dataclass
@@ -1324,13 +1376,11 @@ register_template(
     format_system=StringFormatter(
         slots=["<|turn>system\n<|think|>{{content}}<turn|>\n"]
     ),  #  default thought signal contained
-    format_observation=StringFormatter(
-        slots=["<|turn>tool\n{{content}}<turn|>\n<|turn>model\n"]
-    ),  # seem not consistent with the chattemplate
+    format_observation=StringFormatter(slots=["{{content}}"]),  # see Gemma4Template
     format_tools=ToolFormatter(tool_format="gemma4"),
-    format_function=FunctionFormatter(slots=["<|tool>{{content}}<tool|>"], tool_format="gemma4"),
+    format_function=FunctionFormatter(slots=["{{content}}<|tool_response>"], tool_format="gemma4"),
     format_prefix=EmptyFormatter(slots=[{"bos_token"}]),
-    stop_words=["<turn|>"],
+    stop_words=["<turn|>", "<|tool_response>"],
     default_system="You are a helpful assistant.",  # important for thinking
     thought_words=("<|channel>thought\n", "<channel|>"),
     replace_eos=True,
@@ -1339,7 +1389,7 @@ register_template(
         image_token="<|image|>",
         video_token="<|video|>",
     ),
-    template_class=ReasoningTemplate,
+    template_class=Gemma4Template,
 )
 
 
@@ -1350,11 +1400,11 @@ register_template(
     format_system=StringFormatter(
         slots=["<|turn>system\n<|think|>{{content}}<turn|>\n"]
     ),  #  default thought signal contained
-    format_observation=StringFormatter(slots=["<|turn>tool\n{{content}}<turn|>\n<|turn>model\n"]),
+    format_observation=StringFormatter(slots=["{{content}}"]),  # see Gemma4Template
     format_tools=ToolFormatter(tool_format="gemma4"),
-    format_function=FunctionFormatter(slots=["<|tool>{{content}}<tool|>"], tool_format="gemma4"),
+    format_function=FunctionFormatter(slots=["{{content}}<|tool_response>"], tool_format="gemma4"),
     format_prefix=EmptyFormatter(slots=[{"bos_token"}]),
-    stop_words=["<turn|>"],
+    stop_words=["<turn|>", "<|tool_response>"],
     default_system="You are a helpful assistant.",  # important for thinking
     thought_words=("<|channel>thought\n", "<channel|>"),
     replace_eos=True,
@@ -1364,7 +1414,7 @@ register_template(
         video_token="<|video|>",
         audio_token="<|audio|>",
     ),
-    template_class=ReasoningTemplate,
+    template_class=Gemma4Template,
 )
 
 
