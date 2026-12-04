@@ -1186,6 +1186,7 @@ TOOLS = {
     "qwen": QwenToolUtils(),
     "qwen3_5": Qwen35ToolUtils(),
     "qwen3_8": Qwen38ToolUtils(),
+    "qwen4": Qwen38ToolUtils(),
     "xing4": Xing4ToolUtils(),
     "glm4_moe": GLM4MOEToolUtils(),
     "glm5_next": GLM5NextToolUtils(),
