@@ -15,6 +15,7 @@
 import json
 import os
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -194,6 +195,45 @@ def test_qwen38_registration():
     assert DEFAULT_TEMPLATE[text_model] == "qwen3_8"
     assert text_model not in MULTIMODAL_SUPPORTED_MODELS
     assert {"qwen3_5_moe_text", "qwen3_5_text"} <= MCA_SUPPORTED_MODELS
+
+
+def test_qwen4_registration():
+    model_name = "Qwen4-35B-A3B"
+
+    assert SUPPORTED_MODELS[model_name][DownloadSource.DEFAULT] == "Qwen/Qwen4-35B-A3B"
+    assert DEFAULT_TEMPLATE[model_name] == "qwen4"
+    assert model_name in MULTIMODAL_SUPPORTED_MODELS
+    assert TEMPLATES["qwen4"].__class__.__name__ == "Qwen4ReasoningTemplate"
+    assert TEMPLATES["qwen4"].mm_plugin.__class__.__name__ == "Qwen3VLPlugin"
+
+
+def test_qwen4_python_template_contracts():
+    template = deepcopy(TEMPLATES["qwen4"])
+    tokenizer = SimpleNamespace(chat_template=None)
+
+    template.fix_jinja_template(tokenizer)
+    assert tokenizer.chat_template is None
+
+    template.enable_thinking = None
+    template.reasoning_effort = "high"
+    assert template._thinking_kwargs() == {"enable_thinking": None, "reasoning_effort": "high"}
+    template.enable_thinking = False
+    assert template._thinking_kwargs() == {"enable_thinking": False, "reasoning_effort": None}
+
+    template.enable_thinking = None
+    template.reasoning_effort = "medium"
+    with pytest.raises(ValueError, match="reasoning effort"):
+        template._thinking_kwargs()
+
+    content = "before<|vision_start|><|image_pad|><|image_pad|><|vision_end|>after"
+    assert template._convert_multimodal_content(content) == [
+        {"type": "text", "text": "before"},
+        {"type": "image", "_llamafactory_pad_count": 2},
+        {"type": "text", "text": "after"},
+    ]
+
+    with pytest.raises(ValueError, match="complete prompt-response pairs"):
+        template.encode_multiturn(tokenizer, MESSAGES[:1])
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
