@@ -23,7 +23,7 @@ from ..extras import logging
 from .model_utils.misc import find_all_linear_modules, find_expanded_modules
 from .model_utils.quantization import QuantizationMethod
 from .model_utils.unsloth import get_unsloth_peft_model, load_unsloth_peft_model
-from .model_utils.visual import COMPOSITE_MODELS, get_forbidden_modules, patch_target_modules
+from .model_utils.visual import COMPOSITE_MODELS, get_forbidden_module_filter, patch_target_modules
 
 
 if TYPE_CHECKING:
@@ -45,9 +45,9 @@ def _setup_full_tuning(
         return
 
     logger.info_rank0("Fine-tuning method: Full")
-    forbidden_modules = get_forbidden_modules(model.config, finetuning_args)
+    is_forbidden = get_forbidden_module_filter(model.config, finetuning_args)
     for name, param in model.named_parameters():
-        if not any(forbidden_module in name for forbidden_module in forbidden_modules):
+        if not is_forbidden(name):
             if cast_trainable_params_to_fp32:
                 param.data = param.data.to(torch.float32)
         else:
@@ -125,11 +125,9 @@ def _setup_freeze_tuning(
     if not finetuning_args.freeze_multi_modal_projector and model_type in COMPOSITE_MODELS:
         trainable_layers.extend(COMPOSITE_MODELS[model_type].projector_keys)
 
-    forbidden_modules = get_forbidden_modules(model.config, finetuning_args)
+    is_forbidden = get_forbidden_module_filter(model.config, finetuning_args)
     for name, param in model.named_parameters():
-        if any(trainable_layer in name for trainable_layer in trainable_layers) and not any(
-            forbidden_module in name for forbidden_module in forbidden_modules
-        ):
+        if any(trainable_layer in name for trainable_layer in trainable_layers) and not is_forbidden(name):
             if cast_trainable_params_to_fp32:
                 param.data = param.data.to(torch.float32)
         else:

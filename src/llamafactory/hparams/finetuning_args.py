@@ -580,7 +580,10 @@ class FinetuningArguments(
     )
     freeze_audio_tower: bool | None = field(
         default=None,
-        metadata={"help": "Whether to freeze registered audio towers. Defaults to the value of freeze_vision_tower."},
+        metadata={
+            "help": "Whether to freeze registered audio encoders. If set, projector freezing is controlled by "
+            "freeze_multi_modal_projector. If omitted, preserve the legacy freeze_vision_tower behavior."
+        },
     )
     freeze_multi_modal_projector: bool = field(
         default=True,

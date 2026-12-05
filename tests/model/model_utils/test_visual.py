@@ -62,6 +62,51 @@ def test_qwen_omni_freeze_audio_tower(freeze_vision_tower, freeze_audio_tower, e
     assert "language_model.text_linear" in explicit_targets
 
 
+@pytest.mark.parametrize(
+    "model_type,projector_names",
+    [("qwen2_5_omni_thinker", ("proj",)), ("qwen3_omni_moe_thinker", ("proj1", "proj2"))],
+)
+@pytest.mark.parametrize("setup_tuning", [_setup_full_tuning, _setup_freeze_tuning])
+@pytest.mark.parametrize(
+    "freeze_audio_tower,freeze_projector,expected_projector_trainable",
+    [(True, False, True), (True, True, False), (False, True, False), (None, False, False)],
+)
+def test_omni_audio_projector_freeze(
+    model_type, projector_names, setup_tuning, freeze_audio_tower, freeze_projector, expected_projector_trainable
+):
+    model = torch.nn.Module()
+    model.config = SimpleNamespace(model_type=model_type, num_hidden_layers=1)
+    model.visual = torch.nn.Module()
+    model.visual.merger = torch.nn.Linear(2, 2)
+    model.audio_tower = torch.nn.Module()
+    model.audio_tower.layers = torch.nn.ModuleList([torch.nn.Module()])
+    model.audio_tower.layers[0].q_proj = torch.nn.Linear(2, 2)
+    audio_projectors = [torch.nn.Linear(2, 2) for _ in projector_names]
+    for name, projector in zip(projector_names, audio_projectors, strict=True):
+        setattr(model.audio_tower, name, projector)
+
+    finetuning_args = FinetuningArguments(
+        freeze_audio_tower=freeze_audio_tower,
+        freeze_multi_modal_projector=freeze_projector,
+        freeze_trainable_layers=0,
+    )
+    setup_tuning(model, finetuning_args, is_trainable=True, cast_trainable_params_to_fp32=False)
+    for projector in audio_projectors:
+        assert projector.weight.requires_grad is expected_projector_trainable
+
+    if freeze_audio_tower is not False:
+        assert not model.audio_tower.layers[0].q_proj.weight.requires_grad
+
+    assert COMPOSITE_MODELS[model_type].get_projectors(model) == [model.visual.merger, *audio_projectors]
+    auto_targets = find_all_linear_modules(model, finetuning_args.freeze_vision_tower, freeze_audio_tower)
+    assert set(projector_names).isdisjoint(auto_targets)
+    explicit_targets = patch_target_modules(model, finetuning_args, ["proj"])
+    for name in projector_names:
+        assert (f"audio_tower.{name}" in explicit_targets) is expected_projector_trainable
+
+    assert ("audio_tower.layers.0.q_proj" in explicit_targets) is (freeze_audio_tower is False)
+
+
 @pytest.mark.parametrize("cli_args,expected", [([], None), (["--freeze_audio_tower", "false"], False)])
 def test_freeze_audio_tower_cli(cli_args, expected):
     (finetuning_args,) = HfArgumentParser(FinetuningArguments).parse_args_into_dataclasses(cli_args)

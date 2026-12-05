@@ -27,6 +27,8 @@ from ...extras import logging
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from transformers import LlavaConfig, PretrainedConfig, PreTrainedModel
 
     from ...hparams import FinetuningArguments, ModelArguments
@@ -186,29 +188,45 @@ def configure_visual_model(config: "PretrainedConfig") -> None:
         transformers.models.llava.modeling_llava.LlavaMultiModalProjector = LlavaMultiModalProjectorForYiVL
 
 
-def get_forbidden_modules(config: "PretrainedConfig", finetuning_args: "FinetuningArguments") -> set[str]:
-    r"""Get the frozen module keys for multimodal fine-tuning."""
-    model_type = getattr(config, "model_type", None)
-    forbidden_modules = set()
-    if model_type in COMPOSITE_MODELS:
-        tower_keys = COMPOSITE_MODELS[model_type].get_frozen_tower_keys(
-            finetuning_args.freeze_vision_tower, finetuning_args.freeze_audio_tower
-        )
-        if tower_keys:
-            logger.info_rank0(f"Set tower modules not trainable: {tower_keys}.")
-            forbidden_modules.update(tower_keys)
+def get_forbidden_module_filter(
+    config: "PretrainedConfig", finetuning_args: "FinetuningArguments", *, include_lora_conflicts: bool = False
+) -> "Callable[[str], bool]":
+    r"""Build a filter for frozen module and parameter names in multimodal fine-tuning."""
+    composite_model = COMPOSITE_MODELS.get(getattr(config, "model_type", None))
+    forbidden_keys = set()
+    audio_keys = []
+    trainable_projector_keys = []
+    if composite_model is not None:
+        freeze_audio_tower = finetuning_args.freeze_audio_tower
+        if freeze_audio_tower is True and not finetuning_args.freeze_multi_modal_projector:
+            # An explicitly frozen audio encoder can contain a separately trainable projector.
+            audio_keys = composite_model.audio_model_keys
+            trainable_projector_keys = composite_model.projector_keys
+            freeze_audio_tower = False
+
+        tower_keys = composite_model.get_frozen_tower_keys(finetuning_args.freeze_vision_tower, freeze_audio_tower)
+        if tower_keys or audio_keys:
+            logger.info_rank0(f"Set tower modules not trainable: {tower_keys + audio_keys}.")
+            forbidden_keys.update(tower_keys)
 
         if finetuning_args.freeze_multi_modal_projector:
-            projector_keys = COMPOSITE_MODELS[model_type].projector_keys
-            logger.info_rank0(f"Set multi model projector not trainable: {projector_keys}.")
-            forbidden_modules.update(projector_keys)
+            logger.info_rank0(f"Set multi model projector not trainable: {composite_model.projector_keys}.")
+            forbidden_keys.update(composite_model.projector_keys)
 
         if finetuning_args.freeze_language_model:
-            language_model_keys = COMPOSITE_MODELS[model_type].language_model_keys
-            logger.info_rank0(f"Set language model not trainable: {language_model_keys}.")
-            forbidden_modules.update(language_model_keys)
+            logger.info_rank0(f"Set language model not trainable: {composite_model.language_model_keys}.")
+            forbidden_keys.update(composite_model.language_model_keys)
 
-    return forbidden_modules
+        if include_lora_conflicts:
+            forbidden_keys.update(composite_model.lora_conflict_keys)
+
+    def is_forbidden(name: str) -> bool:
+        if any(key in name for key in forbidden_keys):
+            return True
+
+        return any(key in name for key in audio_keys) and not any(key in name for key in trainable_projector_keys)
+
+    return is_forbidden
 
 
 def patch_target_modules(
@@ -217,13 +235,10 @@ def patch_target_modules(
     r"""Filter adapter targets using the multimodal module configuration."""
     model_type = getattr(model.config, "model_type", None)
     if model_type in COMPOSITE_MODELS:
-        forbidden_modules = get_forbidden_modules(model.config, finetuning_args)
-        forbidden_modules.update(COMPOSITE_MODELS[model_type].lora_conflict_keys)
+        is_forbidden = get_forbidden_module_filter(model.config, finetuning_args, include_lora_conflicts=True)
         module_names = []
         for name, _ in model.named_modules():
-            if any(target_module in name for target_module in target_modules) and not any(
-                forbidden_module in name for forbidden_module in forbidden_modules
-            ):
+            if any(target_module in name for target_module in target_modules) and not is_forbidden(name):
                 module_names.append(name)
 
         return module_names
@@ -457,7 +472,7 @@ _register_composite_model(
 
 _register_composite_model(
     model_type="qwen3_omni_moe_thinker",
-    projector_keys=["visual.merger", "audio_tower.proj"],
+    projector_keys=["visual.merger", "audio_tower.proj1", "audio_tower.proj2"],
     vision_model_keys=[
         "visual.pos_embed",
         "visual.patch_embed",
