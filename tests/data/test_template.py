@@ -496,6 +496,52 @@ def test_qwen3_template(cot_messages: bool):
     _check_template("Qwen/Qwen3-8B", "qwen3", prompt_str, answer_str, messages=messages)
 
 
+GPT_OSS_SYSTEM = "<|start|>system<|message|>You are ChatGPT, a large language model trained by OpenAI.<|end|>"
+GPT_OSS_EMPTY_THOUGHT = "<|channel|>analysis<|message|><|end|><|start|>assistant<|channel|>final<|message|>"
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_gpt_oss_template():
+    tokenizer = AutoTokenizer.from_pretrained("openai/gpt-oss-20b")
+    template = get_template_and_fix_tokenizer(tokenizer, DataArguments(template="gpt_oss"))
+    # a final message in the history keeps its header and is closed by <|end|>
+    prompt_str = (
+        f"{GPT_OSS_SYSTEM}<|start|>user<|message|>{MESSAGES[0]['content']}<|end|>"
+        f"<|start|>assistant<|channel|>final<|message|>{MESSAGES[1]['content']}<|end|>"
+        f"<|start|>user<|message|>{MESSAGES[2]['content']}<|end|><|start|>assistant"
+    )
+    answer_str = f"{GPT_OSS_EMPTY_THOUGHT}{MESSAGES[3]['content']}"
+    prompt_ids, answer_ids = template.encode_oneturn(tokenizer, MESSAGES)
+    _check_tokenization(tokenizer, (prompt_ids, answer_ids), (prompt_str, answer_str))
+
+    # in training, <|end|> opens the next prompt: it gets no loss, and efficient_eos still puts <|return|> after answers
+    encoded_pairs = template.encode_multiturn(tokenizer, MESSAGES)
+    batch_str = [
+        f"{GPT_OSS_SYSTEM}<|start|>user<|message|>{MESSAGES[0]['content']}<|end|><|start|>assistant",
+        f"{GPT_OSS_EMPTY_THOUGHT}{MESSAGES[1]['content']}",
+        f"<|end|><|start|>user<|message|>{MESSAGES[2]['content']}<|end|><|start|>assistant",
+        f"{GPT_OSS_EMPTY_THOUGHT}{MESSAGES[3]['content']}",
+    ]
+    _check_tokenization(tokenizer, [ids for pair in encoded_pairs for ids in pair], batch_str)
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_gpt_oss_template_history_thought():
+    tokenizer = AutoTokenizer.from_pretrained("openai/gpt-oss-20b")
+    template = get_template_and_fix_tokenizer(tokenizer, DataArguments(template="gpt_oss"))
+    messages = deepcopy(MESSAGES)
+    messages[1]["content"] = (
+        "<|channel|>analysis<|message|>Model thought here"
+        f"<|end|><|start|>assistant<|channel|>final<|message|>{MESSAGES[1]['content']}"
+    )
+    prompt_ids, _ = template.encode_oneturn(tokenizer, messages)
+    assert tokenizer.decode(prompt_ids) == (
+        f"{GPT_OSS_SYSTEM}<|start|>user<|message|>{MESSAGES[0]['content']}<|end|>"
+        f"<|start|>assistant<|channel|>final<|message|>{MESSAGES[1]['content']}<|end|>"
+        f"<|start|>user<|message|>{MESSAGES[2]['content']}<|end|><|start|>assistant"
+    )
+
+
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
 def test_parse_llama3_template():
     tokenizer = AutoTokenizer.from_pretrained(TINY_LLAMA3)
