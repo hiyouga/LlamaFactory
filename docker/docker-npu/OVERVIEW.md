@@ -181,7 +181,7 @@ To build an image with Docker Compose without starting a container, use `docker 
 ## Hardware Support and Compatibility Notes
 
 - A2 images use the `910b` CANN base image; A3 images use the `a3` CANN base image; 950PR&950DT images use the `950` CANN base image.
-- The image build targets both x86-64 (`linux/amd64`) and AArch64 (`linux/arm64`) hosts. The host CPU architecture is independent of the selected NPU product series.
+- The image build targets both x86-64 (`linux/amd64`) and AArch64 (`linux/arm64`) hosts. The host CPU architecture is independent of the selected NPU model.
 - Ubuntu 22.04 and openEuler 24.03 refer to the operating system inside the container.
 - Legacy NPU tags are replaced by the `latest-<910b|a3|950>-<ubuntu|openeuler>` format.
 - Validate the exact driver, firmware, CANN, and SoC combination before production deployment.
