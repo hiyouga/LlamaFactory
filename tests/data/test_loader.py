@@ -13,9 +13,14 @@
 # limitations under the License.
 
 import os
+import re
 
 import pytest
+from transformers import Seq2SeqTrainingArguments
 
+from llamafactory.data.loader import _load_single_dataset
+from llamafactory.data.parser import DatasetAttr
+from llamafactory.hparams import DataArguments, ModelArguments
 from llamafactory.train.test_utils import load_dataset_module
 
 
@@ -59,3 +64,15 @@ def test_load_eval_data():
     dataset_module = load_dataset_module(eval_dataset=TINY_DATA, **TRAIN_ARGS)
     assert dataset_module.get("train_dataset") is not None
     assert dataset_module.get("eval_dataset") is not None
+
+
+def test_load_empty_local_dataset_directory(tmp_path):
+    dataset_dir = tmp_path / "empty_dataset"
+    dataset_dir.mkdir()
+    dataset_attr = DatasetAttr("file", dataset_name=dataset_dir.name)
+    model_args = ModelArguments(model_name_or_path="unused")
+    data_args = DataArguments(dataset_dir=str(tmp_path))
+    training_args = Seq2SeqTrainingArguments(output_dir=str(tmp_path / "output"))
+
+    with pytest.raises(ValueError, match=re.escape(f"No dataset files found in directory {dataset_dir}.")):
+        _load_single_dataset(dataset_attr, model_args, data_args, training_args)
