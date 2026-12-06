@@ -37,7 +37,7 @@ from ..accelerator.helper import DeviceType
 from ..accelerator.interface import DistributedInterface
 from ..config.model_args import ModelArguments, ModelClass
 from ..utils import logging
-from ..utils.helper import get_tokenizer, is_tokenizer
+from ..utils.helper import get_tokenizer, is_qwen4_tokenizer, is_tokenizer
 from ..utils.packages import check_version
 from ..utils.types import HFConfig, HFModel, Processor
 from .rendering import Renderer
@@ -68,7 +68,7 @@ class ModelEngine:
         self._sync_chat_template()
         self.model_config = self._init_model_config()
         """Model configuration."""
-        self.renderer = Renderer(self.processor)
+        self.renderer = Renderer(self.processor, chat_template_kwargs=self.args.chat_template_kwargs)
         """Renderer."""
         self._deepspeed_zero3_enabled = False
 
@@ -113,6 +113,11 @@ class ModelEngine:
     def _sync_chat_template(self) -> None:
         """Sync chat_template and inject custom_chat_template."""
         tokenizer = get_tokenizer(self.processor)
+        if is_qwen4_tokenizer(self.processor):
+            if self.args.custom_chat_template:
+                raise ValueError("Qwen4 uses its Python chat encoder and does not support `custom_chat_template`.")
+            return
+
         if not is_tokenizer(self.processor) and not getattr(self.processor, "chat_template", None):
             if getattr(tokenizer, "chat_template", None):
                 self.processor.chat_template = tokenizer.chat_template
@@ -130,6 +135,8 @@ class ModelEngine:
         )
         if getattr(config, "model_type", None) == "xing4_0":
             check_version("transformers>=5.4.0", mandatory=True)
+        if getattr(config, "model_type", None) in {"qwen4_moe", "qwen4_moe_text"}:
+            check_version("transformers>=5.26.0", mandatory=True)
 
         return config
 

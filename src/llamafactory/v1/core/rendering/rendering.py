@@ -29,7 +29,7 @@ import numpy as np
 import torch
 
 from ...utils.constants import IGNORE_INDEX
-from ...utils.helper import get_tokenizer, is_tokenizer
+from ...utils.helper import get_tokenizer, is_qwen4_tokenizer, is_tokenizer
 from ...utils.types import Message, ModelInput, Processor, Sample
 from ..utils.collation import _MULTIMODAL_PASSTHROUGH_KEYS
 from .escape import _escape_special, _escape_special_in_messages, _special_token_strings
@@ -56,13 +56,16 @@ def _render_messages(
     """
     tokenizer = get_tokenizer(processor)
     is_multimodal = not is_tokenizer(processor)
+    is_qwen4 = is_qwen4_tokenizer(processor)
 
     template_caller = processor if is_multimodal else tokenizer
-    if not getattr(template_caller, "chat_template", None):
+    if not is_qwen4 and not getattr(template_caller, "chat_template", None):
         template_caller.chat_template = _FALLBACK_CHATML_JINJA
 
     # 0. Neutralize special-token strings in user-controlled text (no-op for normal data).
-    specials = _special_token_strings(tokenizer)
+    # Qwen4's encoder already separates data from control segments. Escaping its data would
+    # change the official token IDs, including literal <think> strings and tool arguments.
+    specials = [] if is_qwen4 else _special_token_strings(tokenizer)
     special_ids = {tid for tid, t in tokenizer.added_tokens_decoder.items() if getattr(t, "special", False)}
     messages = _escape_special_in_messages(messages, specials, special_ids, tokenizer)
 
@@ -79,10 +82,28 @@ def _render_messages(
             tools_parsed = [tools_parsed]
 
     if not is_generate and hf_messages and hf_messages[-1]["role"] == "assistant":
-        kwargs["enable_thinking"] = bool(hf_messages[-1].get("reasoning_content"))
+        if not is_qwen4 or not any(kwargs.get(key) is not None for key in ("enable_thinking", "reasoning_effort")):
+            kwargs["enable_thinking"] = bool(hf_messages[-1].get("reasoning_content"))
 
     def _encode(hf_msgs: list[dict], src_msgs: list[Message], add_generation_prompt: bool):
         """Render + tokenize, expanding media via the processor. Returns (input_ids, mm_outputs)."""
+        if is_qwen4:
+            n_images, n_videos, n_audios = _count_media_in_messages(src_msgs)
+            if n_audios:
+                raise ValueError("Qwen4-35B-A3B supports image/video inputs, not audio inputs.")
+            if (n_images or n_videos) and not is_multimodal:
+                raise ValueError("Qwen4 media inputs require its native processor; only a tokenizer was loaded.")
+            outputs = template_caller.apply_chat_template(
+                hf_msgs,
+                tokenize=True,
+                return_dict=True,
+                return_tensors="pt",
+                add_generation_prompt=add_generation_prompt,
+                tools=tools_parsed,
+                **kwargs,
+            )
+            return outputs["input_ids"][0].tolist(), outputs if is_multimodal else None
+
         text = template_caller.apply_chat_template(
             hf_msgs, tokenize=False, add_generation_prompt=add_generation_prompt, tools=tools_parsed, **kwargs
         )
@@ -175,11 +196,11 @@ def _render_messages(
 
 
 class Renderer:
-    def __init__(self, processor: Processor, config=None):
-        # ``config`` is accepted for call-site compatibility (ModelEngine passes the model config)
-        # but is no longer needed: supervision is located by a prompt/full diff, not a per-model
-        # marker table, so the renderer is model-agnostic.
+    def __init__(self, processor: Processor, config=None, chat_template_kwargs: dict | None = None):
+        # ``config`` remains accepted for older callers. Supervision uses a prompt/full token
+        # diff; the processor/tokenizer determines which chat encoder to call.
         self.processor = processor
+        self.chat_template_kwargs = dict(chat_template_kwargs or {})
 
     def render_messages(
         self,
@@ -197,12 +218,13 @@ class Renderer:
             is_generate: Whether to render for generation (adds generation prompt, no supervision).
             **kwargs: Extra chat-template kwargs (e.g. ``enable_thinking``) forwarded verbatim to
                 ``apply_chat_template``; unset ones fall back to the template's own defaults. A
-                supervised assistant turn carrying reasoning forces ``enable_thinking=True``.
+                supervised assistant turn carrying reasoning forces ``enable_thinking=True``,
+                except for Qwen4 when thinking controls are explicitly configured.
 
         Returns:
             ModelInput with input_ids, attention_mask, labels, and loss_weights.
         """
-        return _render_messages(self.processor, messages, tools, is_generate, **kwargs)
+        return _render_messages(self.processor, messages, tools, is_generate, **(self.chat_template_kwargs | kwargs))
 
     def get_dummy_media_fragment(self, modality: str) -> dict:
         """Build (and cache) a minimal valid media fragment for ``modality`` ("image"|"video"|"audio")."""
