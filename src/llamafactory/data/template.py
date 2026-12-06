@@ -676,6 +676,49 @@ class Glm47ReasoningTemplate(ReasoningTemplate):
 
 
 @dataclass
+class GptOssTemplate(ReasoningTemplate):
+    r"""gpt-oss (harmony) closes a final message in the history with `<|end|>`, and the last one with `<|return|>`."""
+
+    @override
+    def encode_oneturn(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        messages: list[dict[str, str]],
+        system: Optional[str] = None,
+        tools: Optional[str] = None,
+    ) -> tuple[list[int], list[int]]:
+        messages = deepcopy(messages)
+        final_header = "<|channel|>final<|message|>"
+        for i in range(1, len(messages) - 2, 2):
+            if messages[i]["role"] != Role.ASSISTANT:
+                continue
+
+            if not self.preserve_thinking:
+                messages[i]["content"] = self.remove_thought(messages[i]["content"])
+
+            if final_header not in messages[i]["content"]:  # removing the thought also removes the final header
+                messages[i]["content"] = final_header + messages[i]["content"]
+
+        return super().encode_oneturn(tokenizer, messages, system, tools)
+
+    @override
+    def _encode(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        messages: list[dict[str, str]],
+        system: Optional[str],
+        tools: Optional[str],
+    ) -> list[list[int]]:
+        encoded_messages = super()._encode(tokenizer, messages, system, tools)
+        end_ids = tokenizer.encode("<|end|>", add_special_tokens=False)
+        for i in range(2, len(messages), 2):
+            if messages[i - 1]["role"] == Role.ASSISTANT:  # close it in the next prompt, so `<|end|>` gets no loss
+                encoded_messages[i] = end_ids + encoded_messages[i]
+
+        return encoded_messages
+
+
+@dataclass
 class Xing4ReasoningTemplate(ReasoningTemplate):
     r"""Xing4.0 places the thinking-mode marker in the generation prompt."""
 
@@ -1506,7 +1549,7 @@ register_template(
     default_system="You are ChatGPT, a large language model trained by OpenAI.",
     thought_words=("<|channel|>analysis<|message|>", "<|end|><|start|>assistant<|channel|>final<|message|>"),
     efficient_eos=True,
-    template_class=ReasoningTemplate,
+    template_class=GptOssTemplate,
 )
 
 
