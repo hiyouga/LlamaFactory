@@ -1,0 +1,32 @@
+# USE_V1=1 llamafactory-cli train examples/v1/train_full/train_full_qwen4.yaml
+# Requires Transformers 5.26.0 and the checkpoint's Python tokenizer/processor.
+model: Qwen/Qwen4-35B-A3B
+model_class: llm
+trust_remote_code: true
+flash_attn: eager
+chat_template_kwargs:
+  reasoning_effort: high # xhigh, high, low, or off
+  preserve_thinking: true
+
+# Materialize/shard before loading to avoid a full copy of the model on every device.
+init_config:
+  name: init_on_meta
+kernel_config: null
+quant_config: null
+dist_config:
+  name: fsdp2
+  offload_params: false
+cp_size: 1
+
+# For image/video training, use a v1 dataset containing image_url/video_url blocks.
+train_dataset: data/v1_sft_demo.yaml
+batching_strategy: normal
+output_dir: outputs/qwen4_full_sft
+micro_batch_size: 1
+cutoff_len: 2048
+learning_rate: 1.0e-5
+max_steps: 100
+bf16: true
+enable_activation_checkpointing: true
+logging_steps: 1
+save_steps: 100
