@@ -497,6 +497,30 @@ def test_qwen3_template(cot_messages: bool):
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_seed_oss_tool_prompt():
+    tokenizer = AutoTokenizer.from_pretrained("ByteDance-Seed/Seed-OSS-36B-Instruct")
+    template = get_template_and_fix_tokenizer(tokenizer, DataArguments(template="seed_oss"))
+    tool = {
+        "name": "get_weather",
+        "description": "Get the current weather in a city",
+        "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
+    }
+    prompt_ids, _ = template.encode_oneturn(tokenizer, MESSAGES[:2], tools=json.dumps([tool]))
+    # one `system` role header, as in the official template with JSON tool definitions
+    ref_ids = tokenizer.apply_chat_template(
+        MESSAGES[:1],
+        tools=[{"type": "function", "function": tool}],
+        tokenize=True,
+        add_generation_prompt=True,
+        use_json_tooldef=True,
+    )
+    if is_transformers_version_greater_than("5.0.0"):
+        ref_ids = ref_ids["input_ids"]
+
+    assert prompt_ids == ref_ids
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
 def test_parse_llama3_template():
     tokenizer = AutoTokenizer.from_pretrained(TINY_LLAMA3)
     template = parse_template(tokenizer)
