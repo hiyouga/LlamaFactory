@@ -14,14 +14,27 @@
 
 import pytest
 import torch
+import torch.distributed as dist
+import torch.multiprocessing as mp
+from accelerate import init_empty_weights
 from safetensors.torch import save_file
-from transformers import AutoModelForImageTextToText
+from torch.distributed.device_mesh import init_device_mesh
+from torch.distributed.fsdp import FSDPModule
+from transformers import AutoConfig, AutoModelForImageTextToText
 
-from llamafactory.v1.config import ModelArguments
+from llamafactory.v1.accelerator.interface import DistributedInterface
+from llamafactory.v1.config import ModelArguments, TrainingArguments
 from llamafactory.v1.core.model_engine import ModelEngine
-from llamafactory.v1.plugins.trainer_plugins.distributed.fsdp2 import FSDP2Engine, get_transformer_layer_cls
+from llamafactory.v1.plugins.trainer_plugins.distributed.fsdp2 import (
+    FSDP2Engine,
+    get_transformer_layer_cls,
+    load_checkpoint,
+    save_checkpoint,
+)
 from llamafactory.v1.trainers.sft_trainer import SFTTrainer
+from llamafactory.v1.utils.env import find_available_port
 from llamafactory.v1.utils.helper import model_uses_mrope
+from llamafactory.v1.utils.pytest import dist_env
 
 
 qwen4_config = pytest.importorskip("transformers.models.qwen4_moe.configuration_qwen4_moe")
@@ -182,3 +195,89 @@ def test_qwen4_fsdp2_checkpoint_tensors(tiny_qwen4, tmp_path, checkpoint_format)
     # Includes the persistent PLE hash buffers as well as every language/vision parameter.
     for name, value in expected.items():
         torch.testing.assert_close(actual[name], value, rtol=0, atol=0, msg=lambda msg: f"{name}: {msg}")
+
+
+def _wrap_qwen4_nested_embedding(rank, rendezvous, config_dict):
+    dist.init_process_group("gloo", init_method=f"file://{rendezvous}", rank=rank, world_size=2)
+    try:
+        config = qwen4_config.Qwen4MoeConfig(**config_dict)
+        with torch.device("meta"):
+            model = AutoModelForImageTextToText.from_config(config, attn_implementation="eager")
+        engine = FSDP2Engine.__new__(FSDP2Engine)
+        engine.fsdp_mesh = init_device_mesh("cpu", (1, 2), mesh_dim_names=("mp_replicate", "mp_shard"))
+        engine.rank = rank
+        engine.mixed_precision = "fp32"
+        engine.reduce_dtype = torch.float32
+        engine.reshard_after_forward = True
+        engine.offload_params = False
+        engine.pin_memory = False
+        model = engine.prepare_model(model)
+        layer = model.model.language_model.layers[0]
+        assert isinstance(model, FSDPModule)
+        assert isinstance(layer, FSDPModule)
+        assert isinstance(layer.ple.ple_embedding, FSDPModule)
+        assert not isinstance(layer.ple.ple_embedding.ngram_embedding, FSDPModule)
+    finally:
+        dist.destroy_process_group()
+
+
+@pytest.mark.skipif(not dist.is_gloo_available(), reason="Requires the CPU Gloo backend.")
+def test_qwen4_fsdp2_nested_ple_embedding(tiny_qwen4, tmp_path):
+    mp.spawn(
+        _wrap_qwen4_nested_embedding,
+        args=(str(tmp_path / "rendezvous"), tiny_qwen4.config.to_dict()),
+        nprocs=2,
+        join=True,
+    )
+
+
+def _qwen4_offload_worker(rank, port, checkpoint_dir, output_dir):
+    with dist_env(rank, 2, port):
+        args = TrainingArguments(dist_config={"name": "fsdp2", "offload_params": True})
+        interface = DistributedInterface(args)
+        try:
+            config = AutoConfig.from_pretrained(checkpoint_dir)
+            with init_empty_weights():
+                model = AutoModelForImageTextToText.from_config(config, attn_implementation="eager")
+            model._init_mode = "init_on_meta"
+            model = FSDP2Engine(args.dist_config, bf16=True).shard_model(model)
+            assert all(param.device.type == "cpu" for param in model.parameters())
+            assert model.model.language_model.layers[0].ple.ple_embedding.layer_multipliers.device.type == "cuda"
+            optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+            model.train()
+            ids = torch.tensor([[1, 2, 3, 4, 5, 6, 7, 8]], device=interface.current_device)
+            loss = model(input_ids=ids, labels=ids, use_cache=False).loss
+            assert torch.isfinite(loss)
+            loss.backward()
+            grads = [param.grad for param in model.parameters() if param.grad is not None]
+            total_norm = torch.nn.utils.get_total_norm(grads).full_tensor()
+            expected_norm = torch.nn.utils.get_total_norm([grad.full_tensor() for grad in grads])
+            torch.testing.assert_close(total_norm, expected_norm)
+            assert torch.isfinite(total_norm) and total_norm > 0
+            torch.nn.utils.clip_grads_with_norm_(model.parameters(), 1.0, total_norm)
+            before = model.lm_head.weight.to_local().detach().clone()
+            optimizer.step()
+            optimizer.zero_grad(set_to_none=True)
+            saved = model.lm_head.weight.to_local().detach().clone()
+            assert not torch.equal(before, saved)
+            save_checkpoint(model, optimizer, output_dir)
+            with torch.no_grad():
+                model.lm_head.weight.to_local().zero_()
+            optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+            load_checkpoint(model, optimizer, output_dir)
+            torch.testing.assert_close(model.lm_head.weight.to_local(), saved, rtol=0, atol=0)
+            assert model.model.visual.patch_embed.proj.weight not in optimizer.state
+        finally:
+            interface.destroy()
+
+
+@pytest.mark.runs_on(["cuda"])
+@pytest.mark.require_distributed(2)
+def test_qwen4_fsdp2_cpu_offload(tiny_qwen4, tmp_path):
+    tiny_qwen4.save_pretrained(tmp_path / "model")
+    mp.spawn(
+        _qwen4_offload_worker,
+        args=(find_available_port(), str(tmp_path / "model"), str(tmp_path / "checkpoint")),
+        nprocs=2,
+        join=True,
+    )
