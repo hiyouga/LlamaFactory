@@ -84,3 +84,31 @@ def test_pairwise_data(num_samples: int):
         assert train_dataset["chosen_labels"][index] == ref_chosen_labels
         assert train_dataset["rejected_input_ids"][index] == ref_rejected_input_ids
         assert train_dataset["rejected_labels"][index] == ref_rejected_labels
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_pairwise_mixed_thinking():
+    from llamafactory.data.processor import PairwiseDatasetProcessor
+    from llamafactory.data.template import get_template_and_fix_tokenizer
+    from llamafactory.hparams import DataArguments
+
+    tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen3-8B")
+    data_args = DataArguments(template="qwen3", cutoff_len=1024, enable_thinking=None)
+    template = get_template_and_fix_tokenizer(tokenizer, data_args)
+    dataset_processor = PairwiseDatasetProcessor(
+        template=template, tokenizer=tokenizer, processor=None, data_args=data_args
+    )
+    prompt = [{"role": "user", "content": "2+2?"}]
+    cot_response = {"role": "assistant", "content": "<think>\nadd them\n</think>\n\n4"}
+    plain_response = {"role": "assistant", "content": "5"}
+    for response in ([cot_response, plain_response], [plain_response, cot_response]):
+        chosen_input_ids, chosen_labels, rejected_input_ids, rejected_labels = dataset_processor._encode_data_example(
+            prompt, response, None, None, [], [], []
+        )
+        for input_ids, labels, message in (
+            (chosen_input_ids, chosen_labels, response[0]),
+            (rejected_input_ids, rejected_labels, response[1]),
+        ):  # each sequence must match the sample encoded on its own
+            ref_prompt_ids, ref_response_ids = template.encode_oneturn(tokenizer, prompt + [message])
+            assert input_ids == ref_prompt_ids + ref_response_ids
+            assert labels == [IGNORE_INDEX] * len(ref_prompt_ids) + ref_response_ids
