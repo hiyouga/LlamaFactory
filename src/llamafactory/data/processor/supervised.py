@@ -60,12 +60,15 @@ class SupervisedDatasetProcessor(DatasetProcessor):
         audios: list["AudioInput"],
     ) -> tuple[list[int], list[int]]:
         messages = self.template.mm_plugin.process_messages(prompt + response, images, videos, audios, self.processor)
-        input_ids, labels = self.template.mm_plugin.process_token_ids(
+        # Some plugins (e.g. PaliGemma) prepend multimodal tokens to the sequence. Keep them apart from the
+        # turns so that they stay at the start of the sequence even when the turns are built in reverse order.
+        prefix_ids, prefix_labels = self.template.mm_plugin.process_token_ids(
             [], [], images, videos, audios, self.tokenizer, self.processor
         )
+        input_ids, labels = [], []
         discarding_history_cot = self.data_args.mask_history and not self.template.preserve_thinking
         encoded_pairs = self.template.encode_multiturn(self.tokenizer, messages, system, tools, discarding_history_cot)
-        total_length = len(input_ids) + (1 if self.template.efficient_eos else 0)
+        total_length = len(prefix_ids) + (1 if self.template.efficient_eos else 0)
         if self.data_args.mask_history:
             encoded_pairs = encoded_pairs[::-1]  # high priority for last turns
 
@@ -99,6 +102,8 @@ class SupervisedDatasetProcessor(DatasetProcessor):
                 input_ids += source_ids + target_ids
                 labels += source_label + target_label
 
+        input_ids = prefix_ids + input_ids
+        labels = prefix_labels + labels
         if self.template.efficient_eos:
             input_ids += [self.tokenizer.eos_token_id]
             labels += [self.tokenizer.eos_token_id]
