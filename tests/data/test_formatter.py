@@ -98,6 +98,14 @@ def test_default_tool_extractor():
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_default_tool_extractor_round_trips_hyphenated_name():
+    functions = [{"name": "get-weather", "arguments": {"city": "Paris"}}]
+    formatter = FunctionFormatter(slots=["{{content}}"], tool_format="default")
+    (content,) = formatter.apply(content=json.dumps(functions))
+    assert ToolFormatter(tool_format="default").extract(content) == [("get-weather", '{"city": "Paris"}')]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
 def test_default_multi_tool_extractor():
     formatter = ToolFormatter(tool_format="default")
     result = (
