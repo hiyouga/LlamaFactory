@@ -179,3 +179,25 @@ def test_fsdp2_meta_loading_buffers_and_tied_weights():
         mb = meta_non_persistent[key]
         assert nb.shape == mb.shape, f"Buffer shape mismatch: {key}"
         assert torch.allclose(nb.float(), mb.float(), atol=1e-5), f"Buffer value mismatch: {key}"
+
+
+def test_fsdp2_checkpoint_preserves_lazy_optimizer_state(tmp_path):
+    model = torch.nn.ModuleDict({"text": torch.nn.Linear(2, 2), "vision": torch.nn.Linear(2, 2)})
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    model["text"](torch.ones(1, 2)).sum().backward()
+    optimizer.step()
+    optimizer.zero_grad(set_to_none=True)
+    expected_state = optimizer.state_dict()
+    fsdp2_module.save_checkpoint(model, optimizer, str(tmp_path))
+
+    restored = torch.nn.ModuleDict({"text": torch.nn.Linear(2, 2), "vision": torch.nn.Linear(2, 2)})
+    restored_optimizer = torch.optim.AdamW(restored.parameters(), lr=1e-3)
+    fsdp2_module.load_checkpoint(restored, restored_optimizer, str(tmp_path))
+    for name, value in model.state_dict().items():
+        torch.testing.assert_close(restored.state_dict()[name], value, rtol=0, atol=0)
+    actual_state = restored_optimizer.state_dict()
+    assert actual_state["state"].keys() == expected_state["state"].keys()
+    for param_id, state in expected_state["state"].items():
+        for name, value in state.items():
+            torch.testing.assert_close(actual_state["state"][param_id][name], value, rtol=0, atol=0)
+    assert not any(param in restored_optimizer.state for param in restored["vision"].parameters())

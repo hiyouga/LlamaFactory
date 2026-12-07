@@ -195,8 +195,19 @@ def load_checkpoint(model: HFModel, optimizer: torch.optim.Optimizer, ckpt_dir: 
 
     ckpt_optim_dir = os.path.join(ckpt_dir, "optimizer")
     optim_state = get_optimizer_state_dict(model, optimizer, options=options)
-    dcp.load(state_dict=optim_state, checkpoint_id=ckpt_optim_dir)
-    set_optimizer_state_dict(model, optimizer, optim_state, options=options)
+    reader = dcp.FileSystemReader(ckpt_optim_dir)
+    saved_keys = reader.read_metadata().state_dict_metadata
+    # Adam initializes state lazily: text-only multimodal steps have no vision state.
+    # A fresh optimizer's DCP template includes those entries, so request only saved
+    # parameters while retaining strict loading of each saved parameter's state fields.
+    optim_state["state"] = {
+        name: state
+        for name, state in optim_state["state"].items()
+        if any(key.startswith(f"state.{name}.") for key in saved_keys)
+    }
+    dcp.load(state_dict=optim_state, storage_reader=reader)
+    optim_options = StateDictOptions(full_state_dict=False, cpu_offload=True, strict=False)
+    set_optimizer_state_dict(model, optimizer, optim_state, options=optim_options)
 
 
 class FSDP2Engine:
@@ -206,6 +217,10 @@ class FSDP2Engine:
         self.local_rank = self.dist_interface.get_local_rank()
         self.world_size = self.dist_interface.get_world_size()
         self.mixed_precision = "bf16" if bf16 else "fp32"
+        reduce_dtype = dist_config.get("reduce_dtype", "float32")
+        if reduce_dtype not in {"float32", "bfloat16"}:
+            raise ValueError("FSDP2 reduce_dtype must be float32 or bfloat16.")
+        self.reduce_dtype = getattr(torch, reduce_dtype)
         self.reshard_after_forward = dist_config.get("reshard_after_forward", True)
         self.offload_params = dist_config.get("offload_params", False)
         self.pin_memory = dist_config.get("pin_memory", True)
@@ -227,14 +242,12 @@ class FSDP2Engine:
     def get_mp_policy(self) -> MixedPrecisionPolicy:
         if self.mixed_precision == "bf16":
             param_dtype = torch.bfloat16
-            reduce_dtype = torch.float32
         elif self.mixed_precision == "fp32":
             param_dtype = torch.float32
-            reduce_dtype = torch.float32
 
         return MixedPrecisionPolicy(
             param_dtype=param_dtype,
-            reduce_dtype=reduce_dtype,
+            reduce_dtype=self.reduce_dtype,
             cast_forward_inputs=True,
         )
 
@@ -282,12 +295,19 @@ class FSDP2Engine:
 
             logger.info("Applying FSDP wrap for LoRA layer separately.")
 
-        for name, module in model.named_modules():
+        # Qwen4 inspects the n-gram weight's device before calling the inner embedding.
+        # Unshard at that owner boundary so CPU offload does not send its indices to CPU.
+        ngram_owners = {m for m in model.modules() if m.__class__.__name__ == "Qwen4MoeTextNGramEmbedding"}
+        owned_embeddings = {m.ngram_embedding for m in ngram_owners}
+
+        # Nested embeddings (e.g. Qwen4 PLE) must own their shards before the decoder
+        # is wrapped, otherwise its already-sharded parameters are wrapped a second time.
+        for name, module in reversed(list(model.named_modules())):
             should_wrap = False
 
-            if type(module) in transformer_layer_cls_to_wrap:
+            if type(module) in transformer_layer_cls_to_wrap or module in ngram_owners:
                 should_wrap = True
-            elif isinstance(module, nn.Embedding):
+            elif isinstance(module, nn.Embedding) and module not in owned_embeddings:
                 if not getattr(model.config, "tie_word_embeddings", True):
                     should_wrap = True
 
@@ -338,7 +358,16 @@ class FSDP2Engine:
             logger.info("Materializing sharded model params...")
 
         device = get_current_accelerator()
-        model.to_empty(device=device)
+        offload_to_cpu = self.offload_params and self.fsdp_mesh is not None
+        model.to_empty(device=torch.device("cpu") if offload_to_cpu else device)
+        if offload_to_cpu:
+            # FSDP2 owns CPU parameter shards, while model buffers are used directly by
+            # CUDA/NPU forwards (e.g. Qwen4's persistent PLE hash tables).
+            for module in model.modules():
+                for name, buffer in module.named_buffers(recurse=False):
+                    module.register_buffer(
+                        name, buffer.to(device), persistent=name not in module._non_persistent_buffers_set
+                    )
 
         if dcp_path and os.path.exists(dcp_path):
             if self.rank == 0:
