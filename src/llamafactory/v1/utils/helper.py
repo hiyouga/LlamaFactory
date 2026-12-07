@@ -79,11 +79,6 @@ def get_tokenizer(processor: Processor) -> PreTrainedTokenizer:
     return processor.tokenizer if hasattr(processor, "tokenizer") else processor
 
 
-def is_qwen4_tokenizer(processor: Processor) -> bool:
-    """Identify Qwen4's remote Python encoder without importing checkpoint code."""
-    return any(cls.__name__ == "Qwen4Tokenizer" for cls in type(get_tokenizer(processor)).__mro__)
-
-
 def compute_valid_tokens(batches: list[BatchInput]) -> int:
     """Compute valid tokens in batches.
 

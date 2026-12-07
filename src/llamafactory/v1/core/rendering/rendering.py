@@ -29,7 +29,7 @@ import numpy as np
 import torch
 
 from ...utils.constants import IGNORE_INDEX
-from ...utils.helper import get_tokenizer, is_qwen4_tokenizer, is_tokenizer
+from ...utils.helper import get_tokenizer, is_tokenizer
 from ...utils.types import Message, ModelInput, Processor, Sample
 from ..utils.collation import _MULTIMODAL_PASSTHROUGH_KEYS
 from .escape import _escape_special, _escape_special_in_messages, _special_token_strings
@@ -56,10 +56,18 @@ def _render_messages(
     """
     tokenizer = get_tokenizer(processor)
     is_multimodal = not is_tokenizer(processor)
-    is_qwen4 = is_qwen4_tokenizer(processor)
+    is_qwen4 = any(cls.__name__ == "Qwen4Tokenizer" for cls in type(tokenizer).__mro__)
 
     template_caller = processor if is_multimodal else tokenizer
-    if not is_qwen4 and not getattr(template_caller, "chat_template", None):
+    if is_qwen4:
+        if getattr(template_caller, "chat_template", None) is not None or kwargs.get("chat_template") is not None:
+            raise ValueError("Qwen4 uses its Python chat encoder. Remove the custom Jinja chat template.")
+        n_images, n_videos, n_audios = _count_media_in_messages(messages)
+        if n_audios:
+            raise ValueError("Qwen4-35B-A3B supports image and video inputs. Remove audio inputs.")
+        if (n_images or n_videos) and not is_multimodal:
+            raise ValueError("Qwen4 media inputs require its native processor.")
+    elif not getattr(template_caller, "chat_template", None):
         template_caller.chat_template = _FALLBACK_CHATML_JINJA
 
     # 0. Neutralize special-token strings in user-controlled text (no-op for normal data).
@@ -88,11 +96,6 @@ def _render_messages(
     def _encode(hf_msgs: list[dict], src_msgs: list[Message], add_generation_prompt: bool):
         """Render + tokenize, expanding media via the processor. Returns (input_ids, mm_outputs)."""
         if is_qwen4:
-            n_images, n_videos, n_audios = _count_media_in_messages(src_msgs)
-            if n_audios:
-                raise ValueError("Qwen4-35B-A3B supports image/video inputs, not audio inputs.")
-            if (n_images or n_videos) and not is_multimodal:
-                raise ValueError("Qwen4 media inputs require its native processor; only a tokenizer was loaded.")
             outputs = template_caller.apply_chat_template(
                 hf_msgs,
                 tokenize=True,
@@ -196,11 +199,11 @@ def _render_messages(
 
 
 class Renderer:
-    def __init__(self, processor: Processor, config=None, chat_template_kwargs: dict | None = None):
-        # ``config`` remains accepted for older callers. Supervision uses a prompt/full token
-        # diff; the processor/tokenizer determines which chat encoder to call.
+    def __init__(self, processor: Processor, config=None):
+        # ``config`` is accepted for call-site compatibility (ModelEngine passes the model config)
+        # but is no longer needed: supervision is located by a prompt/full diff, not a per-model
+        # marker table, so the renderer is model-agnostic.
         self.processor = processor
-        self.chat_template_kwargs = dict(chat_template_kwargs or {})
 
     def render_messages(
         self,
@@ -224,7 +227,7 @@ class Renderer:
         Returns:
             ModelInput with input_ids, attention_mask, labels, and loss_weights.
         """
-        return _render_messages(self.processor, messages, tools, is_generate, **(self.chat_template_kwargs | kwargs))
+        return _render_messages(self.processor, messages, tools, is_generate, **kwargs)
 
     def get_dummy_media_fragment(self, modality: str) -> dict:
         """Build (and cache) a minimal valid media fragment for ``modality`` ("image"|"video"|"audio")."""

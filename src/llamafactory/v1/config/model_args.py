@@ -14,7 +14,6 @@
 
 
 from dataclasses import dataclass, field
-from typing import Any
 
 from ..utils.types import AttentionFunction
 from .arg_utils import ModelClass, PluginConfig, get_plugin_config
@@ -29,10 +28,6 @@ class ModelArguments:
     custom_chat_template: str | None = field(
         default=None,
         metadata={"help": "Custom Jinja2 chat template string. Overrides the model's built-in template."},
-    )
-    chat_template_kwargs: dict[str, Any] | None = field(
-        default=None,
-        metadata={"help": "Chat encoder options, e.g. reasoning_effort and preserve_thinking for Qwen4."},
     )
     trust_remote_code: bool = field(
         default=False,
@@ -66,13 +61,6 @@ class ModelArguments:
     )
 
     def __post_init__(self) -> None:
-        if self.chat_template_kwargs is not None:
-            if not isinstance(self.chat_template_kwargs, dict):
-                raise ValueError("`chat_template_kwargs` must be a mapping.")
-            reserved = {"tokenize", "return_dict", "return_tensors", "add_generation_prompt", "tools", "chat_template"}
-            if reserved.intersection(self.chat_template_kwargs):
-                raise ValueError("`chat_template_kwargs` cannot override renderer-owned encoding arguments.")
-
         supported_flash_attn = [item.value for item in AttentionFunction]
         if self.flash_attn not in supported_flash_attn:
             raise ValueError(

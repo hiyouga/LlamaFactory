@@ -161,17 +161,7 @@ class DistributedInterface:
             timeout = training_args.dist_timeout
 
         if self._is_distributed:
-            backend = helper.get_process_group_backend()
-            dist_config = training_args.dist_config if training_args is not None else None
-            if (
-                backend == "nccl"
-                and dist_config is not None
-                and dist_config.name == "fsdp2"
-                and dist_config.get("offload_params", False)
-            ):
-                # Offloaded DTensor gradients need CPU collectives for global norm/clipping.
-                backend = "cpu:gloo,cuda:nccl"
-            init_process_group(timeout=timedelta(seconds=timeout), backend=backend)
+            init_process_group(timeout=timedelta(seconds=timeout), backend=helper.get_process_group_backend())
             self.model_device_mesh = init_device_mesh(
                 device_type=self.current_device.type,
                 mesh_shape=self.strategy.model_mesh_shape,
