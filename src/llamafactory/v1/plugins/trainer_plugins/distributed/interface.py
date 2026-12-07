@@ -39,11 +39,6 @@ class FSDP2Params:
     offload_params: bool = False
     pin_memory: bool = True
     dcp_path: str | None = None
-    reduce_dtype: Literal["float32", "bfloat16"] = "float32"
-
-    def __post_init__(self) -> None:
-        if self.reduce_dtype not in {"float32", "bfloat16"}:
-            raise ValueError("FSDP2 reduce_dtype must be float32 or bfloat16.")
 
 
 @dataclass

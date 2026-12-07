@@ -195,19 +195,8 @@ def load_checkpoint(model: HFModel, optimizer: torch.optim.Optimizer, ckpt_dir: 
 
     ckpt_optim_dir = os.path.join(ckpt_dir, "optimizer")
     optim_state = get_optimizer_state_dict(model, optimizer, options=options)
-    reader = dcp.FileSystemReader(ckpt_optim_dir)
-    saved_keys = reader.read_metadata().state_dict_metadata
-    # Adam initializes state lazily: text-only multimodal steps have no vision state.
-    # A fresh optimizer's DCP template includes those entries, so request only saved
-    # parameters while retaining strict loading of each saved parameter's state fields.
-    optim_state["state"] = {
-        name: state
-        for name, state in optim_state["state"].items()
-        if any(key.startswith(f"state.{name}.") for key in saved_keys)
-    }
-    dcp.load(state_dict=optim_state, storage_reader=reader)
-    optim_options = StateDictOptions(full_state_dict=False, cpu_offload=True, strict=False)
-    set_optimizer_state_dict(model, optimizer, optim_state, options=optim_options)
+    dcp.load(state_dict=optim_state, checkpoint_id=ckpt_optim_dir)
+    set_optimizer_state_dict(model, optimizer, optim_state, options=options)
 
 
 class FSDP2Engine:
@@ -217,10 +206,6 @@ class FSDP2Engine:
         self.local_rank = self.dist_interface.get_local_rank()
         self.world_size = self.dist_interface.get_world_size()
         self.mixed_precision = "bf16" if bf16 else "fp32"
-        reduce_dtype = dist_config.get("reduce_dtype", "float32")
-        if reduce_dtype not in {"float32", "bfloat16"}:
-            raise ValueError("FSDP2 reduce_dtype must be float32 or bfloat16.")
-        self.reduce_dtype = getattr(torch, reduce_dtype)
         self.reshard_after_forward = dist_config.get("reshard_after_forward", True)
         self.offload_params = dist_config.get("offload_params", False)
         self.pin_memory = dist_config.get("pin_memory", True)
@@ -242,12 +227,14 @@ class FSDP2Engine:
     def get_mp_policy(self) -> MixedPrecisionPolicy:
         if self.mixed_precision == "bf16":
             param_dtype = torch.bfloat16
+            reduce_dtype = torch.float32
         elif self.mixed_precision == "fp32":
             param_dtype = torch.float32
+            reduce_dtype = torch.float32
 
         return MixedPrecisionPolicy(
             param_dtype=param_dtype,
-            reduce_dtype=self.reduce_dtype,
+            reduce_dtype=reduce_dtype,
             cast_forward_inputs=True,
         )
 
@@ -295,19 +282,12 @@ class FSDP2Engine:
 
             logger.info("Applying FSDP wrap for LoRA layer separately.")
 
-        # Qwen4 inspects the n-gram weight's device before calling the inner embedding.
-        # Unshard at that owner boundary so CPU offload does not send its indices to CPU.
-        ngram_owners = {m for m in model.modules() if m.__class__.__name__ == "Qwen4MoeTextNGramEmbedding"}
-        owned_embeddings = {m.ngram_embedding for m in ngram_owners}
-
-        # Nested embeddings (e.g. Qwen4 PLE) must own their shards before the decoder
-        # is wrapped, otherwise its already-sharded parameters are wrapped a second time.
-        for name, module in reversed(list(model.named_modules())):
+        for name, module in model.named_modules():
             should_wrap = False
 
-            if type(module) in transformer_layer_cls_to_wrap or module in ngram_owners:
+            if type(module) in transformer_layer_cls_to_wrap:
                 should_wrap = True
-            elif isinstance(module, nn.Embedding) and module not in owned_embeddings:
+            elif isinstance(module, nn.Embedding):
                 if not getattr(model.config, "tie_word_embeddings", True):
                     should_wrap = True
 
@@ -358,16 +338,7 @@ class FSDP2Engine:
             logger.info("Materializing sharded model params...")
 
         device = get_current_accelerator()
-        offload_to_cpu = self.offload_params and self.fsdp_mesh is not None
-        model.to_empty(device=torch.device("cpu") if offload_to_cpu else device)
-        if offload_to_cpu:
-            # FSDP2 owns CPU parameter shards, while model buffers are used directly by
-            # CUDA/NPU forwards (e.g. Qwen4's persistent PLE hash tables).
-            for module in model.modules():
-                for name, buffer in module.named_buffers(recurse=False):
-                    module.register_buffer(
-                        name, buffer.to(device), persistent=name not in module._non_persistent_buffers_set
-                    )
+        model.to_empty(device=device)
 
         if dcp_path and os.path.exists(dcp_path):
             if self.rank == 0:
@@ -576,9 +547,7 @@ class FSDP2Engine:
         if not checkpoint_files:
             raise ValueError(f"No checkpoint files found in {hf_model_path}")
 
-        # Meta materialization also empties persistent buffers, e.g. Qwen4 PLE's n-gram
-        # hashing tables. Restore all checkpoint state, retaining references to live tensors.
-        tensor_map = model.state_dict(keep_vars=True)
+        param_map = dict(model.named_parameters())
         conversion_ctx = self._try_build_hf_weight_conversion_context(model)
         total_files = len(checkpoint_files)
 
@@ -605,13 +574,18 @@ class FSDP2Engine:
 
                         if source_pattern is not None:
                             template = conversion_ctx["converter_templates"][source_pattern]
-                            _, tensors = conversion_ctx["pending_converters"].setdefault(
-                                renamed_key, (copy.deepcopy(template), [])
+                            converter = conversion_ctx["pending_converters"].setdefault(
+                                renamed_key, copy.deepcopy(template)
                             )
-                            tensors.append((key, source_pattern, _make_safetensor_loader(ckpt_file, key)))
-                        elif renamed_key in tensor_map:
+                            converter.add_tensor(
+                                renamed_key,
+                                key,
+                                source_pattern,
+                                _make_safetensor_loader(ckpt_file, key),
+                            )
+                        elif renamed_key in param_map:
                             tensor = f.get_tensor(key)
-                            self._copy_weights(tensor_map[renamed_key], tensor)
+                            self._copy_weights(param_map[renamed_key], tensor)
             else:
                 state_dict = torch.load(ckpt_file, map_location="cpu")
                 for key, tensor in sorted(state_dict.items(), key=lambda item: sort_key(item[0])):
@@ -622,18 +596,18 @@ class FSDP2Engine:
                             key,
                             conversion_ctx["renamings"],
                             conversion_ctx["converters"],
-                            conversion_ctx["prefix"],
+                            prefix=conversion_ctx["prefix"],
                             meta_state_dict=conversion_ctx["meta_state_dict"],
                         )
 
                     if source_pattern is not None:
                         template = conversion_ctx["converter_templates"][source_pattern]
-                        _, tensors = conversion_ctx["pending_converters"].setdefault(
-                            renamed_key, (copy.deepcopy(template), [])
+                        converter = conversion_ctx["pending_converters"].setdefault(
+                            renamed_key, copy.deepcopy(template)
                         )
-                        tensors.append((key, source_pattern, tensor))
-                    elif renamed_key in tensor_map:
-                        self._copy_weights(tensor_map[renamed_key], tensor)
+                        converter.add_tensor(renamed_key, key, source_pattern, tensor)
+                    elif renamed_key in param_map:
+                        self._copy_weights(param_map[renamed_key], tensor)
                 del state_dict
                 gc.collect()
 
@@ -641,18 +615,13 @@ class FSDP2Engine:
             pending_count = len(conversion_ctx["pending_converters"])
             log_fn = getattr(logger, "info_rank0", logger.info)
             log_fn(f"Applying {pending_count} deferred HF weight conversions.")
-            for layer_name, (converter, tensors) in sorted(conversion_ctx["pending_converters"].items()):
-                # Experts / n-gram shards can span files. Sort all source keys together before
-                # stacking, instead of letting checkpoint file order permute the expert axis.
-                for key, source_pattern, tensor in sorted(tensors, key=lambda item: sort_key(item[0])):
-                    converter.add_tensor(layer_name, key, source_pattern, tensor)
-                tensors.clear()
+            for layer_name, converter in sorted(conversion_ctx["pending_converters"].items()):
                 realized_tensors = converter.convert(layer_name, model=model, config=model.config)
                 for target_name, tensor in realized_tensors.items():
                     if isinstance(tensor, list):
                         tensor = tensor[0]
-                    if target_name in tensor_map:
-                        self._copy_weights(tensor_map[target_name], tensor)
+                    if target_name in param_map:
+                        self._copy_weights(param_map[target_name], tensor)
                 del realized_tensors
                 gc.collect()
 

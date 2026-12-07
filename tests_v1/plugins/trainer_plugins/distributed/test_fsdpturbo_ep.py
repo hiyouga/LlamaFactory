@@ -103,7 +103,6 @@ def test_fsdpturbo_sets_public_efsdp_plan(monkeypatch, precision, dispatcher):
     engine = object.__new__(FSDPTurboFSDP2Engine)
     engine.dist_config = {"ep_dispatcher": dispatcher}
     engine.mixed_precision = precision
-    engine.reduce_dtype = torch.float32
     engine.ep_size = 4
     engine.ep_fsdp_size = 2
     engine.parallel_state = SimpleNamespace(efsdp_size=2, ep_mesh=object(), efsdp_mesh=object())
