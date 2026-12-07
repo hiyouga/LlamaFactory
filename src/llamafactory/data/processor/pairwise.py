@@ -45,7 +45,25 @@ class PairwiseDatasetProcessor(DatasetProcessor):
             prompt + [response[1]], images, videos, audios, self.processor
         )
         prompt_ids, chosen_ids = self.template.encode_oneturn(self.tokenizer, chosen_messages, system, tools)
-        _, rejected_ids = self.template.encode_oneturn(self.tokenizer, rejected_messages, system, tools)
+        rejected_prompt_ids, rejected_ids = self.template.encode_oneturn(
+            self.tokenizer, rejected_messages, system, tools
+        )
+
+        # The prompt may depend on the response, e.g. a reasoning template with `enable_thinking=None` appends an
+        # empty thought to the prompt only for a response without CoT. Share the common prefix as the prompt and
+        # keep the response-specific remainder in front of each response, excluded from the loss.
+        common_len = 0
+        while (
+            common_len < min(len(prompt_ids), len(rejected_prompt_ids))
+            and prompt_ids[common_len] == rejected_prompt_ids[common_len]
+        ):
+            common_len += 1
+
+        chosen_mask_len = len(prompt_ids) - common_len
+        rejected_mask_len = len(rejected_prompt_ids) - common_len
+        chosen_ids = prompt_ids[common_len:] + chosen_ids
+        rejected_ids = rejected_prompt_ids[common_len:] + rejected_ids
+        prompt_ids = prompt_ids[:common_len]
 
         if self.template.efficient_eos:
             chosen_ids += [self.tokenizer.eos_token_id]
@@ -62,10 +80,11 @@ class PairwiseDatasetProcessor(DatasetProcessor):
         chosen_ids = chosen_ids[:target_len]
         rejected_ids = rejected_ids[:target_len]
 
+        chosen_mask_len, rejected_mask_len = min(chosen_mask_len, target_len), min(rejected_mask_len, target_len)
         chosen_input_ids = prompt_ids + chosen_ids
-        chosen_labels = [IGNORE_INDEX] * source_len + chosen_ids
+        chosen_labels = [IGNORE_INDEX] * (source_len + chosen_mask_len) + chosen_ids[chosen_mask_len:]
         rejected_input_ids = prompt_ids + rejected_ids
-        rejected_labels = [IGNORE_INDEX] * source_len + rejected_ids
+        rejected_labels = [IGNORE_INDEX] * (source_len + rejected_mask_len) + rejected_ids[rejected_mask_len:]
         return chosen_input_ids, chosen_labels, rejected_input_ids, rejected_labels
 
     def preprocess_dataset(self, examples: dict[str, list[Any]]) -> dict[str, list[Any]]:
