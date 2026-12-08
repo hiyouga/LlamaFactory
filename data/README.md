@@ -44,6 +44,16 @@ Currently we support datasets in **alpaca** and **sharegpt** format. Allowed fil
 }
 ```
 
+## Sampling and validation
+
+For a non-streaming dataset, set `num_samples` in its `dataset_info.json` entry to sample rows at random. If the target exceeds the dataset size, the loader includes every row once, then draws the remaining rows with replacement.
+
+Setting `max_samples` in the training YAML keeps the first `max_samples` rows of each sampled dataset, or all rows if the dataset is smaller. This limit also applies to datasets listed in `eval_dataset`. A fractional `val_size` sets aside that fraction of the merged training datasets for validation.
+
+For example, with 4 source rows, `"num_samples": 12`, `max_samples: 8`, and `val_size: 0.25` yield 6 training rows and 2 validation rows. Omitting `num_samples` in the same example gives 3 training rows and 1 validation row.
+
+After oversampling, copies of a source row can appear in both splits. To keep the splits independent, supply an `eval_dataset` with separate source rows and leave `val_size` at its default of `0`. In streaming mode, the loader skips `num_samples` and requires `max_samples` to be unset.
+
 ## Alpaca Format
 
 ### Supervised Fine-Tuning Dataset
