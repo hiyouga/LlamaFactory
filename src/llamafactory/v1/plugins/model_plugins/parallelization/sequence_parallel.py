@@ -38,10 +38,20 @@ class SequenceParallelLossPlugin(BasePlugin):
 def apply_sequence_parallel(model, cp_size: int):
     from .hook import install_sequence_parallel_hook
 
+    if model.config._attn_implementation != "flash_attention_2":
+        raise ValueError("Sequence parallelism requires flash attention. Please set `flash_attn: flash_attention_2`.")
+
     install_sequence_parallel_hook(model)
     group = DistributedInterface().get_group(Dim.CP)
     apply_ulysses_attention(model, cp_size, group)
     apply_gdn_attention(model, cp_size)
+
+
+@SequenceParallelModelPlugin("qwen4_kv").register()
+def apply_qwen4_sequence_parallel(model, cp_size: int):
+    from .qwen4 import install_qwen4_kv_cp
+
+    install_qwen4_kv_cp(model, cp_size)
 
 
 @SequenceParallelLossPlugin("sequence_parallel_loss").register()
@@ -60,6 +70,8 @@ def sequence_parallel_loss(model, model_inputs, loss_fn=None, *, uses_mrope: boo
         device=DistributedInterface().current_device,
         device_mesh=device_mesh,
         uses_mrope=uses_mrope,
+        shard_alignment=getattr(model, "_cp_shard_alignment", 1),
+        native_positions=getattr(model, "_cp_native_positions", False),
     )
     labels = prepared.local_shift_labels
     loss_weights = prepared.local_shift_loss_weights

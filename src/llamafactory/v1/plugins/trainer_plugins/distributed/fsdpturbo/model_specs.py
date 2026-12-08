@@ -98,3 +98,12 @@ def _prepare_qwen3_moe_for_ep(model: HFModel) -> HFModel:
 )
 def _prepare_qwen3_5_moe_for_ep(model: HFModel) -> HFModel:
     return model
+
+
+@FSDPTurboEPModelSpec.register(
+    "qwen4_moe",
+    ep_modules=["model.language_model.layers.{*}.mlp.experts"],
+    ep_fsdp_modules=["model.language_model.layers.{*}.mlp.experts"],
+)
+def _prepare_qwen4_moe_for_ep(model: HFModel) -> HFModel:
+    return model
