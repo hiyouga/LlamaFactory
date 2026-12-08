@@ -14,6 +14,9 @@ Before running the Docker container with GPU support, you need to install the fo
    sudo apt-get update
    sudo apt-get install docker.io
 
+   # openSUSE
+   sudo zypper install docker
+
    # Or install Docker Engine from the official repository:
    # https://docs.docker.com/engine/install/
    ```
@@ -22,6 +25,9 @@ Before running the Docker container with GPU support, you need to install the fo
    ```bash
    # Ubuntu/Debian
    sudo apt-get install docker-compose
+
+   # openSUSE
+   sudo zypper install docker-compose
 
    # Or install the latest version:
    # https://docs.docker.com/compose/install/
@@ -37,6 +43,10 @@ Before running the Docker container with GPU support, you need to install the fo
    # Install nvidia-container-toolkit
    sudo apt-get update
    sudo apt-get install -y nvidia-container-toolkit
+
+   # openSUSE
+   sudo zypper addrepo https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo
+   sudo zypper --gpg-auto-import-keys install -y nvidia-container-toolkit
 
    # Restart Docker to apply changes
    sudo systemctl restart docker
