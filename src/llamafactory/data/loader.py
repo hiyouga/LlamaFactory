@@ -248,7 +248,7 @@ def _get_preprocessed_dataset(
     if not data_args.streaming:
         kwargs = dict(
             num_proc=data_args.preprocessing_num_workers,
-            load_from_cache_file=(not data_args.overwrite_cache) or (training_args.local_process_index != 0),
+            load_from_cache_file=data_args.should_load_preprocessing_cache(training_args.local_process_index),
             desc="Running tokenizer on dataset",
         )
 
