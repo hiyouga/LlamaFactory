@@ -25,21 +25,75 @@ if find_spec("hyper_parallel") is None:
 else:
     import torch
     from hyper_parallel.core.optimizer import ChainedOptimizer
+    from hyper_parallel.core.tensor_parallel.loss_parallel import _get_loss_parallel_mesh
 
+    from llamafactory.train.hyper_parallel.batching import ModelParallelBatchSampler
     from llamafactory.train.hyper_parallel.loader import load_hyper_parallel_model
     from llamafactory.train.hyper_parallel.model_registry import (
         apply_model_parallel_plan,
         apply_replicated_vision_plan,
         build_model_distributed_setup,
+        get_cp_input_preparer,
     )
     from llamafactory.train.hyper_parallel.trainer import (
         HyperParallelTrainer,
         _build_cp_shift_labels,
         _create_hyper_muon_optimizer,
-        _pad_inputs_for_model_cp,
-        _shard_inputs_for_cp,
     )
     from llamafactory.train.hyper_parallel.workflow import _prepare_hp_args
+
+
+@pytest.mark.parametrize("state_dict_type", ["FULL_STATE_DICT", "SHARDED_STATE_DICT"])
+def test_hyper_save_model_respects_fsdp_state_dict_type(tmp_path, state_dict_type):
+    from torch.distributed.fsdp import StateDictType
+
+    trainer = object.__new__(HyperParallelTrainer)
+    trainer.model = object()
+    trainer.processing_class = object()
+    trainer.args = SimpleNamespace(output_dir=str(tmp_path / "final"))
+    trainer.accelerator = SimpleNamespace(
+        state=SimpleNamespace(fsdp_plugin=SimpleNamespace(state_dict_type=StateDictType[state_dict_type]))
+    )
+    checkpoint_dir = str(tmp_path / "checkpoint-1")
+
+    with patch("llamafactory.train.hyper_parallel.trainer.export_to_hf_format") as export:
+        trainer.save_model(checkpoint_dir, _internal_call=True)
+        trainer.save_model()
+
+    if state_dict_type == "FULL_STATE_DICT":
+        assert [call.args for call in export.call_args_list] == [
+            (trainer.model, trainer.processing_class, checkpoint_dir),
+            (trainer.model, trainer.processing_class, trainer.args.output_dir),
+        ]
+    else:
+        export.assert_not_called()
+
+
+def test_load_best_model_uses_hyper_checkpoint():
+    trainer = object.__new__(HyperParallelTrainer)
+    trainer.model = object()
+    trainer.state = SimpleNamespace(best_model_checkpoint="checkpoint-10")
+    with (
+        patch("llamafactory.train.hyper_parallel.trainer.load_hsdp_model", return_value=True) as load,
+        patch("llamafactory.train.hyper_parallel.trainer.CustomSeq2SeqTrainer._load_best_model") as fallback,
+    ):
+        trainer._load_best_model()
+        load.assert_called_once_with(trainer.model, "checkpoint-10")
+        fallback.assert_not_called()
+        load.return_value = False
+        trainer._load_best_model()
+        fallback.assert_called_once_with()
+
+
+def test_gather_tp_metrics_ignores_repeated_ranks_and_last_batch_padding():
+    trainer = object.__new__(HyperParallelTrainer)
+    trainer._tp_size = 2
+    trainer.args = SimpleNamespace(eval_batch_size=2, dataloader_drop_last=False)
+    trainer.accelerator = SimpleNamespace(
+        gather=lambda values: torch.tensor([0, 1, 0, 1, 2, 0, 2, 0]),
+        gradient_state=SimpleNamespace(end_of_dataloader=True),
+    )
+    torch.testing.assert_close(trainer._gather_tp_metrics(None, num_examples=3), torch.arange(3))
 
 
 def test_create_hyper_muon_optimizer_preserves_llamafactory_parameter_split():
@@ -108,12 +162,24 @@ def test_cp_batch_adapter_keeps_global_mask_and_generates_local_positions():
         "attention_mask": torch.ones(1, 8, dtype=torch.long),
     }
 
-    sharded = _shard_inputs_for_cp(inputs, _CPMesh())
+    model = SimpleNamespace(config=SimpleNamespace(model_type="llama"), modules=lambda: [])
+    sharded = get_cp_input_preparer(model, _CPMesh())(inputs)
 
     torch.testing.assert_close(sharded["input_ids"], torch.arange(4, 8).unsqueeze(0))
     torch.testing.assert_close(sharded["labels"], inputs["labels"])
     torch.testing.assert_close(sharded["position_ids"], torch.arange(4, 8).unsqueeze(0))
     torch.testing.assert_close(sharded["attention_mask"], inputs["attention_mask"])
+    assert "attention_mask_kind" not in sharded
+
+    model.config.model_type = "qwen3_moe"
+    broadcast = get_cp_input_preparer(model, _CPMesh())(inputs)
+    torch.testing.assert_close(broadcast["attention_mask"], inputs["attention_mask"].bool()[:, None, None, :])
+    assert broadcast["attention_mask_kind"] == "padding"
+
+    visibility = {"input_ids": inputs["input_ids"], "attention_mask": broadcast["attention_mask"]}
+    sharded_visibility = get_cp_input_preparer(model, _CPMesh())(visibility)
+    torch.testing.assert_close(sharded_visibility["attention_mask"], visibility["attention_mask"])
+    assert "attention_mask_kind" not in sharded_visibility
 
 
 def test_cp_shift_labels_preserve_cross_rank_causal_boundary():
@@ -124,6 +190,24 @@ def test_cp_shift_labels_preserve_cross_rank_causal_boundary():
 
     torch.testing.assert_close(rank0_labels, torch.tensor([[11, 12, 13, 14]]))
     torch.testing.assert_close(rank1_labels, torch.tensor([[15, 16, 17, -100]]))
+
+
+def test_model_parallel_batch_sampler_repeats_each_batch_for_tp_and_cp_peers():
+    sampler = torch.utils.data.SequentialSampler(range(8))
+    batch_sampler = ModelParallelBatchSampler(
+        sampler,
+        batch_size=2,
+        drop_last=False,
+        repeat_factor=4,
+        logical_group_size=2,
+    )
+
+    batches = list(batch_sampler)
+    assert len(batches) == 16
+    assert batches[:4] == [[0, 1]] * 4
+    assert batches[4:8] == [[2, 3]] * 4
+    assert batches[8:12] == [[4, 5]] * 4
+    assert batches[12:] == [[6, 7]] * 4
 
 
 def test_model_cp_padding_preserves_multimodal_fields():
@@ -143,7 +227,8 @@ def test_model_cp_padding_preserves_multimodal_fields():
         "image_grid_thw": image_grid_thw,
     }
 
-    padded = _pad_inputs_for_model_cp(inputs, _CPMesh())
+    model = SimpleNamespace(modules=lambda: [SimpleNamespace(_hp_cp_shards_inputs=True)])
+    padded = get_cp_input_preparer(model, _CPMesh())(inputs)
 
     assert padded["input_ids"].shape[-1] == 8
     torch.testing.assert_close(padded["labels"][..., -2:], torch.full((1, 2), -100))
@@ -190,6 +275,7 @@ def test_training_step_compensates_accelerate_gradient_accumulation_scaling():
         torch.nn.init.ones_(model.weight)
         trainer = object.__new__(HyperParallelTrainer)
         trainer._cp_size = 1
+        trainer._loss_parallel = False
         trainer.args = SimpleNamespace(n_gpu=1, gradient_accumulation_steps=2)
         trainer.current_gradient_accumulation_steps = 2
         trainer.model_accepts_loss_kwargs = model_accepts_loss_kwargs
@@ -207,6 +293,66 @@ def test_training_step_compensates_accelerate_gradient_accumulation_scaling():
 
         torch.testing.assert_close(logged_loss, torch.tensor(expected_loss))
         torch.testing.assert_close(model.weight.grad, torch.full_like(model.weight, expected_loss))
+
+
+def test_training_step_normalizes_single_element_loss_for_trainer_accounting():
+    model = torch.nn.Linear(1, 1, bias=False)
+    torch.nn.init.ones_(model.weight)
+    trainer = object.__new__(HyperParallelTrainer)
+    trainer._cp_size = 1
+    trainer._loss_parallel = False
+    trainer.args = SimpleNamespace(n_gpu=1, gradient_accumulation_steps=1)
+    trainer.model_accepts_loss_kwargs = True
+    trainer.compute_loss_func = None
+    trainer._prepare_inputs = lambda inputs: inputs
+    trainer.compute_loss_context_manager = nullcontext
+    trainer.compute_loss = lambda model, inputs, num_items_in_batch=None: model.weight.reshape(1)
+    trainer.accelerator = SimpleNamespace(
+        sync_gradients=True,
+        gradient_accumulation_steps=1,
+        backward=lambda loss: loss.backward(),
+    )
+
+    logged_loss = trainer.training_step(model, {}, num_items_in_batch=1)
+
+    assert logged_loss.shape == torch.Size([])
+    torch.testing.assert_close(logged_loss, torch.tensor(1.0))
+    torch.testing.assert_close(model.weight.grad, torch.ones_like(model.weight))
+
+
+def test_training_step_keeps_loss_parallel_active_through_backward():
+    model = torch.nn.Linear(1, 1, bias=False)
+    torch.nn.init.ones_(model.weight)
+    tp_mesh = object()
+    trainer = object.__new__(HyperParallelTrainer)
+    trainer._cp_size = 1
+    trainer._loss_parallel = True
+    trainer._tp_mesh = tp_mesh
+    trainer.args = SimpleNamespace(n_gpu=1, gradient_accumulation_steps=1)
+    trainer.model_accepts_loss_kwargs = True
+    trainer.compute_loss_func = None
+    trainer._prepare_inputs = lambda inputs: inputs
+    trainer.compute_loss_context_manager = nullcontext
+
+    def _compute_loss(model, inputs, num_items_in_batch=None):
+        assert _get_loss_parallel_mesh() is tp_mesh
+        return model.weight.sum()
+
+    def _backward(loss):
+        assert _get_loss_parallel_mesh() is tp_mesh
+        loss.backward()
+
+    trainer.compute_loss = _compute_loss
+    trainer.accelerator = SimpleNamespace(
+        sync_gradients=True,
+        gradient_accumulation_steps=1,
+        backward=_backward,
+    )
+
+    trainer.training_step(model, {}, num_items_in_batch=1)
+
+    torch.testing.assert_close(model.weight.grad, torch.ones_like(model.weight))
+    assert _get_loss_parallel_mesh() is None
 
 
 @pytest.mark.parametrize("activation_checkpoint", [None, SimpleNamespace(mode="full")])
@@ -241,6 +387,7 @@ def test_hyper_model_loader_uses_meta_then_parallelize_path(activation_checkpoin
         trust_remote_code=False,
         use_kt=False,
         use_v1_kernels=True,
+        ple_embedding_on_cpu=True,
         print_param_status=False,
         compute_dtype=torch.bfloat16,
     )
@@ -292,9 +439,9 @@ def test_hyper_model_loader_uses_meta_then_parallelize_path(activation_checkpoin
 def _make_hyper_workflow_args(finetuning_type="full"):
     finetuning_args = SimpleNamespace(
         hyper_parallel_args=None,
-        hyper_parallel_cp_size=1,
-        hyper_parallel_ep_size=1,
-        hyper_parallel_efsdp_size=1,
+        hyper_parallel_cp_size=None,
+        hyper_parallel_ep_size=None,
+        hyper_parallel_efsdp_size=None,
         hyper_parallel_token_dispatcher="all_to_all",
         finetuning_type=finetuning_type,
         use_asft_loss=False,
@@ -310,14 +457,39 @@ def _make_hyper_workflow_args(finetuning_type="full"):
 
 def test_prepare_hp_args_accepts_supported_full_tuning():
     finetuning_args, model_args = _make_hyper_workflow_args()
+    finetuning_args.hyper_parallel_ep_size = 4
     training_args = SimpleNamespace(bf16=True, fp16=False)
 
-    with patch("hyper_parallel.integration.llamafactory.utils.dist.get_world_size", return_value=1):
+    with (
+        patch("hyper_parallel.integration.llamafactory.utils.dist.get_world_size", return_value=8),
+        patch("hyper_parallel.integration.llamafactory.utils.MeshContext.build_meshs"),
+    ):
         hp_args = _prepare_hp_args(finetuning_args, model_args, training_args)
+        mesh_context = hp_args.build_distributed_setup().mesh_context
 
     assert hp_args.cp_size == 1
-    assert hp_args.ep_size == 1
+    assert hp_args.ep_size == 4
+    assert hp_args.efsdp_size is None
+    assert mesh_context.edp_shard_size == 2
     assert hp_args.param_dtype == "bfloat16"
+
+
+def test_prepare_hp_args_preserves_inline_parallel_sizes_unless_explicitly_overridden():
+    finetuning_args, model_args = _make_hyper_workflow_args()
+    finetuning_args.hyper_parallel_args = {"tp_size": 4, "ep_size": 4, "efsdp_size": 4}
+    training_args = SimpleNamespace(bf16=True, fp16=False)
+
+    with patch("hyper_parallel.integration.llamafactory.utils.dist.get_world_size", return_value=16):
+        hp_args = _prepare_hp_args(finetuning_args, model_args, training_args)
+
+    assert (hp_args.tp_size, hp_args.ep_size, hp_args.efsdp_size) == (4, 4, 4)
+
+    finetuning_args.hyper_parallel_ep_size = 2
+    finetuning_args.hyper_parallel_efsdp_size = 8
+    with patch("hyper_parallel.integration.llamafactory.utils.dist.get_world_size", return_value=16):
+        hp_args = _prepare_hp_args(finetuning_args, model_args, training_args)
+
+    assert (hp_args.tp_size, hp_args.ep_size, hp_args.efsdp_size) == (4, 2, 8)
 
 
 def test_prepare_hp_args_rejects_parameter_efficient_tuning():
@@ -464,6 +636,34 @@ def test_qwen3_cp_keeps_user_layout_fields_without_the_fallback_hook():
     assert spec.region_dispatch is None
 
 
+@pytest.mark.parametrize("ep_size,explicit_rule", [(1, False), (4, False), (4, True)])
+def test_qwen4_ep_replacement_resolves_from_model_registry(ep_size, explicit_rule):
+    from hyper_parallel.integration.llamafactory import HyperParallelArguments
+
+    match = "model.language_model.layers.*.mlp.experts"
+    target = "hyper_parallel.components.modules.GroupedExperts"
+    plan_overrides = (
+        [{"match": match, "replace": {"kind": "module", "implementation": {"_target_": target}}}]
+        if explicit_rule
+        else None
+    )
+    hp_args = HyperParallelArguments(
+        tp_size=4, ep_size=ep_size, loss_parallel=True, device_type="npu", plan_overrides=plan_overrides
+    )
+    with (
+        patch("hyper_parallel.integration.llamafactory.utils.dist.get_world_size", return_value=16),
+        patch("hyper_parallel.integration.llamafactory.utils.MeshContext.build_meshs"),
+    ):
+        setup = build_model_distributed_setup(hp_args, "qwen4_moe")
+
+    if ep_size == 1:
+        assert not setup.module_replacements
+    else:
+        (replacement,) = setup.module_replacements
+        assert replacement.match == (match,)
+        assert replacement.replacement_target == target
+
+
 @pytest.mark.parametrize("model_type", ["qwen3_moe", "qwen3_vl_moe"])
 @pytest.mark.parametrize("cp_size,ep_size,world_size", [(1, 1, 2), (1, 4, 8), (2, 1, 8), (2, 4, 8)])
 def test_model_parallel_plans_resolve_with_current_hyper_schema(model_type, cp_size, ep_size, world_size):
@@ -481,8 +681,8 @@ def test_model_parallel_plans_resolve_with_current_hyper_schema(model_type, cp_s
         replacement = setup.module_replacements[0]
         assert replacement.replacement_target == "hyper_parallel.components.modules.GroupedQueryAttention"
         assert replacement.static_arguments["fuse_qkv"] is False
-        assert replacement.static_arguments["overlap"] is True
-        assert replacement.static_arguments["ulysses_degree"] is None
+        assert replacement.static_arguments["ulysses_cp_size"] == cp_size
+        assert replacement.static_arguments["cp_comm_overlap"] is True
     else:
         assert not setup.module_replacements
     if cp_size == ep_size == 1:
