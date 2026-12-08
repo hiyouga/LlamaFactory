@@ -48,7 +48,7 @@ def npu_swiglu_forward(self, hidden_state):
         hidden_state (Tensor): Input hidden state.
 
     Returns:
-        Tensor: Output of SwiGLU.
+        Tensor: MLP output after applying ``down_proj`` to the SwiGLU activation.
     """
     return self.down_proj(
         torch_npu.npu_swiglu(torch.cat((self.gate_proj(hidden_state), self.up_proj(hidden_state)), dim=-1), dim=-1)

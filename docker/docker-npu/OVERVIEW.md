@@ -16,10 +16,10 @@ The following `latest` NPU image tags are available:
 
 | Product series | Operating system | Tag |
 | --- | --- | --- |
-| Atlas A2 products | Ubuntu 22.04 | `latest-910b-ubuntu` |
-| Atlas A3 products | Ubuntu 22.04 | `latest-a3-ubuntu` |
-| Atlas A2 products | openEuler 24.03 | `latest-910b-openeuler` |
-| Atlas A3 products | openEuler 24.03 | `latest-a3-openeuler` |
+| Atlas A2 training products | Ubuntu 22.04 | `latest-910b-ubuntu` |
+| Atlas A3 training products | Ubuntu 22.04 | `latest-a3-ubuntu` |
+| Atlas A2 training products | openEuler 24.03 | `latest-910b-openeuler` |
+| Atlas A3 training products | openEuler 24.03 | `latest-a3-openeuler` |
 | Ascend 950PR&950DT products | Ubuntu 22.04 | `latest-950-ubuntu` |
 | Ascend 950PR&950DT products | openEuler 24.03 | `latest-950-openeuler` |
 
@@ -181,7 +181,7 @@ To build an image with Docker Compose without starting a container, use `docker 
 ## Hardware Support and Compatibility Notes
 
 - A2 images use the `910b` CANN base image; A3 images use the `a3` CANN base image; 950PR&950DT images use the `950` CANN base image.
-- The image build targets both x86-64 (`linux/amd64`) and AArch64 (`linux/arm64`) hosts. The CPU architecture is independent of whether the product series is A2, A3, or 950PR&950DT.
+- The image build targets both x86-64 (`linux/amd64`) and AArch64 (`linux/arm64`) hosts. The host CPU architecture is independent of the selected NPU products.
 - Ubuntu 22.04 and openEuler 24.03 refer to the operating system inside the container.
 - Legacy NPU tags are replaced by the `latest-<910b|a3|950>-<ubuntu|openeuler>` format.
 - Validate the exact driver, firmware, CANN, and SoC combination before production deployment.
