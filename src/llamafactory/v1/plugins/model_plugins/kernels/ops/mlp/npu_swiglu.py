@@ -92,6 +92,12 @@ _MODEL_TYPE_TO_PATCHES = {
     "qwen3_5_moe_text": {
         "Qwen3_5MoeMLP": npu_swiglu_forward,
     },
+    "qwen4_moe": {
+        "Qwen4MoeTextMLP": npu_swiglu_forward,
+    },
+    "qwen4_moe_text": {
+        "Qwen4MoeTextMLP": npu_swiglu_forward,
+    },
 }
 
 

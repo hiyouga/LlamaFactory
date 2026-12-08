@@ -113,7 +113,7 @@ def test_flash_linear_attention_kernels_compose_with_auto(monkeypatch):
         lambda model, **kwargs: auto_calls.append((model, kwargs)) or model,
     )
     # FLA execution is outside this bridge test; its external runtime is not required.
-    monkeypatch.setattr(FlashLinearAttentionKernel, "check_deps", staticmethod(lambda: None))
+    monkeypatch.setattr(FlashLinearAttentionKernel, "_check_fsdp_turbo_deps", staticmethod(lambda: None))
     chunk_backend_op = get_op("chunk_gated_delta_rule")
     recurrent_backend_op = get_op("fused_recurrent_gated_delta_rule")
 
@@ -144,10 +144,28 @@ def test_flash_linear_attention_kernel_validates_config(monkeypatch):
 
     model = nn.Sequential(nn.Linear(2, 2))
     monkeypatch.setattr(FlashLinearAttentionKernel, "check_device", staticmethod(lambda: None))
-    monkeypatch.setattr(FlashLinearAttentionKernel, "check_deps", staticmethod(lambda: None))
+    monkeypatch.setattr(FlashLinearAttentionKernel, "_check_fsdp_turbo_deps", staticmethod(lambda: None))
 
     with pytest.raises(ValueError, match="chunk_size"):
         FlashLinearAttentionKernel.apply(model=model, config={"include_kernels": "auto", "chunk_size": 48})
 
     with pytest.raises(ValueError, match="Unsupported Flash Linear Attention kernels"):
         FlashLinearAttentionKernel.apply(model=model, config={"include_kernels": "not_a_kernel"})
+
+
+def test_auto_fla_uses_registered_kernel_without_fsdp_turbo(monkeypatch):
+    from llamafactory.v1.plugins.model_plugins.kernels import interface
+    from llamafactory.v1.plugins.model_plugins.kernels.ops.linear_attention.fla import FlashLinearAttentionKernel
+
+    model = _FLAModel()
+    monkeypatch.setattr(interface, "get_current_accelerator", lambda: MagicMock(type=interface.DeviceType.NPU))
+    monkeypatch.setattr(FlashLinearAttentionKernel, "check_device", staticmethod(lambda: None))
+    monkeypatch.setitem(interface._AUTO_KERNELS, interface.DeviceType.NPU, ("flash-linear-attention",))
+
+    with (
+        patch.object(FlashLinearAttentionKernel, "_apply_ascend_triton", return_value=model) as local_fla,
+        patch.object(FlashLinearAttentionKernel, "_check_fsdp_turbo_deps") as external_deps,
+    ):
+        assert interface.apply_kernels(model, {"name": "auto"}) is model
+        local_fla.assert_called_once_with(model)
+        external_deps.assert_not_called()
