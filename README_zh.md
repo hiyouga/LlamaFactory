@@ -491,24 +491,22 @@ hf auth login
 
 ## 软硬件依赖
 
-| 必需项        | 至少     | 推荐      |
-| ------------ | ------- | --------- |
-| python       | 3.11     | >=3.11   |
-| torch        | 2.0.0   | 2.6.0     |
-| torchvision  | 0.15.0  | 0.21.0    |
-| transformers | 4.49.0  | 4.50.0    |
-| datasets     | 2.16.0  | 3.2.0     |
-| accelerate   | 0.34.0  | 1.2.1     |
-| peft         | 0.14.0  | 0.15.1    |
-| trl          | 0.8.6   | 0.9.6     |
+从源码安装时会根据 [`pyproject.toml`](pyproject.toml) 解析依赖。如果需要提前安装依赖，请选择满足以下核心依赖约束的版本。
 
-| 可选项        | 至少     | 推荐      |
-| ------------ | ------- | --------- |
-| CUDA         | 11.6    | 12.2      |
-| deepspeed    | 0.10.0  | 0.16.4    |
-| bitsandbytes | 0.39.0  | 0.43.1    |
-| vllm         | 0.4.3   | 0.8.2     |
-| flash-attn   | 2.5.6   | 2.7.2     |
+| 依赖         | 源码安装版本要求                        |
+| ------------ | -------------------------------------- |
+| Python       | `>=3.11.0`                             |
+| torch        | `>=2.4.0`                              |
+| torchvision  | `>=0.19.0`                             |
+| torchaudio   | `>=2.4.0`                              |
+| transformers | `>=4.55.0, <=5.17.0, !=4.57.0, !=5.6.0` |
+| datasets     | `>=2.16.0, <=4.0.0`                    |
+| accelerate   | `>=1.3.0, <=1.11.0`                    |
+| peft         | `>=0.18.0, <=0.18.1`                   |
+| trl          | `>=0.18.0, <=0.24.0`                   |
+| torchdata    | `>=0.10.0, <=0.11.0`                   |
+
+使用 GPU 时，请根据 [PyTorch 安装指南](https://pytorch.org/get-started/locally/) 选择适用于当前平台且相互兼容的 PyTorch、torchvision 和 torchaudio 构建版本。DeepSpeed、bitsandbytes、vLLM 等可选功能的依赖请见 [`requirements/`](requirements/) 中的对应文件。
 
 ### 硬件依赖
 
