@@ -340,20 +340,12 @@ class OpenAIDatasetConverter(DatasetConverter):
         if isinstance(tools, dict) or isinstance(tools, list):
             tools = json.dumps(tools, ensure_ascii=False)
 
-        short_system_prompt = "detailed thinking off"
-        if not system:
-            if not tools:
+        if self.data_args.enable_thinking is False:
+            short_system_prompt = "detailed thinking off"
+            if not system:
                 system = short_system_prompt
-            else:
-                pass
-        else:
-            if not tools:
-                if "detailed thinking on" in system or "detailed thinking off" in system:
-                    pass
-                else:
-                    system += "\n" + short_system_prompt
-            else:
-                system += "\n"
+            elif "detailed thinking on" not in system and "detailed thinking off" not in system:
+                system += "\n" + short_system_prompt
 
         output = {
             "_prompt": prompt,
