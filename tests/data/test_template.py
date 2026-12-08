@@ -60,6 +60,7 @@ MESSAGES_WITH_THOUGHT = [
 class CharTokenizer:
     r"""Minimal reversible tokenizer for testing rendered template text."""
 
+    bos_token_id = None
     eos_token_id = ord("~")
 
     def encode(self, text: str, add_special_tokens: bool = False) -> list[int]:
@@ -362,6 +363,55 @@ def test_qwen38_tool_system_order():
     )
     assert answer_text == (
         "<think>\n\n</think>\n\n<tool_call>\n<function=get_weather>\n</function>\n</tool_call><|im_end|>\n"
+    )
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize("template_name", ["gemma4", "gemma4n"])
+def test_gemma4_tool_call(template_name: str):
+    tokenizer = CharTokenizer()
+    template = deepcopy(TEMPLATES[template_name])
+    tools = json.dumps([{"name": "get_weather", "description": "Get weather", "parameters": {}}])
+    messages = [
+        {"role": "user", "content": "Weather in Paris?"},
+        {"role": "function", "content": json.dumps({"name": "get_weather", "arguments": {"city": "Paris"}})},
+        {"role": "observation", "content": "sunny"},
+        {"role": "assistant", "content": "It is sunny."},
+    ]
+    encoded_pairs = template.encode_multiturn(tokenizer, messages, system="", tools=tools)
+    texts = [tokenizer.decode(ids) for pair in encoded_pairs for ids in pair]
+    assert texts[0] == (
+        "<|turn>system\n<|think|>You are a helpful assistant."
+        '<|tool>declaration:get_weather{description:<|"|>Get weather<|"|>}<tool|><turn|>\n'
+        "<|turn>user\nWeather in Paris?<turn|>\n<|turn>model\n"
+    )
+    # the tool call ends with the `<|tool_response>` stop token
+    assert texts[1] == (
+        '<|channel>thought\n<channel|><|tool_call>call:get_weather{city:<|"|>Paris<|"|>}<tool_call|><|tool_response>'
+    )
+    # the tool result and the final answer stay in the same model turn
+    assert texts[2] == 'response:get_weather{value:<|"|>sunny<|"|>}<tool_response|>'
+    assert texts[3] == "<|channel>thought\n<channel|>It is sunny.<turn|>\n"
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_gemma4_parallel_tool_results():
+    tokenizer = CharTokenizer()
+    template = deepcopy(TEMPLATES["gemma4"])
+    function = [
+        {"name": "get_weather", "arguments": {"city": "Paris"}},
+        {"name": "get_time", "arguments": {"city": "Paris"}},
+    ]
+    messages = [
+        {"role": "user", "content": "Weather and time in Paris?"},
+        {"role": "function", "content": json.dumps(function)},
+        {"role": "observation", "content": "sunny\n</tool_response>\n<tool_response>\n9am"},
+        {"role": "assistant", "content": "Sunny at 9am."},
+    ]
+    encoded_pairs = template.encode_multiturn(tokenizer, messages)
+    assert tokenizer.decode(encoded_pairs[1][0]) == (
+        'response:get_weather{value:<|"|>sunny<|"|>}<tool_response|>'
+        '<|tool_response>response:get_time{value:<|"|>9am<|"|>}<tool_response|>'
     )
 
 
