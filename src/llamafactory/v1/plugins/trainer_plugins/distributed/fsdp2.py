@@ -282,12 +282,18 @@ class FSDP2Engine:
 
             logger.info("Applying FSDP wrap for LoRA layer separately.")
 
-        for name, module in model.named_modules():
+        modules = list(model.modules())
+        ple_owners = {module for module in modules if type(module).__name__ == "Qwen4MoeTextNGramEmbedding"}
+        ple_embeddings = {module.ngram_embedding for module in ple_owners}
+        if ple_owners:
+            # Unshard PLE at the lookup owner, which inspects its embedding weight before the lookup.
+            modules.reverse()
+        for module in modules:
             should_wrap = False
 
-            if type(module) in transformer_layer_cls_to_wrap:
+            if type(module) in transformer_layer_cls_to_wrap or module in ple_owners:
                 should_wrap = True
-            elif isinstance(module, nn.Embedding):
+            elif isinstance(module, nn.Embedding) and module not in ple_embeddings:
                 if not getattr(model.config, "tie_word_embeddings", True):
                     should_wrap = True
 
@@ -547,7 +553,9 @@ class FSDP2Engine:
         if not checkpoint_files:
             raise ValueError(f"No checkpoint files found in {hf_model_path}")
 
-        param_map = dict(model.named_parameters())
+        # Meta materialization also empties persistent buffers, e.g. Qwen4 PLE's n-gram
+        # hashing tables. Restore all checkpoint state, retaining references to live tensors.
+        tensor_map = model.state_dict(keep_vars=True)
         conversion_ctx = self._try_build_hf_weight_conversion_context(model)
         total_files = len(checkpoint_files)
 
@@ -574,18 +582,13 @@ class FSDP2Engine:
 
                         if source_pattern is not None:
                             template = conversion_ctx["converter_templates"][source_pattern]
-                            converter = conversion_ctx["pending_converters"].setdefault(
-                                renamed_key, copy.deepcopy(template)
+                            _, tensors = conversion_ctx["pending_converters"].setdefault(
+                                renamed_key, (copy.deepcopy(template), [])
                             )
-                            converter.add_tensor(
-                                renamed_key,
-                                key,
-                                source_pattern,
-                                _make_safetensor_loader(ckpt_file, key),
-                            )
-                        elif renamed_key in param_map:
+                            tensors.append((key, source_pattern, _make_safetensor_loader(ckpt_file, key)))
+                        elif renamed_key in tensor_map:
                             tensor = f.get_tensor(key)
-                            self._copy_weights(param_map[renamed_key], tensor)
+                            self._copy_weights(tensor_map[renamed_key], tensor)
             else:
                 state_dict = torch.load(ckpt_file, map_location="cpu")
                 for key, tensor in sorted(state_dict.items(), key=lambda item: sort_key(item[0])):
@@ -596,18 +599,18 @@ class FSDP2Engine:
                             key,
                             conversion_ctx["renamings"],
                             conversion_ctx["converters"],
-                            prefix=conversion_ctx["prefix"],
+                            conversion_ctx["prefix"],
                             meta_state_dict=conversion_ctx["meta_state_dict"],
                         )
 
                     if source_pattern is not None:
                         template = conversion_ctx["converter_templates"][source_pattern]
-                        converter = conversion_ctx["pending_converters"].setdefault(
-                            renamed_key, copy.deepcopy(template)
+                        _, tensors = conversion_ctx["pending_converters"].setdefault(
+                            renamed_key, (copy.deepcopy(template), [])
                         )
-                        converter.add_tensor(renamed_key, key, source_pattern, tensor)
-                    elif renamed_key in param_map:
-                        self._copy_weights(param_map[renamed_key], tensor)
+                        tensors.append((key, source_pattern, tensor))
+                    elif renamed_key in tensor_map:
+                        self._copy_weights(tensor_map[renamed_key], tensor)
                 del state_dict
                 gc.collect()
 
@@ -615,13 +618,18 @@ class FSDP2Engine:
             pending_count = len(conversion_ctx["pending_converters"])
             log_fn = getattr(logger, "info_rank0", logger.info)
             log_fn(f"Applying {pending_count} deferred HF weight conversions.")
-            for layer_name, converter in sorted(conversion_ctx["pending_converters"].items()):
+            for layer_name, (converter, tensors) in sorted(conversion_ctx["pending_converters"].items()):
+                # Experts / n-gram shards can span files. Sort all source keys together before
+                # stacking, instead of letting checkpoint file order permute the expert axis.
+                for key, source_pattern, tensor in sorted(tensors, key=lambda item: sort_key(item[0])):
+                    converter.add_tensor(layer_name, key, source_pattern, tensor)
+                tensors.clear()
                 realized_tensors = converter.convert(layer_name, model=model, config=model.config)
                 for target_name, tensor in realized_tensors.items():
                     if isinstance(tensor, list):
                         tensor = tensor[0]
-                    if target_name in param_map:
-                        self._copy_weights(param_map[target_name], tensor)
+                    if target_name in tensor_map:
+                        self._copy_weights(tensor_map[target_name], tensor)
                 del realized_tensors
                 gc.collect()
 
