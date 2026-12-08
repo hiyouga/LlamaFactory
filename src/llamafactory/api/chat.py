@@ -22,6 +22,7 @@ from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Optional
 
 from ..data import Role as DataRole
+from ..data.mm_plugin import _flatten_transparency
 from ..extras import logging
 from ..extras.constants import AUDIO_PLACEHOLDER, IMAGE_PLACEHOLDER, VIDEO_PLACEHOLDER
 from ..extras.misc import is_env_enabled
@@ -130,7 +131,8 @@ def _process_request(
                         check_ssrf_url(image_url)
                         image_stream = requests.get(image_url, stream=True).raw
 
-                    images.append(Image.open(image_stream).convert("RGB"))
+                    image = Image.open(image_stream)
+                    images.append(_flatten_transparency(image))
                 elif input_item.type == "video_url":
                     text_content += VIDEO_PLACEHOLDER
                     video_url = input_item.video_url.url
