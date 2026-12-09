@@ -17,7 +17,9 @@
 
 import json
 import os
+from contextlib import nullcontext
 from functools import partial
+from tempfile import TemporaryDirectory
 from types import MethodType
 from typing import TYPE_CHECKING, Any, Optional, Union
 
@@ -188,8 +190,43 @@ class CustomSeq2SeqTrainer(Seq2SeqTrainer):
 
         return loss, generated_tokens, labels
 
+    def predict_and_save(
+        self, dataset: Union["Dataset", dict[str, "Dataset"]], skip_special_tokens: bool = True, **gen_kwargs
+    ) -> None:
+        r"""Run generation and save predictions and metrics for one or more evaluation datasets."""
+        if not isinstance(dataset, dict):
+            result = self.predict(dataset, metric_key_prefix="predict", **gen_kwargs)
+            self.log_metrics("predict", result.metrics)
+            self.save_metrics("predict", result.metrics)
+            self.save_predictions(dataset, result, skip_special_tokens)
+            return
+
+        metrics = {}
+        # Write all named datasets to a temporary file before replacing the previous predictions.
+        output_file = os.path.join(self.args.output_dir, "generated_predictions.jsonl")
+        output_dir = TemporaryDirectory(dir=self.args.output_dir) if self.is_world_process_zero() else nullcontext()
+        with output_dir as temp_dir:
+            temp_file = os.path.join(temp_dir, "generated_predictions.jsonl") if temp_dir is not None else None
+            for name, split in dataset.items():
+                result = self.predict(split, metric_key_prefix=f"predict_{name}", **gen_kwargs)
+                metrics.update(result.metrics)
+                self.save_predictions(split, result, skip_special_tokens, dataset_name=name, output_file=temp_file)
+
+            if temp_file is not None:
+                os.replace(temp_file, output_file)
+                logger.info_rank0(f"Saved prediction results to {output_file}")
+
+        self.log_metrics("predict", metrics)
+        self.save_metrics("predict", metrics)
+
     def save_predictions(
-        self, dataset: "Dataset", predict_results: "PredictionOutput", skip_special_tokens: bool = True
+        self,
+        dataset: "Dataset",
+        predict_results: "PredictionOutput",
+        skip_special_tokens: bool = True,
+        *,
+        dataset_name: str | None = None,
+        output_file: str | None = None,
     ) -> None:
         r"""Save model predictions to `output_dir`.
 
@@ -198,8 +235,9 @@ class CustomSeq2SeqTrainer(Seq2SeqTrainer):
         if not self.is_world_process_zero():
             return
 
-        output_prediction_file = os.path.join(self.args.output_dir, "generated_predictions.jsonl")
-        logger.info_rank0(f"Saving prediction results to {output_prediction_file}")
+        if output_file is None:
+            output_file = os.path.join(self.args.output_dir, "generated_predictions.jsonl")
+            logger.info_rank0(f"Saving prediction results to {output_file}")
 
         labels = np.where(
             predict_results.label_ids != IGNORE_INDEX, predict_results.label_ids, self.processing_class.pad_token_id
@@ -225,6 +263,10 @@ class CustomSeq2SeqTrainer(Seq2SeqTrainer):
         decoded_preds = self.processing_class.batch_decode(preds, skip_special_tokens=skip_special_tokens)
         decoded_labels = self.processing_class.batch_decode(labels, skip_special_tokens=skip_special_tokens)
 
-        with open(output_prediction_file, "w", encoding="utf-8") as f:
+        with open(output_file, "a" if dataset_name is not None else "w", encoding="utf-8") as f:
             for text, pred, label in zip(decoded_inputs, decoded_preds, decoded_labels):
-                f.write(json.dumps({"prompt": text, "predict": pred, "label": label}, ensure_ascii=False) + "\n")
+                row = {"prompt": text, "predict": pred, "label": label}
+                if dataset_name is not None:
+                    row["dataset"] = dataset_name
+
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
