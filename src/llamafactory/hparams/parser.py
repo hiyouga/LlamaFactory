@@ -466,6 +466,9 @@ def get_train_args(args: dict[str, Any] | list[str] | None = None) -> _TRAIN_CLS
     if finetuning_args.stage == "sft" and training_args.do_predict and not training_args.predict_with_generate:
         raise ValueError("Please enable `predict_with_generate` to save model predictions.")
 
+    if model_args.rope_theta is not None and (finetuning_args.use_mca or finetuning_args.use_megatron_bridge):
+        raise ValueError("`rope_theta` is not supported by MCA or Megatron Bridge.")
+
     if finetuning_args.use_megatron_bridge:
         if finetuning_args.use_mca or finetuning_args.use_hyper_parallel:
             raise ValueError("Megatron Bridge cannot be used together with MCA or HyperParallel.")

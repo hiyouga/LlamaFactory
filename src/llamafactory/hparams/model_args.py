@@ -16,6 +16,7 @@
 # limitations under the License.
 
 import json
+import math
 import os
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Literal, Self
@@ -114,6 +115,10 @@ class BaseModelArguments:
         default=None,
         metadata={"help": "Which scaling strategy should be adopted for the RoPE embeddings."},
     )
+    rope_theta: float | None = field(
+        default=None,
+        metadata={"help": "Override the RoPE base frequency for the text layers when loading a Transformers model."},
+    )
     flash_attn: AttentionFunction = field(
         default=AttentionFunction.AUTO,
         metadata={"help": "Enable FlashAttention for faster training and inference."},
@@ -206,6 +211,18 @@ class BaseModelArguments:
     def __post_init__(self):
         if self.model_name_or_path is None:
             raise ValueError("Please provide `model_name_or_path`.")
+
+        if self.rope_theta is not None:
+            if (
+                isinstance(self.rope_theta, bool)
+                or not isinstance(self.rope_theta, (int, float))
+                or not math.isfinite(self.rope_theta)
+                or self.rope_theta <= 0
+            ):
+                raise ValueError("`rope_theta` must be a finite positive number.")
+
+            if self.infer_backend != EngineName.HF or self.use_unsloth:
+                raise ValueError("`rope_theta` requires the Hugging Face backend without Unsloth.")
 
         if self.adapter_name_or_path is not None:  # support merging multiple lora weights
             self.adapter_name_or_path = [path.strip() for path in self.adapter_name_or_path.split(",")]
