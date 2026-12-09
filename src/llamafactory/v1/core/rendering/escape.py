@@ -24,6 +24,36 @@ import json
 from ...utils.types import Message
 
 
+# The SmolDocling tokenizer reserves these tokens for DocTags markup.
+_DOCTAG_ELEMENTS = (
+    "caption",
+    "chart",
+    "checkbox_selected",
+    "checkbox_unselected",
+    "doctag",
+    "footnote",
+    "form",
+    "formula",
+    "group",
+    "key_value_region",
+    "list_item",
+    "ordered_list",
+    "otsl",
+    "page_footer",
+    "page_header",
+    "paragraph",
+    "picture",
+    "reference",
+    "smiles",
+    "unordered_list",
+)
+_DOCTAG_TOKENS = frozenset(f"<{prefix}{tag}>" for tag in _DOCTAG_ELEMENTS for prefix in ("", "/")) | frozenset(
+    "<ched> <ecel> <empty_output> <fcel> <lcel> <nl> <page_break> "
+    "<rhed> <text_break> <ucel> <xcel> <loc_ <link_ <page_ <key_ </key_ <value_ </value_ "
+    "<section_header_level_ </section_header_level_".split()
+)
+
+
 def _special_token_strings(tokenizer) -> list[str]:
     """Strings the tokenizer encodes to a reserved/special id.
 
@@ -60,7 +90,11 @@ def _escape_special(text: str, specials: list[str], special_ids: set[int], token
 
 
 def _escape_special_in_messages(
-    messages: list[Message], specials: list[str], special_ids: set[int], tokenizer
+    messages: list[Message],
+    specials: list[str],
+    special_ids: set[int],
+    tokenizer,
+    document_text_tokens: frozenset[str] = frozenset(),
 ) -> list[Message]:
     """Return messages with special-token strings neutralized in user-controlled literal text.
 
@@ -68,11 +102,22 @@ def _escape_special_in_messages(
     """
     if not specials:
         return messages
+    document_specials = specials
+    document_special_ids = special_ids
+    if document_text_tokens:
+        document_specials = [token for token in specials if token not in document_text_tokens]
+        document_special_ids = {
+            tid for tid in special_ids if str(tokenizer.added_tokens_decoder[tid]) not in document_text_tokens
+        }
+
     escaped: list[Message] = []
     for message in messages:
         new_content = []
         for content in message["content"]:
-            if content["type"] in ("text", "reasoning"):
+            if content["type"] == "text" and message["role"] in ("user", "assistant"):
+                value = _escape_special(content["value"], document_specials, document_special_ids, tokenizer)
+                new_content.append({**content, "value": value})
+            elif content["type"] in ("text", "reasoning"):
                 new_content.append(
                     {**content, "value": _escape_special(content["value"], specials, special_ids, tokenizer)}
                 )
