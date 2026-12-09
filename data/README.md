@@ -1,4 +1,18 @@
-The [dataset_info.json](dataset_info.json) contains all available datasets. If you are using a custom dataset, please **make sure** to add a *dataset description* in `dataset_info.json` and specify `dataset: dataset_name` before training to use it.
+The [dataset_info.json](dataset_info.json) contains the registered datasets. For a custom schema, add a *dataset description* there and specify `dataset: dataset_name` before training.
+
+### Load a local file directly
+
+In the original training pipeline, set `dataset_auto_detect: true` and pass a single local file to `dataset` or `eval_dataset`. Paths can be absolute or relative to `dataset_dir`. A registered dataset with a matching name takes precedence.
+
+| Stage | Inferred columns |
+| --- | --- |
+| PT | `text` (including `.txt` files) |
+| SFT | `instruction` with `output` and optional `input`, `prompt` with `response`, `conversations` with ShareGPT `from`/`value` turns, or `messages` with OpenAI `role`/`content` turns |
+| RM or DPO | `prompt` or `instruction`, plus string `chosen` and `rejected` columns. `instruction` supports optional `input`. |
+
+Chat turns contain strings, alternate between user and assistant, and can start with one system turn. Canonical `system`, `images`, `videos`, and `audios` columns are recognized. The media columns accept paths or lists of paths and use the usual `media_dir` setting. Register the dataset explicitly for streaming, directories of shards, tool calls, custom mappings, or unsupported schemas. The loader reports ambiguous mappings and invalid rows.
+
+### Register a dataset
 
 The `dataset_info.json` file should be put in the `dataset_dir` directory. You can change `dataset_dir` to use another directory. The default value is `./data`.
 
