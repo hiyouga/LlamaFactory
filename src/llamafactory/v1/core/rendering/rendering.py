@@ -28,6 +28,7 @@ import json
 import numpy as np
 import torch
 
+from ...models import get_native_renderer
 from ...utils.constants import IGNORE_INDEX
 from ...utils.helper import get_tokenizer, is_tokenizer
 from ...utils.types import Message, ModelInput, Processor, Sample
@@ -43,6 +44,16 @@ from .format import (
 )
 
 
+def _parse_tools(tools: str | None) -> list | None:
+    if not tools:
+        return None
+    try:
+        parsed = json.loads(tools)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"tools is not valid JSON: {tools!r}") from e
+    return parsed if isinstance(parsed, list) else [parsed]
+
+
 def _render_messages(
     processor: Processor,
     messages: list[Message],
@@ -56,57 +67,25 @@ def _render_messages(
     """
     tokenizer = get_tokenizer(processor)
     is_multimodal = not is_tokenizer(processor)
-    is_qwen4 = any(cls.__name__ == "Qwen4Tokenizer" for cls in type(tokenizer).__mro__)
 
     template_caller = processor if is_multimodal else tokenizer
-    if is_qwen4:
-        if getattr(template_caller, "chat_template", None) is not None or kwargs.get("chat_template") is not None:
-            raise ValueError("Qwen4 uses its Python chat encoder. Remove the custom Jinja chat template.")
-        n_images, n_videos, n_audios = _count_media_in_messages(messages)
-        if n_audios:
-            raise ValueError("Qwen4-35B-A3B supports image and video inputs. Remove audio inputs.")
-        if (n_images or n_videos) and not is_multimodal:
-            raise ValueError("Qwen4 media inputs require its native processor.")
-    elif not getattr(template_caller, "chat_template", None):
+    if not getattr(template_caller, "chat_template", None):
         template_caller.chat_template = _FALLBACK_CHATML_JINJA
 
     # 0. Neutralize special-token strings in user-controlled text (no-op for normal data).
-    # Qwen4's encoder already separates data from control segments. Escaping its data would
-    # change the official token IDs, including literal <think> strings and tool arguments.
-    specials = [] if is_qwen4 else _special_token_strings(tokenizer)
+    specials = _special_token_strings(tokenizer)
     special_ids = {tid for tid, t in tokenizer.added_tokens_decoder.items() if getattr(t, "special", False)}
     messages = _escape_special_in_messages(messages, specials, special_ids, tokenizer)
 
     hf_messages = _to_hf_messages(messages, is_multimodal=is_multimodal)
 
-    tools_parsed = None
-    if tools:
-        tools = _escape_special(tools, specials, special_ids, tokenizer)  # E3: tools text is user-controlled
-        try:
-            tools_parsed = json.loads(tools)
-        except json.JSONDecodeError as e:
-            raise ValueError(f"tools is not valid JSON: {tools!r}") from e
-        if not isinstance(tools_parsed, list):
-            tools_parsed = [tools_parsed]
+    tools_parsed = _parse_tools(_escape_special(tools, specials, special_ids, tokenizer) if tools else None)
 
     if not is_generate and hf_messages and hf_messages[-1]["role"] == "assistant":
-        if not is_qwen4 or not any(kwargs.get(key) is not None for key in ("enable_thinking", "reasoning_effort")):
-            kwargs["enable_thinking"] = bool(hf_messages[-1].get("reasoning_content"))
+        kwargs["enable_thinking"] = bool(hf_messages[-1].get("reasoning_content"))
 
-    def _encode(hf_msgs: list[dict], src_msgs: list[Message], add_generation_prompt: bool):
+    def encode(hf_msgs: list[dict], src_msgs: list[Message], add_generation_prompt: bool):
         """Render + tokenize, expanding media via the processor. Returns (input_ids, mm_outputs)."""
-        if is_qwen4:
-            outputs = template_caller.apply_chat_template(
-                hf_msgs,
-                tokenize=True,
-                return_dict=True,
-                return_tensors="pt",
-                add_generation_prompt=add_generation_prompt,
-                tools=tools_parsed,
-                **kwargs,
-            )
-            return outputs["input_ids"][0].tolist(), outputs if is_multimodal else None
-
         text = template_caller.apply_chat_template(
             hf_msgs, tokenize=False, add_generation_prompt=add_generation_prompt, tools=tools_parsed, **kwargs
         )
@@ -126,13 +105,21 @@ def _render_messages(
             return mm_outputs["input_ids"][0].tolist(), mm_outputs
         return tokenizer(text, add_special_tokens=False)["input_ids"], None
 
+    return _render_model_input(processor, messages, hf_messages, encode, is_generate)
+
+
+def _render_model_input(
+    processor: Processor, messages: list[Message], hf_messages: list[dict], encode, is_generate: bool
+):
+    """Assemble model inputs and labels from the encoder's prompt and full tokens."""
     # 1. Full sequence (used verbatim), plus its multimodal feature outputs.
-    input_ids, outputs = _encode(hf_messages, messages, add_generation_prompt=is_generate)
+    input_ids, outputs = encode(hf_messages, messages, add_generation_prompt=is_generate)
     n = len(input_ids)
 
     def _attach_multimodal(result: ModelInput) -> None:
         if outputs is None:
             return
+        tokenizer = get_tokenizer(processor)
         for key in _MULTIMODAL_PASSTHROUGH_KEYS:
             if key in outputs:
                 result[key] = outputs[key]
@@ -170,7 +157,7 @@ def _render_messages(
             "multi-turn conversations are split per turn in process_samples."
         )
 
-    prompt_ids, _ = _encode(hf_messages[:-1], messages[:-1], add_generation_prompt=True)
+    prompt_ids, _ = encode(hf_messages[:-1], messages[:-1], add_generation_prompt=True)
     if input_ids[: len(prompt_ids)] != prompt_ids:
         # The prompt must be a token-prefix of the full sequence for the diff to be valid. If a
         # template re-renders earlier turns when the final turn is appended, fail loud rather than
@@ -220,14 +207,14 @@ class Renderer:
             tools: JSON string of tool definitions.
             is_generate: Whether to render for generation (adds generation prompt, no supervision).
             **kwargs: Extra chat-template kwargs (e.g. ``enable_thinking``) forwarded verbatim to
-                ``apply_chat_template``; unset ones fall back to the template's own defaults. A
-                supervised assistant turn carrying reasoning forces ``enable_thinking=True``,
-                except for Qwen4 when thinking controls are explicitly configured.
+                ``apply_chat_template``. The selected encoder handles reasoning options for
+                the supervised assistant turn.
 
         Returns:
             ModelInput with input_ids, attention_mask, labels, and loss_weights.
         """
-        return _render_messages(self.processor, messages, tools, is_generate, **kwargs)
+        render = get_native_renderer(self.processor) or _render_messages
+        return render(self.processor, messages, tools, is_generate, **kwargs)
 
     def get_dummy_media_fragment(self, modality: str) -> dict:
         """Build (and cache) a minimal valid media fragment for ``modality`` ("image"|"video"|"audio")."""

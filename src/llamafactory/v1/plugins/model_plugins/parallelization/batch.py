@@ -78,8 +78,6 @@ def prepare_sequence_parallel_batch(
     device: torch.device,
     device_mesh,
     uses_mrope: bool = False,
-    shard_alignment: int = 1,
-    native_positions: bool = False,
 ) -> PreparedSequenceParallelBatch:
     """Pad the global language sequence while preserving encoder-owned layouts."""
     model_inputs = {
@@ -90,9 +88,9 @@ def prepare_sequence_parallel_batch(
 
     sequence_length = model_inputs["input_ids"].shape[-1]
     cp_size = device_mesh["cp"].size()
-    pad_size = -sequence_length % (cp_size * shard_alignment)
+    pad_size = -sequence_length % cp_size
     has_multimodal_inputs = bool(MULTIMODAL_ENCODER_INPUT_KEYS.intersection(model_inputs))
-    if native_positions or (uses_mrope and has_multimodal_inputs):
+    if uses_mrope and has_multimodal_inputs:
         model_inputs.pop("position_ids", None)
 
     # Only language tensors are padded; encoder tensors retain their original layouts.
