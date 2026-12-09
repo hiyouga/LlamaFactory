@@ -103,6 +103,15 @@ def create_app(chat_model: "ChatModel") -> "FastAPI":
         if not chat_model.engine.can_generate:
             raise HTTPException(status_code=status.HTTP_405_METHOD_NOT_ALLOWED, detail="Not allowed")
 
+        if request.top_logprobs is not None and not request.logprobs:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="`top_logprobs` requires `logprobs`.")
+
+        if request.logprobs and (request.stream or request.tools or chat_model.engine.name != EngineName.HF):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="`logprobs` requires a non-streaming request without tools on the Hugging Face backend.",
+            )
+
         if request.stream:
             generate = create_stream_chat_completion_response(request, chat_model)
             return EventSourceResponse(generate, media_type="text/event-stream", sep="\n")

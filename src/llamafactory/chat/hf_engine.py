@@ -26,7 +26,8 @@ from ..data import get_template_and_fix_tokenizer
 from ..extras import logging
 from ..extras.constants import AUDIO_PLACEHOLDER, IMAGE_PLACEHOLDER, VIDEO_PLACEHOLDER, EngineName
 from ..model import load_model, load_tokenizer
-from .base_engine import BaseEngine, Response
+from .base_engine import BaseEngine, Response, TokenLogprobsUnavailableError
+from .logprobs import extract_token_logprobs
 
 
 if TYPE_CHECKING:
@@ -226,6 +227,8 @@ class HuggingfaceEngine(BaseEngine):
         audios: Optional[list["AudioInput"]] = None,
         input_kwargs: Optional[dict[str, Any]] = {},
     ) -> list["Response"]:
+        logprobs = input_kwargs.pop("logprobs", False)
+        top_logprobs = input_kwargs.pop("top_logprobs", 0)
         gen_kwargs, prompt_length = HuggingfaceEngine._process_args(
             model,
             tokenizer,
@@ -244,28 +247,56 @@ class HuggingfaceEngine(BaseEngine):
         if seed is not None:
             set_seed(seed)
 
-        generate_output = model.generate(**gen_kwargs)
-        if isinstance(generate_output, tuple):
-            generate_output = generate_output[1][0]  # post-process the minicpm_o output
+        if logprobs:
+            gen_kwargs.update(return_dict_in_generate=True, output_scores=True)
 
-        response_ids = generate_output[:, prompt_length:]
+        generate_output = model.generate(**gen_kwargs)
+        if logprobs:
+            sequences = getattr(generate_output, "sequences", None)
+            scores = getattr(generate_output, "scores", None)
+            if sequences is None or scores is None:
+                raise TokenLogprobsUnavailableError("This model did not return generation scores.")
+        elif isinstance(generate_output, tuple):
+            sequences = generate_output[1][0]  # post-process the minicpm_o output
+        else:
+            sequences = generate_output
+
+        response_ids = sequences[:, prompt_length:]
+        skip_special_tokens = getattr(gen_kwargs["generation_config"], "skip_special_tokens", True)
         response = tokenizer.batch_decode(
             response_ids,
-            skip_special_tokens=getattr(gen_kwargs["generation_config"], "skip_special_tokens", True),
+            skip_special_tokens=skip_special_tokens,
             clean_up_tokenization_spaces=True,
         )
         results = []
-        for i in range(len(response)):
+        for i, response_text in enumerate(response):
             eos_index = (response_ids[i] == tokenizer.eos_token_id).nonzero()
             response_length = (eos_index[0].item() + 1) if len(eos_index) else len(response_ids[i])
             results.append(
                 Response(
-                    response_text=response[i],
+                    response_text=response_text,
                     response_length=response_length,
                     prompt_length=prompt_length,
                     finish_reason="stop" if len(eos_index) else "length",
                 )
             )
+
+        if logprobs:
+            eos_ids = gen_kwargs["generation_config"].eos_token_id
+            if isinstance(eos_ids, int):
+                eos_ids = [eos_ids]
+
+            token_logprobs = extract_token_logprobs(
+                tokenizer,
+                response_ids,
+                scores,
+                getattr(generate_output, "beam_indices", None),
+                eos_ids or [],
+                top_logprobs,
+                skip_special_tokens,
+            )
+            for result, logprob_entries in zip(results, token_logprobs):
+                result.token_logprobs = logprob_entries
 
         return results
 

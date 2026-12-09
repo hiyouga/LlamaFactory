@@ -18,6 +18,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from ..chat.base_engine import GeneratedTokenLogprob
+
 
 @unique
 class Role(StrEnum):
@@ -106,12 +108,19 @@ class ChatCompletionRequest(BaseModel):
     max_tokens: int | None = None
     stop: str | list[str] | None = None
     stream: bool = False
+    logprobs: bool | None = None
+    top_logprobs: int | None = Field(default=None, ge=0, le=20)
+
+
+class ChatCompletionLogprobs(BaseModel):
+    content: list[GeneratedTokenLogprob]
 
 
 class ChatCompletionResponseChoice(BaseModel):
     index: int
     message: ChatCompletionMessage
     finish_reason: Finish
+    logprobs: ChatCompletionLogprobs | None = None
 
 
 class ChatCompletionStreamResponseChoice(BaseModel):
