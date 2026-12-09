@@ -38,6 +38,7 @@ from ..extras.misc import get_device_name
 from ..extras.packages import is_apollo_available, is_galore_available, is_ray_available
 from ..hparams import FinetuningArguments, ModelArguments
 from ..model import find_all_linear_modules, load_model, load_tokenizer, load_valuehead_params
+from ..model.model_utils.visual import COMPOSITE_MODELS
 
 
 if is_galore_available():
@@ -524,10 +525,63 @@ def _create_muon_optimizer(
     return optimizer
 
 
+def _create_vision_lr_optimizer(
+    model: "PreTrainedModel",
+    training_args: "TrainingArguments",
+    vision_tower_lr: float,
+    decay_names: set[str],
+) -> "torch.optim.Optimizer":
+    model_type = getattr(model.config, "model_type", None)
+    composite_model = COMPOSITE_MODELS.get(model_type)
+    if composite_model is None:
+        raise ValueError(f"`vision_tower_lr` requires a registered vision encoder, got model type {model_type!r}.")
+
+    # The legacy freeze_vision_tower setting also covers audio, speech, and DeepStack projection modules.
+    vision_keys = set(composite_model.vision_model_keys) - {
+        "audio_tower",
+        "apm",
+        "audio_avg_pooler",
+        "audio_projection_layer",
+        "tts",
+        "visual.deepstack_merger_list",
+    }
+    buckets: dict[tuple[bool, bool], list[torch.nn.Parameter]] = {}
+    for name, parameter in model.named_parameters():
+        if not parameter.requires_grad:
+            continue
+
+        path = f".{name}."
+        is_vision = any(f".{key}." in path for key in vision_keys) and not any(
+            f".{key}." in path for key in composite_model.projector_keys
+        )
+        buckets.setdefault((is_vision, name in decay_names), []).append(parameter)
+
+    if not any(is_vision for is_vision, _ in buckets):
+        raise ValueError(
+            "`vision_tower_lr` requires trainable vision encoder parameters. Check `freeze_vision_tower`."
+        )
+
+    optimizer_cls, optimizer_kwargs = Trainer.get_optimizer_cls_and_kwargs(training_args, model)
+    if not optimizer_cls.__module__.startswith("torch.optim."):
+        raise ValueError("`vision_tower_lr` requires a PyTorch optimizer, such as `adamw_torch`.")
+
+    param_groups = [
+        {
+            "params": parameters,
+            "lr": vision_tower_lr if is_vision else training_args.learning_rate,
+            "weight_decay": training_args.weight_decay if has_decay else 0.0,
+        }
+        for (is_vision, has_decay), parameters in sorted(buckets.items(), key=lambda item: item[0][0])
+    ]
+    return optimizer_cls(param_groups, **optimizer_kwargs)
+
+
 def create_custom_optimizer(
     model: "PreTrainedModel",
     training_args: "TrainingArguments",
     finetuning_args: "FinetuningArguments",
+    *,
+    get_decay_parameter_names: Callable[["PreTrainedModel"], list[str]],
 ) -> Optional["torch.optim.Optimizer"]:
     if finetuning_args.use_galore:
         return _create_galore_optimizer(model, training_args, finetuning_args)
@@ -546,6 +600,11 @@ def create_custom_optimizer(
 
     if finetuning_args.use_muon:
         return _create_muon_optimizer(model, training_args)
+
+    if finetuning_args.vision_tower_lr is not None:
+        return _create_vision_lr_optimizer(
+            model, training_args, finetuning_args.vision_tower_lr, set(get_decay_parameter_names(model))
+        )
 
 
 def create_custom_scheduler(
