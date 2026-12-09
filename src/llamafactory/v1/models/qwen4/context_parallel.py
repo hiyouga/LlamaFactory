@@ -21,10 +21,26 @@ import torch.distributed as dist
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
-from ....accelerator.interface import Dim, DistributedInterface
-from .batch import split_sequence_tensor
-from .gdn_attention import apply_gdn_attention
-from .ulysses import set_ulysses_sequence_parallel_group
+from ...accelerator.interface import Dim, DistributedInterface
+from ...plugins.model_plugins.parallelization.batch import SEQUENCE_PARALLEL_INPUT_KEYS, split_sequence_tensor
+from ...plugins.model_plugins.parallelization.gdn_attention import apply_gdn_attention
+from ...plugins.model_plugins.parallelization.sequence_parallel import SequenceParallelModelPlugin
+from ...plugins.model_plugins.parallelization.ulysses import set_ulysses_sequence_parallel_group
+from ...utils.constants import IGNORE_INDEX
+from ...utils.types import BatchInput
+
+
+def _prepare_qwen4_batch(inputs: BatchInput, *, padding_multiple: int) -> BatchInput:
+    """Align QSA blocks and let the model assign its native RoPE positions."""
+    batch = inputs.copy()
+    batch.pop("position_ids", None)
+    padding = -batch["input_ids"].shape[-1] % padding_multiple
+    if padding:
+        for key in SEQUENCE_PARALLEL_INPUT_KEYS | {"labels", "loss_weights"}:
+            tensor = batch.get(key)
+            if isinstance(tensor, torch.Tensor):
+                batch[key] = F.pad(tensor, (0, padding), value=IGNORE_INDEX if key == "labels" else 0)
+    return batch
 
 
 def _indexed_attention_with_cp(attention, group, hidden_states, position_embeddings, attention_mask, **kwargs):
@@ -134,6 +150,7 @@ def _install_ple_hooks(ple, group):
     ple._short_conv = convolve_with_context
 
 
+@SequenceParallelModelPlugin("qwen4_kv").register()
 def install_qwen4_kv_cp(model, cp_size: int) -> None:
     """Install Qwen4 CP after multimodal fusion and before the decoder."""
     from transformers.models.qwen4_moe.modeling_qwen4_moe import causal_conv1d_fn, torch_chunk_gated_delta_rule
@@ -147,8 +164,9 @@ def install_qwen4_kv_cp(model, cp_size: int) -> None:
         raise ValueError("Qwen4 context parallel size must divide the GDN key and value head counts.")
     if config.indexer_kv_heads != 1:
         raise ValueError("Qwen4 context parallelism requires one indexer KV head.")
-    model._cp_shard_alignment = config.indexer_compress_ratio
-    model._cp_native_positions = True
+    model._cp_preprocess_batch = partial(
+        _prepare_qwen4_batch, padding_multiple=cp_size * config.indexer_compress_ratio
+    )
 
     interface = DistributedInterface()
     mesh = interface.get_device_mesh(Dim.CP)

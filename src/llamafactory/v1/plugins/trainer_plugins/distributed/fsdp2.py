@@ -36,6 +36,7 @@ from torch.distributed.fsdp import (
 
 from ....accelerator.helper import get_current_accelerator
 from ....accelerator.interface import DistributedInterface
+from ....models import get_model_adapter
 from ....utils.logging import get_logger
 from ....utils.types import HFModel, Processor
 
@@ -283,17 +284,18 @@ class FSDP2Engine:
             logger.info("Applying FSDP wrap for LoRA layer separately.")
 
         modules = list(model.modules())
-        ple_owners = {module for module in modules if type(module).__name__ == "Qwen4MoeTextNGramEmbedding"}
-        ple_embeddings = {module.ngram_embedding for module in ple_owners}
-        if ple_owners:
-            # Unshard PLE at the lookup owner, which inspects its embedding weight before the lookup.
+        adapter = get_model_adapter(getattr(getattr(model, "config", None), "model_type", None))
+        get_wrap_modules = getattr(adapter, "get_fsdp2_wrap_modules", None)
+        extra_wrap, skip_wrap = get_wrap_modules(modules) if get_wrap_modules is not None else (set(), set())
+        if extra_wrap:
+            # Wrap nested units before their parent layers.
             modules.reverse()
         for module in modules:
             should_wrap = False
 
-            if type(module) in transformer_layer_cls_to_wrap or module in ple_owners:
+            if type(module) in transformer_layer_cls_to_wrap or module in extra_wrap:
                 should_wrap = True
-            elif isinstance(module, nn.Embedding) and module not in ple_embeddings:
+            elif isinstance(module, nn.Embedding) and module not in skip_wrap:
                 if not getattr(model.config, "tie_word_embeddings", True):
                     should_wrap = True
 
@@ -553,8 +555,7 @@ class FSDP2Engine:
         if not checkpoint_files:
             raise ValueError(f"No checkpoint files found in {hf_model_path}")
 
-        # Meta materialization also empties persistent buffers, e.g. Qwen4 PLE's n-gram
-        # hashing tables. Restore all checkpoint state, retaining references to live tensors.
+        # Meta materialization also empties persistent buffers. Use live checkpoint tensors for both.
         tensor_map = model.state_dict(keep_vars=True)
         conversion_ctx = self._try_build_hf_weight_conversion_context(model)
         total_files = len(checkpoint_files)

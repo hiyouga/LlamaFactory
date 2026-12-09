@@ -17,6 +17,7 @@ import torch.distributed as dist
 import torch.nn.functional as F
 
 from ....accelerator.interface import Dim, DistributedInterface
+from ....models import load_context_parallel_plugin
 from ....utils.constants import IGNORE_INDEX
 from ....utils.plugin import BasePlugin
 from .batch import prepare_sequence_parallel_batch
@@ -27,6 +28,11 @@ from .ulysses import apply_ulysses_attention
 class SequenceParallelModelPlugin(BasePlugin):
     def __call__(self, model, cp_size: int):
         return super().__call__(model, cp_size)
+
+    def _resolve(self):
+        if self.name not in self._registry:
+            load_context_parallel_plugin(self.name)
+        return super()._resolve()
 
 
 class SequenceParallelLossPlugin(BasePlugin):
@@ -47,13 +53,6 @@ def apply_sequence_parallel(model, cp_size: int):
     apply_gdn_attention(model, cp_size)
 
 
-@SequenceParallelModelPlugin("qwen4_kv").register()
-def apply_qwen4_sequence_parallel(model, cp_size: int):
-    from .qwen4 import install_qwen4_kv_cp
-
-    install_qwen4_kv_cp(model, cp_size)
-
-
 @SequenceParallelLossPlugin("sequence_parallel_loss").register()
 def sequence_parallel_loss(model, model_inputs, loss_fn=None, *, uses_mrope: bool = False):
     """Prepare CP targets and aggregate weighted CE, optionally using a custom loss function.
@@ -64,14 +63,15 @@ def sequence_parallel_loss(model, model_inputs, loss_fn=None, *, uses_mrope: boo
     shifting targets again, normalizing, or performing CP collectives.
     """
     device_mesh = DistributedInterface().get_device_mesh(Dim.CP)
+    preprocess = getattr(model, "_cp_preprocess_batch", None)
+    if preprocess is not None:
+        model_inputs = preprocess(model_inputs)
 
     prepared = prepare_sequence_parallel_batch(
         model_inputs,
         device=DistributedInterface().current_device,
         device_mesh=device_mesh,
         uses_mrope=uses_mrope,
-        shard_alignment=getattr(model, "_cp_shard_alignment", 1),
-        native_positions=getattr(model, "_cp_native_positions", False),
     )
     labels = prepared.local_shift_labels
     loss_weights = prepared.local_shift_loss_weights

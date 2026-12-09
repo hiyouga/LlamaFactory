@@ -25,9 +25,10 @@ from torch.distributed.device_mesh import init_device_mesh
 from torch.distributed.fsdp import FSDPModule
 from transformers import AutoModelForImageTextToText
 
-from llamafactory.v1.plugins.model_plugins.parallelization import qwen4
-from llamafactory.v1.plugins.model_plugins.parallelization.sequence_parallel import SequenceParallelModelPlugin
+from llamafactory.v1.models.qwen4 import context_parallel
+from llamafactory.v1.plugins.model_plugins.parallelization import sequence_parallel
 from llamafactory.v1.plugins.trainer_plugins.distributed.fsdp2 import FSDP2Engine
+from llamafactory.v1.utils.constants import IGNORE_INDEX
 
 
 qwen4_config = pytest.importorskip("transformers.models.qwen4_moe.configuration_qwen4_moe")
@@ -164,9 +165,11 @@ def _compare_qwen4_cp(rank, path, config_dict, state_dict):
         "gloo", rank=rank, world_size=2, store=dist.FileStore(path, 2), timeout=timedelta(seconds=90)
     )
     mesh = init_device_mesh("cpu", (2,), mesh_dim_names=("cp",))
-    qwen4.DistributedInterface = lambda: SimpleNamespace(
-        get_device_mesh=lambda dim: mesh, get_group=lambda dim: mesh.get_group()
+    interface = SimpleNamespace(
+        current_device=torch.device("cpu"), get_device_mesh=lambda dim: mesh, get_group=lambda dim: mesh.get_group()
     )
+    context_parallel.DistributedInterface = lambda: interface
+    sequence_parallel.DistributedInterface = lambda: interface
     try:
         model = AutoModelForImageTextToText.from_config(
             qwen4_config.Qwen4MoeConfig(**config_dict), attn_implementation="sdpa"
@@ -181,7 +184,7 @@ def _compare_qwen4_cp(rank, path, config_dict, state_dict):
         denominator = mask.sum() * reference.shape[-1]
         (reference.square().mul(mask.unsqueeze(-1)).sum() / denominator).backward()
 
-        SequenceParallelModelPlugin("qwen4_kv")(local_model, 2)
+        sequence_parallel.SequenceParallelModelPlugin("qwen4_kv")(local_model, 2)
         local = local_model(input_ids=ids, attention_mask=mask, use_cache=False).logits
         parts = [torch.empty_like(local) for _ in range(2)]
         dist.all_gather(parts, local.detach())
@@ -198,6 +201,23 @@ def _compare_qwen4_cp(rank, path, config_dict, state_dict):
             assert actual.grad is not None, name
             dist.all_reduce(actual.grad)
             torch.testing.assert_close(actual.grad, expected.grad, rtol=1e-3, atol=1e-6, msg=lambda e: f"{name}: {e}")
+
+        # Even length alone does not align the QSA blocks on both CP ranks.
+        length = ids.shape[-1] - 2
+        labels = ids[:, :length].masked_fill(~mask[:, :length], IGNORE_INDEX)
+        batch = {
+            "input_ids": ids[:, :length],
+            "attention_mask": mask[:, :length],
+            "position_ids": 2 * torch.arange(length)[None, :],
+            "labels": labels,
+            "loss_weights": (labels != IGNORE_INDEX).float(),
+        }
+        local_model.config.use_cache = False
+        local_model.config.get_text_config().use_cache = False
+        with torch.no_grad():
+            loss = sequence_parallel.SequenceParallelLossPlugin("sequence_parallel_loss")(local_model, batch)
+            expected_loss = torch.nn.functional.cross_entropy(reference[0, : length - 1], labels[0, 1:])
+        torch.testing.assert_close(loss, expected_loss, rtol=5e-4, atol=5e-5)
     finally:
         dist.destroy_process_group()
 
