@@ -127,6 +127,7 @@ def _gradient_checkpointing_enable(
     self: "PreTrainedModel",
     gradient_checkpointing_kwargs: Optional[dict[str, Any]] = None,
     use_unsloth_gc: bool = False,
+    **kwargs: Any,
 ) -> None:
     r"""Activates gradient checkpointing for the current model.
 
@@ -146,12 +147,18 @@ def _gradient_checkpointing_enable(
         gradient_checkpointing_func = partial(checkpoint, **gradient_checkpointing_kwargs)
 
     gradient_checkpointing_func = get_custom_gradient_checkpointing_func(gradient_checkpointing_func)
-    if "value" in inspect.signature(self._set_gradient_checkpointing).parameters:  # old GC format
+    sig_params = inspect.signature(self._set_gradient_checkpointing).parameters
+    if "value" in sig_params:  # old GC format
         self.apply(partial(self._set_gradient_checkpointing, value=True))
         self.enable_input_require_grads()
         logger.warning_rank0_once("You are using the old GC format, some features (e.g. BAdam) will be invalid.")
     else:  # have already enabled input require gradients
-        self._set_gradient_checkpointing(enable=True, gradient_checkpointing_func=gradient_checkpointing_func)
+        reserved = {"enable", "gradient_checkpointing_func"}
+        has_var_keyword = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values())
+        extra_kwargs = {k: v for k, v in kwargs.items() if k not in reserved and (has_var_keyword or k in sig_params)}
+        self._set_gradient_checkpointing(
+            enable=True, gradient_checkpointing_func=gradient_checkpointing_func, **extra_kwargs
+        )
 
 
 def _fp32_forward_post_hook(

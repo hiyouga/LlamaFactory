@@ -18,6 +18,7 @@ import pytest
 import torch
 
 from llamafactory.extras.misc import get_current_device
+from llamafactory.model.model_utils.checkpointing import _gradient_checkpointing_enable
 from llamafactory.train.test_utils import load_train_model
 
 
@@ -64,3 +65,48 @@ def test_upcast_lmhead_output():
     inputs = torch.randn((1, 16), dtype=torch.float16, device=get_current_device())
     outputs: torch.Tensor = model.get_output_embeddings()(inputs)
     assert outputs.dtype == torch.float32
+
+
+def test_gradient_checkpointing_enable_forwards_supported_kwargs():
+    recorded = {}
+
+    class DummyV5Model:
+        supports_gradient_checkpointing = True
+
+        def _set_gradient_checkpointing(self, enable=True, gradient_checkpointing_func=None, every_n_layers=1):
+            recorded["enable"] = enable
+            recorded["func"] = gradient_checkpointing_func
+            recorded["every_n_layers"] = every_n_layers
+
+    model = DummyV5Model()
+    _gradient_checkpointing_enable(
+        model,
+        gradient_checkpointing_kwargs={"use_reentrant": False},
+        every_n_layers=2,
+        unused_kwarg="ignored",
+    )
+
+    assert recorded["enable"] is True
+    assert callable(recorded["func"])
+    assert recorded["every_n_layers"] == 2
+
+
+def test_gradient_checkpointing_enable_ignores_extra_kwargs_on_legacy_signature():
+    recorded = {}
+
+    class DummyLegacyModel:
+        supports_gradient_checkpointing = True
+
+        def _set_gradient_checkpointing(self, enable=True, gradient_checkpointing_func=None):
+            recorded["enable"] = enable
+            recorded["func"] = gradient_checkpointing_func
+
+    model = DummyLegacyModel()
+    _gradient_checkpointing_enable(
+        model,
+        gradient_checkpointing_kwargs={"use_reentrant": False},
+        every_n_layers=2,
+    )
+
+    assert recorded["enable"] is True
+    assert callable(recorded["func"])
