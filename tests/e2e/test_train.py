@@ -19,7 +19,8 @@ from unittest.mock import Mock
 
 import pytest
 from huggingface_hub import HfApi
-from transformers.utils import PushToHubMixin, cached_file
+from transformers import PreTrainedModel, PreTrainedTokenizerBase
+from transformers.utils import cached_file
 
 from llamafactory.extras.constants import V_HEAD_SAFE_WEIGHTS_NAME, V_HEAD_WEIGHTS_NAME
 from llamafactory.train.tuner import export_model, run_exp
@@ -94,7 +95,8 @@ def test_export_reward_head_to_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     push_to_hub = Mock()
     push_to_hub.return_value.repo_url.repo_id = repo_id
     upload_file = Mock()
-    monkeypatch.setattr(PushToHubMixin, "push_to_hub", push_to_hub)
+    monkeypatch.setattr(PreTrainedModel, "push_to_hub", push_to_hub)
+    monkeypatch.setattr(PreTrainedTokenizerBase, "push_to_hub", Mock())
     monkeypatch.setattr(HfApi, "upload_file", upload_file)
     export_model(
         {
