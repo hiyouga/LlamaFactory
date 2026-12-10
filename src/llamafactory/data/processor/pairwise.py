@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ...extras import logging
 from ...extras.constants import IGNORE_INDEX
-from .processor_utils import DatasetProcessor, infer_seqlen
+from .processor_utils import DatasetProcessor, infer_seqlen, mask_thinking_tokens
 
 
 if TYPE_CHECKING:
@@ -62,10 +62,21 @@ class PairwiseDatasetProcessor(DatasetProcessor):
         chosen_ids = chosen_ids[:target_len]
         rejected_ids = rejected_ids[:target_len]
 
+        chosen_label = (
+            mask_thinking_tokens(chosen_ids, self.template, self.tokenizer)
+            if self.data_args.mask_thinking_loss
+            else chosen_ids
+        )
+        rejected_label = (
+            mask_thinking_tokens(rejected_ids, self.template, self.tokenizer)
+            if self.data_args.mask_thinking_loss
+            else rejected_ids
+        )
+
         chosen_input_ids = prompt_ids + chosen_ids
-        chosen_labels = [IGNORE_INDEX] * source_len + chosen_ids
+        chosen_labels = [IGNORE_INDEX] * source_len + chosen_label
         rejected_input_ids = prompt_ids + rejected_ids
-        rejected_labels = [IGNORE_INDEX] * source_len + rejected_ids
+        rejected_labels = [IGNORE_INDEX] * source_len + rejected_label
         return chosen_input_ids, chosen_labels, rejected_input_ids, rejected_labels
 
     def preprocess_dataset(self, examples: dict[str, list[Any]]) -> dict[str, list[Any]]:

@@ -17,6 +17,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional
 
+from ...extras.constants import IGNORE_INDEX
+
 
 if TYPE_CHECKING:
     from transformers import PreTrainedTokenizer, ProcessorMixin
@@ -86,3 +88,46 @@ def infer_seqlen(source_len: int, target_len: int, cutoff_len: int) -> tuple[int
     max_source_len = max(cutoff_len - new_target_len, 0)
     new_source_len = min(max_source_len, source_len)
     return new_source_len, new_target_len
+
+
+def _find_subsequence_end(sequence: list[int], pattern: list[int]) -> int:
+    r"""Return the exclusive end index of the first occurrence of ``pattern`` in ``sequence``, or -1."""
+    pat_len = len(pattern)
+    if pat_len == 0 or pat_len > len(sequence):
+        return -1
+
+    for idx in range(len(sequence) - pat_len + 1):
+        if sequence[idx : idx + pat_len] == pattern:
+            return idx + pat_len
+
+    return -1
+
+
+def mask_thinking_tokens(
+    target_ids: list[int],
+    template: "Template",
+    tokenizer: "PreTrainedTokenizer",
+) -> list[int]:
+    r"""Mask thinking tokens up to and including the closing thought marker with ``IGNORE_INDEX``.
+
+    Preserves the full ``target_ids`` unchanged when no closing thought marker is present or when
+    masking would leave zero supervised tokens.
+    """
+    thought_words = getattr(template, "thought_words", None)
+    if not thought_words or len(thought_words) < 2 or not thought_words[1]:
+        return list(target_ids)
+
+    candidates: list[str] = [thought_words[1]]
+    stripped_end = thought_words[1].strip()
+    if stripped_end and stripped_end not in candidates:
+        candidates.append(stripped_end)
+
+    for marker in candidates:
+        marker_ids = tokenizer.encode(marker, add_special_tokens=False)
+        end_idx = _find_subsequence_end(target_ids, marker_ids)
+        if end_idx > 0:
+            if end_idx < len(target_ids):
+                return [IGNORE_INDEX] * end_idx + list(target_ids[end_idx:])
+            return list(target_ids)
+
+    return list(target_ids)
