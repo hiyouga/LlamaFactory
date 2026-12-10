@@ -81,11 +81,13 @@ llamafactory-cli train examples/train_lora/qwen3_lora_kto.yaml
 
 #### 预处理数据集
 
-对于大数据集有帮助，在配置中使用 `tokenized_path` 以加载预处理后的数据集。
+将 `tokenized_path` 设为新目录，即可一次性预处理大数据集并保存结果，供训练时使用。
 
 ```bash
 llamafactory-cli train examples/train_lora/qwen3_preprocess.yaml
 ```
+
+在训练配置中使用相同的 `tokenized_path`，可以直接加载已保存的训练集和验证集。即使设置了 `overwrite_cache: true`，这些数据也优先于 `dataset` 和 `eval_dataset` 指定的数据。更换原始数据或调整 `template`、`cutoff_len` 等分词设置后，请使用新的 `tokenized_path` 重新预处理。
 
 #### 多机指令监督微调
 
