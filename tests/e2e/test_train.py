@@ -13,9 +13,15 @@
 # limitations under the License.
 
 import os
+import shutil
+from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+from huggingface_hub import HfApi
+from transformers.utils import PushToHubMixin, cached_file
 
+from llamafactory.extras.constants import V_HEAD_SAFE_WEIGHTS_NAME, V_HEAD_WEIGHTS_NAME
 from llamafactory.train.tuner import export_model, run_exp
 
 
@@ -71,3 +77,38 @@ def test_export():
     export_dir = os.path.join("output", "llama3_export")
     export_model({"export_dir": export_dir, **INFER_ARGS})
     assert os.path.exists(export_dir)
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize("head_files", [(V_HEAD_SAFE_WEIGHTS_NAME, V_HEAD_WEIGHTS_NAME), (V_HEAD_WEIGHTS_NAME,)])
+def test_export_reward_head_to_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, head_files: tuple[str, ...]):
+    adapter_dir = tmp_path / "adapter"
+    adapter_dir.mkdir()
+    for filename in ("adapter_config.json", "adapter_model.safetensors"):
+        shutil.copy(cached_file(TINY_LLAMA_ADAPTER, filename), adapter_dir)
+    for filename in head_files:
+        (adapter_dir / filename).write_bytes(filename.encode())
+
+    repo_id = "test/reward-model"
+    export_dir = tmp_path / "export"
+    push_to_hub = Mock()
+    push_to_hub.return_value.repo_url.repo_id = repo_id
+    upload_file = Mock()
+    monkeypatch.setattr(PushToHubMixin, "push_to_hub", push_to_hub)
+    monkeypatch.setattr(HfApi, "upload_file", upload_file)
+    export_model(
+        {
+            **INFER_ARGS,
+            "stage": "rm",
+            "adapter_name_or_path": str(adapter_dir),
+            "export_dir": str(export_dir),
+            "export_hub_model_id": "reward-model",
+            "hf_hub_token": "test-token",
+        }
+    )
+
+    selected = head_files[0]
+    assert (export_dir / selected).read_bytes() == (adapter_dir / selected).read_bytes()
+    upload_file.assert_called_once_with(
+        path_or_fileobj=str(export_dir / selected), path_in_repo=selected, repo_id=repo_id, token="test-token"
+    )
