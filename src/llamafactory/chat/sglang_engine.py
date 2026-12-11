@@ -29,7 +29,7 @@ from ..extras.packages import is_sglang_available
 from ..hparams import DataArguments, FinetuningArguments, GeneratingArguments, ModelArguments
 from ..model import load_config, load_tokenizer
 from ..model.model_utils.quantization import QuantizationMethod
-from .base_engine import BaseEngine, Response
+from .base_engine import BaseEngine, Response, get_request_template
 
 
 if is_sglang_available():
@@ -160,7 +160,8 @@ class SGLangEngine(BaseEngine):
             messages, images or [], videos or [], audios or [], self.processor
         )
         paired_messages = messages + [{"role": "assistant", "content": ""}]
-        prompt_ids, _ = self.template.encode_oneturn(self.tokenizer, paired_messages, system, tools)
+        template = get_request_template(self.template, input_kwargs.pop("enable_thinking", None))
+        prompt_ids, _ = template.encode_oneturn(self.tokenizer, paired_messages, system, tools)
         prompt_length = len(prompt_ids)
 
         temperature: Optional[float] = input_kwargs.pop("temperature", None)

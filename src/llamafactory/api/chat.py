@@ -207,6 +207,7 @@ async def create_chat_completion_response(
         top_p=request.top_p,
         max_new_tokens=request.max_tokens,
         num_return_sequences=request.n,
+        enable_thinking=request.chat_template_kwargs.enable_thinking if request.chat_template_kwargs else None,
         repetition_penalty=request.presence_penalty,
         stop=request.stop,
     )
@@ -269,6 +270,7 @@ async def create_stream_chat_completion_response(
         temperature=request.temperature,
         top_p=request.top_p,
         max_new_tokens=request.max_tokens,
+        enable_thinking=request.chat_template_kwargs.enable_thinking if request.chat_template_kwargs else None,
         repetition_penalty=request.presence_penalty,
         stop=request.stop,
     ):
