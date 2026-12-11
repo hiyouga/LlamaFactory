@@ -427,6 +427,31 @@ def test_gemma2_template():
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize(
+    ("model_id", "template_name"), [("google/gemma-4-31B-it", "gemma4"), ("google/gemma-4-E4B-it", "gemma4n")]
+)
+def test_gemma4_thinking_system(model_id: str, template_name: str):
+    tokenizer = AutoTokenizer.from_pretrained(model_id)
+    system = "You are a helpful assistant."
+    template = get_template_and_fix_tokenizer(tokenizer, DataArguments(template=template_name))
+    prompt_ids, _ = template.encode_oneturn(tokenizer, MESSAGES[:2], system=system)
+    # the prompt matches the official generation prompt in thinking mode, `<|think|>\n` included
+    ref_ids = tokenizer.apply_chat_template(
+        [{"role": "system", "content": system}, MESSAGES[0]],
+        tokenize=True,
+        add_generation_prompt=True,
+        enable_thinking=True,
+    )
+    if is_transformers_version_greater_than("5.0.0"):
+        ref_ids = ref_ids["input_ids"]
+
+    assert tokenizer.decode(prompt_ids) == (
+        f"<bos><|turn>system\n<|think|>\n{system}<turn|>\n<|turn>user\n{MESSAGES[0]['content']}<turn|>\n<|turn>model\n"
+    )
+    assert prompt_ids == ref_ids
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
 @pytest.mark.skipif(not HF_TOKEN, reason="Gated model.")
 def test_llama3_template():
     prompt_str = (
