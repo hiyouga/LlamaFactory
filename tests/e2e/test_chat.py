@@ -15,8 +15,11 @@
 import os
 
 import pytest
+from trl import AutoModelForCausalLMWithValueHead
 
 from llamafactory.chat import ChatModel
+from llamafactory.extras.misc import get_current_device
+from llamafactory.train.test_utils import patch_valuehead_model
 
 
 TINY_LLAMA3 = os.getenv("TINY_LLAMA3", "llamafactory/tiny-random-Llama-3")
@@ -51,3 +54,18 @@ def test_stream_chat():
         response += token
 
     assert response == EXPECTED_RESPONSE
+
+
+@pytest.mark.runs_on(["cpu", "cuda", "mps", "xpu"])
+def test_get_scores(monkeypatch: pytest.MonkeyPatch):
+    if get_current_device().type == "cpu":  # trl rejects value heads on a cpu device map with transformers v4
+        monkeypatch.setattr(
+            AutoModelForCausalLMWithValueHead, "post_init", AutoModelForCausalLMWithValueHead.post_init
+        )
+        patch_valuehead_model()  # restored by monkeypatch after the test
+
+    chat_model = ChatModel(
+        {"model_name_or_path": TINY_LLAMA3, "stage": "rm", "template": "llama3", "infer_dtype": "float16"}
+    )
+    scores = chat_model.get_scores(["Hi", "How are you?"])
+    assert len(scores) == 2

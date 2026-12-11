@@ -29,6 +29,7 @@ from transformers import (
     AutoProcessor,
     AutoTokenizer,
 )
+from transformers.integrations import is_deepspeed_zero3_enabled
 from trl import AutoModelForCausalLMWithValueHead
 
 from ..extras import logging
@@ -306,6 +307,16 @@ def load_model(
         if vhead_params is not None:
             model.load_state_dict(vhead_params, strict=False)
             logger.info_rank0(f"Loaded valuehead from checkpoint: {vhead_path}")
+
+        # trl only places the value head on dispatched models, and transformers v5 skips dispatch on a single device
+        device = model.pretrained_model.device
+        if (
+            not is_trainable
+            and getattr(model.pretrained_model, "hf_device_map", None) is None
+            and device.type != "meta"
+            and not is_deepspeed_zero3_enabled()
+        ):
+            model.v_head.to(device)
 
     # Conv3D is not recommended when using torch 2.9.x
     if is_torch_version_greater_than("2.9.0") and not is_torch_version_greater_than("2.10.0"):
