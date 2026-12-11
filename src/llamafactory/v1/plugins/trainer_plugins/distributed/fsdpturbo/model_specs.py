@@ -14,6 +14,7 @@
 
 from collections.abc import Callable
 
+from .....models import get_model_adapter
 from .....utils.logging import get_logger
 from .....utils.types import HFModel
 
@@ -60,6 +61,11 @@ class FSDPTurboEPModelSpec:
         model_type = _get_model_type(model)
         if model_type is None:
             return None
+        if model_type not in cls._registry:
+            adapter = get_model_adapter(model_type)
+            register_spec = getattr(adapter, "register_fsdpturbo_ep_spec", None)
+            if register_spec is not None:
+                register_spec(model_type)
         return cls._registry.get(model_type)
 
     def prepare(self, model: HFModel) -> HFModel:

@@ -17,6 +17,7 @@ import torch.distributed as dist
 import torch.nn.functional as F
 
 from ....accelerator.interface import Dim, DistributedInterface
+from ....models import load_context_parallel_plugin
 from ....utils.constants import IGNORE_INDEX
 from ....utils.plugin import BasePlugin
 from .batch import prepare_sequence_parallel_batch
@@ -28,6 +29,11 @@ class SequenceParallelModelPlugin(BasePlugin):
     def __call__(self, model, cp_size: int):
         return super().__call__(model, cp_size)
 
+    def _resolve(self):
+        if self.name not in self._registry:
+            load_context_parallel_plugin(self.name)
+        return super()._resolve()
+
 
 class SequenceParallelLossPlugin(BasePlugin):
     def __call__(self, model, inputs, *args, **kwargs):
@@ -37,6 +43,9 @@ class SequenceParallelLossPlugin(BasePlugin):
 @SequenceParallelModelPlugin("ulysses").register()
 def apply_sequence_parallel(model, cp_size: int):
     from .hook import install_sequence_parallel_hook
+
+    if model.config._attn_implementation != "flash_attention_2":
+        raise ValueError("Sequence parallelism requires flash attention. Please set `flash_attn: flash_attention_2`.")
 
     install_sequence_parallel_hook(model)
     group = DistributedInterface().get_group(Dim.CP)
@@ -54,6 +63,9 @@ def sequence_parallel_loss(model, model_inputs, loss_fn=None, *, uses_mrope: boo
     shifting targets again, normalizing, or performing CP collectives.
     """
     device_mesh = DistributedInterface().get_device_mesh(Dim.CP)
+    preprocess = getattr(model, "_cp_preprocess_batch", None)
+    if preprocess is not None:
+        model_inputs = preprocess(model_inputs)
 
     prepared = prepare_sequence_parallel_batch(
         model_inputs,
