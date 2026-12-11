@@ -29,11 +29,28 @@ if TYPE_CHECKING:
 
 
 @dataclass
+class TokenLogprob:
+    token: str
+    logprob: float
+    bytes: list[int] | None
+
+
+@dataclass
+class GeneratedTokenLogprob(TokenLogprob):
+    top_logprobs: list[TokenLogprob]
+
+
+class TokenLogprobsUnavailableError(ValueError):
+    """The model's generation implementation could not supply token scores."""
+
+
+@dataclass
 class Response:
     response_text: str
     response_length: int
     prompt_length: int
     finish_reason: Literal["stop", "length"]
+    token_logprobs: list[GeneratedTokenLogprob] | None = None
 
 
 class BaseEngine(ABC):
