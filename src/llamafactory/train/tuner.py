@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import torch
 import torch.distributed as dist
+from huggingface_hub import HfApi
 from transformers import EarlyStoppingCallback, PreTrainedModel
 
 from ..data import get_template_and_fix_tokenizer
@@ -230,6 +231,7 @@ def export_model(args: Optional[dict[str, Any]] = None) -> None:
             "Workarounds: (1) use transformers<5.0, or (2) report the issue to the transformers repository."
         ) from err
 
+    model_commit = None
     if model_args.export_hub_model_id is not None:
         # Prepare push arguments (safe_serialization removed in transformers v5.0.0)
         push_kwargs = {
@@ -238,7 +240,7 @@ def export_model(args: Optional[dict[str, Any]] = None) -> None:
         if not is_transformers_version_greater_than("5.0.0"):
             push_kwargs["safe_serialization"] = not model_args.export_legacy_format
 
-        model.push_to_hub(
+        model_commit = model.push_to_hub(
             model_args.export_hub_model_id,
             token=model_args.hf_hub_token,
             **push_kwargs,
@@ -250,18 +252,21 @@ def export_model(args: Optional[dict[str, Any]] = None) -> None:
         else:
             vhead_path = model_args.model_name_or_path
 
-        if os.path.exists(os.path.join(vhead_path, V_HEAD_SAFE_WEIGHTS_NAME)):
-            shutil.copy(
-                os.path.join(vhead_path, V_HEAD_SAFE_WEIGHTS_NAME),
-                os.path.join(model_args.export_dir, V_HEAD_SAFE_WEIGHTS_NAME),
-            )
+        for filename in (V_HEAD_SAFE_WEIGHTS_NAME, V_HEAD_WEIGHTS_NAME):
+            source = os.path.join(vhead_path, filename)
+            if not os.path.isfile(source):
+                continue
+
+            exported_file = shutil.copy(source, model_args.export_dir)
             logger.info_rank0(f"Copied valuehead to {model_args.export_dir}.")
-        elif os.path.exists(os.path.join(vhead_path, V_HEAD_WEIGHTS_NAME)):
-            shutil.copy(
-                os.path.join(vhead_path, V_HEAD_WEIGHTS_NAME),
-                os.path.join(model_args.export_dir, V_HEAD_WEIGHTS_NAME),
-            )
-            logger.info_rank0(f"Copied valuehead to {model_args.export_dir}.")
+            if model_commit is not None:
+                HfApi().upload_file(
+                    path_or_fileobj=exported_file,
+                    path_in_repo=filename,
+                    repo_id=model_commit.repo_url.repo_id,
+                    token=model_args.hf_hub_token,
+                )
+            break
 
     try:
         tokenizer.padding_side = "left"  # restore padding side
