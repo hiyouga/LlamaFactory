@@ -73,13 +73,22 @@ def _prepare_hp_args(
         elif training_args.fp16:
             hp_args.param_dtype = "float16"
 
-    if getattr(hp_args, "cp_size", None) != finetuning_args.hyper_parallel_cp_size:
+    if (
+        finetuning_args.hyper_parallel_cp_size is not None
+        and getattr(hp_args, "cp_size", None) != finetuning_args.hyper_parallel_cp_size
+    ):
         setattr(hp_args, "cp_size", finetuning_args.hyper_parallel_cp_size)
 
-    if getattr(hp_args, "ep_size", None) != finetuning_args.hyper_parallel_ep_size:
+    if (
+        finetuning_args.hyper_parallel_ep_size is not None
+        and getattr(hp_args, "ep_size", None) != finetuning_args.hyper_parallel_ep_size
+    ):
         setattr(hp_args, "ep_size", finetuning_args.hyper_parallel_ep_size)
 
-    if getattr(hp_args, "efsdp_size", None) != finetuning_args.hyper_parallel_efsdp_size:
+    if (
+        finetuning_args.hyper_parallel_efsdp_size is not None
+        and getattr(hp_args, "efsdp_size", None) != finetuning_args.hyper_parallel_efsdp_size
+    ):
         setattr(hp_args, "efsdp_size", finetuning_args.hyper_parallel_efsdp_size)
 
     if getattr(hp_args, "token_dispatcher", None) != finetuning_args.hyper_parallel_token_dispatcher:

@@ -514,30 +514,30 @@ class FinetuningArguments(
             )
         },
     )
-    hyper_parallel_args: str | None = field(
+    hyper_parallel_args: dict[str, Any] | str | None = field(
         default=None,
         metadata={
             "help": (
-                "Path to a JSON file containing HyperParallel strategy arguments "
+                "HyperParallel strategy arguments as an inline mapping or a JSON file path "
                 "(e.g., cp_size, ep_size, efsdp_size, token_dispatcher, param_dtype). "
                 "Used when use_hyper_parallel=True."
             )
         },
     )
-    hyper_parallel_cp_size: int = field(
-        default=1,
-        metadata={"help": "Context parallel size used when `use_hyper_parallel=True`."},
+    hyper_parallel_cp_size: int | None = field(
+        default=None,
+        metadata={"help": "Optional context-parallel size override used when `use_hyper_parallel=True`."},
     )
-    hyper_parallel_ep_size: int = field(
-        default=1,
-        metadata={"help": "Expert parallel size used when `use_hyper_parallel=True`."},
+    hyper_parallel_ep_size: int | None = field(
+        default=None,
+        metadata={"help": "Optional expert-parallel size override used when `use_hyper_parallel=True`."},
     )
-    hyper_parallel_efsdp_size: int = field(
-        default=1,
+    hyper_parallel_efsdp_size: int | None = field(
+        default=None,
         metadata={
             "help": (
-                "Expert FSDP shard size used when `use_hyper_parallel=True`. "
-                "Defaults to world size divided by expert parallel size."
+                "Optional expert-FSDP shard-size override used when `use_hyper_parallel=True`. "
+                "When omitted, HyperParallel derives it from the strategy."
             )
         },
     )
@@ -626,8 +626,15 @@ class FinetuningArguments(
         assert self.finetuning_type in ["lora", "oft", "freeze", "full"], "Invalid fine-tuning method."
         assert self.ref_model_quantization_bit in [None, 8, 4], "We only accept 4-bit or 8-bit quantization."
         assert self.reward_model_quantization_bit in [None, 8, 4], "We only accept 4-bit or 8-bit quantization."
-        assert self.hyper_parallel_cp_size > 0, "`hyper_parallel_cp_size` must be greater than 0."
-        assert self.hyper_parallel_ep_size > 0, "`hyper_parallel_ep_size` must be greater than 0."
+        assert self.hyper_parallel_cp_size is None or self.hyper_parallel_cp_size > 0, (
+            "`hyper_parallel_cp_size` must be greater than 0."
+        )
+        assert self.hyper_parallel_ep_size is None or self.hyper_parallel_ep_size > 0, (
+            "`hyper_parallel_ep_size` must be greater than 0."
+        )
+        assert self.hyper_parallel_efsdp_size is None or self.hyper_parallel_efsdp_size > 0, (
+            "`hyper_parallel_efsdp_size` must be greater than 0."
+        )
 
         if self.stage == "ppo" and self.reward_model is None:
             raise ValueError("`reward_model` is necessary for PPO training.")
