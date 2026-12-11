@@ -314,7 +314,9 @@ class CustomPPOTrainer(PPOTrainer, Trainer):
         training_args: "Seq2SeqTrainingArguments",
         finetuning_args: "FinetuningArguments",
     ) -> "torch.optim.Optimizer":
-        optimizer = create_custom_optimizer(model, training_args, finetuning_args)
+        optimizer = create_custom_optimizer(
+            model, training_args, finetuning_args, get_decay_parameter_names=self.get_decay_parameter_names
+        )
         if optimizer is None:
             decay_params, nodecay_params = [], []
             decay_param_names = self.get_decay_parameter_names(model)

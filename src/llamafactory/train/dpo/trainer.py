@@ -125,7 +125,9 @@ class CustomDPOTrainer(DPOTrainer):
     @override
     def create_optimizer(self, *args, **kwargs) -> "torch.optim.Optimizer":
         if self.optimizer is None:
-            self.optimizer = create_custom_optimizer(self.model, self.args, self.finetuning_args)
+            self.optimizer = create_custom_optimizer(
+                self.model, self.args, self.finetuning_args, get_decay_parameter_names=self.get_decay_parameter_names
+            )
         return super().create_optimizer(*args, **kwargs)
 
     @override

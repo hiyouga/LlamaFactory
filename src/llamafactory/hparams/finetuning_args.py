@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
@@ -574,6 +575,10 @@ class FinetuningArguments(
         default=1.0,
         metadata={"help": "The alpha parameter for EAFT loss to control the power of adaptive weight."},
     )
+    vision_tower_lr: float | None = field(
+        default=None,
+        metadata={"help": "Optional learning rate for trainable vision encoder parameters with a PyTorch optimizer."},
+    )
     freeze_vision_tower: bool = field(
         default=True,
         metadata={"help": "Whether or not to freeze the vision tower in MLLM training."},
@@ -656,6 +661,22 @@ class FinetuningArguments(
 
         if int(self.use_galore) + int(self.use_apollo) + (self.use_badam) > 1:
             raise ValueError("Cannot use GaLore, APOLLO or BAdam together.")
+
+        if self.vision_tower_lr is not None:
+            if not math.isfinite(self.vision_tower_lr) or self.vision_tower_lr < 0:
+                raise ValueError("`vision_tower_lr` must be finite and non-negative.")
+
+            if any(
+                (
+                    self.use_galore,
+                    self.use_apollo,
+                    self.loraplus_lr_ratio is not None,
+                    self.use_badam,
+                    self.use_adam_mini,
+                    self.use_muon,
+                )
+            ):
+                raise ValueError("`vision_tower_lr` cannot be combined with a custom LlamaFactory optimizer.")
 
         if self.pissa_init and (self.stage in ["ppo", "kto"] or self.use_ref_model):
             raise ValueError("Cannot use PiSSA for current training stage.")
