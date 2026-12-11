@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Literal, Optional, Union
 
 import numpy as np
 from datasets import Dataset, DatasetDict, load_dataset, load_from_disk
+from datasets.exceptions import DatasetGenerationError
 
 from ..extras import logging
 from ..extras.constants import FILEEXT2TYPE
@@ -32,6 +33,7 @@ from .processor import (
     SupervisedDatasetProcessor,
     UnsupervisedDatasetProcessor,
 )
+from .schema import infer_dataset_schema, schema_error
 
 
 if TYPE_CHECKING:
@@ -53,6 +55,7 @@ def _load_single_dataset(
     model_args: "ModelArguments",
     data_args: "DataArguments",
     training_args: "Seq2SeqTrainingArguments",
+    stage: Literal["pt", "sft", "rm", "ppo", "kto"],
 ) -> Union["Dataset", "IterableDataset"]:
     r"""Load a single dataset and aligns it to the standard format."""
     logger.info_rank0(f"Loading dataset {dataset_attr}...")
@@ -73,6 +76,16 @@ def _load_single_dataset(
     elif dataset_attr.load_from == "file":
         data_files = []
         local_path = os.path.join(data_args.dataset_dir, dataset_attr.dataset_name)
+        if dataset_attr.auto_detect:
+            if data_args.streaming:
+                raise schema_error(dataset_attr, "turn off `streaming` to infer a local file's schema")
+
+            if stage not in {"pt", "sft", "rm"}:
+                raise schema_error(dataset_attr, f"schema inference is unavailable for the {stage!r} stage")
+
+            if not os.path.isfile(local_path):
+                raise schema_error(dataset_attr, "schema inference requires a single local file")
+
         if os.path.isdir(local_path):  # is directory
             for file_name in os.listdir(local_path):
                 data_files.append(os.path.join(local_path, file_name))
@@ -128,17 +141,23 @@ def _load_single_dataset(
     elif dataset_attr.load_from == "cloud_file":
         dataset = Dataset.from_list(read_cloud_json(data_path), split=dataset_attr.split)
     else:
-        dataset = load_dataset(
-            path=data_path,
-            name=data_name,
-            data_dir=data_dir,
-            data_files=data_files,
-            split=dataset_attr.split,
-            cache_dir=model_args.cache_dir,
-            token=model_args.hf_hub_token,
-            num_proc=data_args.preprocessing_num_workers,
-            streaming=data_args.streaming and dataset_attr.load_from != "file",
-        )
+        try:
+            dataset = load_dataset(
+                path=data_path,
+                name=data_name,
+                data_dir=data_dir,
+                data_files=data_files,
+                split=dataset_attr.split,
+                cache_dir=model_args.cache_dir,
+                token=model_args.hf_hub_token,
+                num_proc=data_args.preprocessing_num_workers,
+                streaming=data_args.streaming and dataset_attr.load_from != "file",
+            )
+        except DatasetGenerationError as err:
+            if dataset_attr.auto_detect:
+                raise schema_error(dataset_attr, "the file could not be read as a dataset") from err
+
+            raise
         if data_args.streaming and dataset_attr.load_from == "file":
             dataset = dataset.to_iterable_dataset(num_shards=training_args.dataloader_num_workers)
 
@@ -158,6 +177,9 @@ def _load_single_dataset(
         max_samples = min(data_args.max_samples, len(dataset))
         dataset = dataset.select(range(max_samples))
 
+    if dataset_attr.auto_detect:
+        dataset_attr = infer_dataset_schema(dataset, dataset_attr, stage)
+
     return align_dataset(dataset, dataset_attr, data_args, training_args)
 
 
@@ -174,11 +196,12 @@ def _get_merged_dataset(
         return None
 
     datasets = {}
-    for dataset_name, dataset_attr in zip(dataset_names, get_dataset_list(dataset_names, data_args.dataset_dir)):
-        if (stage == "rm" and dataset_attr.ranking is False) or (stage != "rm" and dataset_attr.ranking is True):
+    dataset_attrs = get_dataset_list(dataset_names, data_args.dataset_dir, auto_detect=data_args.dataset_auto_detect)
+    for dataset_name, dataset_attr in zip(dataset_names, dataset_attrs):
+        if not dataset_attr.auto_detect and dataset_attr.ranking != (stage == "rm"):
             raise ValueError("The dataset is not applicable in the current training stage.")
 
-        datasets[dataset_name] = _load_single_dataset(dataset_attr, model_args, data_args, training_args)
+        datasets[dataset_name] = _load_single_dataset(dataset_attr, model_args, data_args, training_args, stage=stage)
 
     if return_dict:
         return datasets
