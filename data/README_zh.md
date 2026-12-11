@@ -215,6 +215,45 @@ KTO 数据集需要提供额外的 `kto_tag` 列。详情请参阅 [sharegpt](#s
 }
 ```
 
+#### 多模态工具调用
+
+用交替出现的 `function_call` 和 `observation` 消息表示依次执行的工具调用。工具返回图片时，在 `observation` 文本中放入 `<image>`，并按占位符在整段对话中的出现顺序将图片路径填入 `images` 列表。使用本地数据时，相对图片路径以 `media_dir` 为基准，其默认值为 `dataset_dir`。
+
+将下面的示例保存到 `dataset_dir` 下的 `multimodal_tool_call.json`，并使用同时支持图像和工具调用的模板，如 `qwen2_vl`。当 `dataset_dir` 为仓库的 `data` 目录时，示例引用仓库已有的图片。
+
+```json
+[
+  {
+    "conversations": [
+      {"from": "human", "value": "找一下那张足球照片，并描述照片里发生了什么。"},
+      {"from": "function_call", "value": "{\"name\":\"find_photo\",\"arguments\":{\"topic\":\"足球\"}}"},
+      {"from": "observation", "value": "{\"photo_id\":\"1\"}"},
+      {"from": "function_call", "value": "{\"name\":\"get_photo\",\"arguments\":{\"photo_id\":\"1\"}}"},
+      {"from": "observation", "value": "照片 1：<image>"},
+      {"from": "gpt", "value": "球员们正在球场上庆祝。"}
+    ],
+    "tools": "[{\"name\":\"find_photo\",\"description\":\"按主题查找照片\",\"parameters\":{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\"}},\"required\":[\"topic\"]}},{\"name\":\"get_photo\",\"description\":\"按编号返回照片\",\"parameters\":{\"type\":\"object\",\"properties\":{\"photo_id\":{\"type\":\"string\"}},\"required\":[\"photo_id\"]}}]",
+    "images": ["mllm_demo_data/1.jpg"]
+  }
+]
+```
+
+在 `dataset_info.json` 中加入以下条目，并选择 `multimodal_tool_call` 作为数据集。
+
+```json
+"multimodal_tool_call": {
+  "file_name": "multimodal_tool_call.json",
+  "formatting": "sharegpt",
+  "columns": {
+    "messages": "conversations",
+    "tools": "tools",
+    "images": "images"
+  }
+}
+```
+
+在默认 SFT 设置下（`train_on_prompt: false`、`mask_history: false`），两条工具调用和最后的助手回复提供训练目标。用户消息和两条工具返回提供上下文。
+
 ### 预训练数据集
 
 尚不支持，请使用 [alpaca](#alpaca-格式) 格式。
