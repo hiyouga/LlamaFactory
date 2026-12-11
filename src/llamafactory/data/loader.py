@@ -81,6 +81,9 @@ def _load_single_dataset(
         else:
             raise ValueError(f"File {local_path} not found.")
 
+        if not data_files:
+            raise ValueError(f"No dataset files found in directory {local_path}.")
+
         data_path = FILEEXT2TYPE.get(os.path.splitext(data_files[0])[-1][1:], None)
         if data_path is None:
             raise ValueError("Allowed file types: {}.".format(",".join(FILEEXT2TYPE.keys())))
