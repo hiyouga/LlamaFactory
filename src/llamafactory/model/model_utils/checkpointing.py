@@ -29,6 +29,7 @@ import torch
 
 from ...extras import logging
 from ...extras.constants import LAYERNORM_NAMES
+from ...extras.misc import get_current_device
 
 
 if TYPE_CHECKING:
@@ -127,6 +128,7 @@ def _gradient_checkpointing_enable(
     self: "PreTrainedModel",
     gradient_checkpointing_kwargs: Optional[dict[str, Any]] = None,
     use_unsloth_gc: bool = False,
+    offload: bool = False,
     **kwargs: Any,
 ) -> None:
     r"""Activates gradient checkpointing for the current model.
@@ -141,24 +143,59 @@ def _gradient_checkpointing_enable(
     if gradient_checkpointing_kwargs is None:
         gradient_checkpointing_kwargs = {"use_reentrant": True}
 
+    sig_params = inspect.signature(self._set_gradient_checkpointing).parameters
+    if "value" in sig_params:  # old GC format
+        dropped = sorted(list(kwargs.keys()) + (["offload"] if offload else []))
+        if dropped:
+            logger.warning_rank0_once(f"Ignoring unsupported gradient checkpointing kwargs: {dropped}")
+        self.apply(partial(self._set_gradient_checkpointing, value=True))
+        self.enable_input_require_grads()
+        logger.warning_rank0_once("You are using the old GC format, some features (e.g. BAdam) will be invalid.")
+        return
+
     if use_unsloth_gc:
+        if offload:
+            logger.warning_rank0_once(
+                "Ignoring `offload=True` because `use_unsloth_gc=True` already offloads activations to CPU."
+            )
         gradient_checkpointing_func = get_unsloth_gradient_checkpointing_func()
+    elif offload:
+        from torch.autograd.graph import save_on_cpu
+
+        save_on_cpu_kwargs: dict[str, Any] = {"pin_memory": True}
+        if "device_type" in inspect.signature(save_on_cpu).parameters:
+            save_on_cpu_kwargs["device_type"] = get_current_device().type
+
+        def checkpoint_func(function, *args, **ckp_kwargs):
+            with save_on_cpu(**save_on_cpu_kwargs):
+                return checkpoint(function, *args, **ckp_kwargs)
+
+        gradient_checkpointing_func = partial(checkpoint_func, **gradient_checkpointing_kwargs)
     else:
         gradient_checkpointing_func = partial(checkpoint, **gradient_checkpointing_kwargs)
 
     gradient_checkpointing_func = get_custom_gradient_checkpointing_func(gradient_checkpointing_func)
-    sig_params = inspect.signature(self._set_gradient_checkpointing).parameters
-    if "value" in sig_params:  # old GC format
-        self.apply(partial(self._set_gradient_checkpointing, value=True))
-        self.enable_input_require_grads()
-        logger.warning_rank0_once("You are using the old GC format, some features (e.g. BAdam) will be invalid.")
-    else:  # have already enabled input require gradients
-        reserved = {"enable", "gradient_checkpointing_func"}
-        has_var_keyword = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values())
-        extra_kwargs = {k: v for k, v in kwargs.items() if k not in reserved and (has_var_keyword or k in sig_params)}
-        self._set_gradient_checkpointing(
-            enable=True, gradient_checkpointing_func=gradient_checkpointing_func, **extra_kwargs
-        )
+    reserved = {"enable", "gradient_checkpointing_func"}
+    has_var_keyword = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values())
+    supported_keys = {
+        name
+        for name, param in sig_params.items()
+        if param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    }
+    extra_kwargs = {}
+    dropped = []
+    for k, v in kwargs.items():
+        if k not in reserved and (has_var_keyword or k in supported_keys):
+            extra_kwargs[k] = v
+        else:
+            dropped.append(k)
+
+    if dropped:
+        logger.warning_rank0_once(f"Ignoring unsupported or reserved gradient checkpointing kwargs: {sorted(dropped)}")
+
+    self._set_gradient_checkpointing(
+        enable=True, gradient_checkpointing_func=gradient_checkpointing_func, **extra_kwargs
+    )
 
 
 def _fp32_forward_post_hook(
