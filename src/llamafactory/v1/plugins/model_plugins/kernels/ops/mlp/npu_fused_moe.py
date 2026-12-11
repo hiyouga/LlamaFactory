@@ -391,6 +391,12 @@ _V5_MODEL_TYPE_TO_PATCHES = {
     "qwen3_5_moe_text": {
         "Qwen3_5MoeExperts": NpuMoeFusedV5.experts_forward,
     },
+    "qwen4_moe": {
+        "Qwen4MoeTextExperts": NpuMoeFusedV5.experts_forward,
+    },
+    "qwen4_moe_text": {
+        "Qwen4MoeTextExperts": NpuMoeFusedV5.experts_forward,
+    },
 }
 
 _MODEL_TYPE_TO_PATCHES = (

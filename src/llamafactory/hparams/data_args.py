@@ -127,7 +127,7 @@ class DataArguments:
     )
     reasoning_effort: str = field(
         default="xhigh",
-        metadata={"help": "Reasoning effort for supported reasoning models (xhigh, medium, or low)."},
+        metadata={"help": "Reasoning effort for supported reasoning models (xhigh, high, medium, low, or off)."},
     )
     preserve_thinking: bool | None = field(
         default=None,
@@ -191,8 +191,8 @@ class DataArguments:
         if self.mask_history and self.train_on_prompt:
             raise ValueError("`mask_history` is incompatible with `train_on_prompt`.")
 
-        if self.reasoning_effort not in {"xhigh", "medium", "low"}:
-            raise ValueError("`reasoning_effort` must be one of xhigh, medium, or low.")
+        if self.reasoning_effort not in {"xhigh", "high", "medium", "low", "off"}:
+            raise ValueError("`reasoning_effort` must be one of xhigh, high, medium, low, or off.")
 
         if self.neat_packing:
             self.packing = True

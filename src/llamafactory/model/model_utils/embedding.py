@@ -18,6 +18,7 @@ from contextlib import nullcontext
 from typing import TYPE_CHECKING, Optional
 
 import torch
+from torch import nn
 from transformers.integrations import is_deepspeed_zero3_enabled
 
 from ...extras import logging
@@ -28,6 +29,22 @@ if TYPE_CHECKING:
 
 
 logger = logging.get_logger(__name__)
+
+
+QWEN4_PLE_EMBEDDING_NAME = "ple.ple_embedding.ngram_embedding"
+
+
+class SharedCPUEmbedding(nn.Embedding):
+    """Keep the registered shared weight on CPU during module-wide conversions."""
+
+    def _apply(self, fn, recurse=True):
+        return self
+
+
+def prepare_shared_cpu_embedding(embedding: nn.Embedding) -> None:
+    """Freeze the table and protect its storage from model-wide device transfers."""
+    embedding.weight.requires_grad_(False)
+    embedding.__class__ = SharedCPUEmbedding
 
 
 def get_embedding_vocab_size(model: "PreTrainedModel") -> int:
