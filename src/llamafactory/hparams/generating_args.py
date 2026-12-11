@@ -66,9 +66,16 @@ class GeneratingArguments:
         default=True,
         metadata={"help": "Whether or not to remove special tokens in the decoding."},
     )
+    min_new_tokens: int | None = field(
+        default=None,
+        metadata={"help": "Minimum number of new tokens to generate before allowing an end-of-sequence token."},
+    )
 
     def to_dict(self, obey_generation_config: bool = False) -> dict[str, Any]:
         args = asdict(self)
+        if self.min_new_tokens is None:
+            args.pop("min_new_tokens")
+
         if args.get("max_new_tokens", -1) > 0:
             args.pop("max_length", None)
         else:
