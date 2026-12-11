@@ -138,6 +138,15 @@ class DataArguments:
             )
         },
     )
+    mask_thinking_loss: bool = field(
+        default=False,
+        metadata={
+            "help": (
+                "Whether or not to mask thinking tokens in assistant responses from loss computation "
+                "so gradients are computed only on the final answer."
+            )
+        },
+    )
     tokenized_path: str | None = field(
         default=None,
         metadata={
@@ -190,6 +199,9 @@ class DataArguments:
 
         if self.mask_history and self.train_on_prompt:
             raise ValueError("`mask_history` is incompatible with `train_on_prompt`.")
+
+        if self.mask_thinking_loss and self.train_on_prompt:
+            raise ValueError("`mask_thinking_loss` is incompatible with `train_on_prompt`.")
 
         if self.reasoning_effort not in {"xhigh", "medium", "low"}:
             raise ValueError("`reasoning_effort` must be one of xhigh, medium, or low.")

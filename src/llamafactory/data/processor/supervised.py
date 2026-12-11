@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ...extras import logging
 from ...extras.constants import IGNORE_INDEX
-from .processor_utils import DatasetProcessor, greedy_knapsack, infer_seqlen
+from .processor_utils import DatasetProcessor, greedy_knapsack, infer_seqlen, mask_thinking_tokens
 
 
 if TYPE_CHECKING:
@@ -89,6 +89,8 @@ class SupervisedDatasetProcessor(DatasetProcessor):
 
             if self.data_args.mask_history and turn_idx != 0:  # train on the last turn only
                 target_label = [IGNORE_INDEX] * target_len
+            elif self.data_args.mask_thinking_loss:
+                target_label = mask_thinking_tokens(target_ids, self.template, self.tokenizer)
             else:
                 target_label = target_ids
 

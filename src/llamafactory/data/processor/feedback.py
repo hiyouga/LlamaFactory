@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ...extras import logging
 from ...extras.constants import IGNORE_INDEX
-from .processor_utils import DatasetProcessor, infer_seqlen
+from .processor_utils import DatasetProcessor, infer_seqlen, mask_thinking_tokens
 
 
 if TYPE_CHECKING:
@@ -76,10 +76,21 @@ class FeedbackDatasetProcessor(DatasetProcessor):
         kl_prompt_ids = kl_prompt_ids[:kl_source_len]
         kl_response_ids = kl_response_ids[:kl_target_len]
 
+        response_label = (
+            mask_thinking_tokens(response_ids, self.template, self.tokenizer)
+            if self.data_args.mask_thinking_loss
+            else response_ids
+        )
+        kl_response_label = (
+            mask_thinking_tokens(kl_response_ids, self.template, self.tokenizer)
+            if self.data_args.mask_thinking_loss
+            else kl_response_ids
+        )
+
         input_ids = prompt_ids + response_ids
-        labels = [IGNORE_INDEX] * source_len + response_ids
+        labels = [IGNORE_INDEX] * source_len + response_label
         kl_input_ids = kl_prompt_ids + kl_response_ids
-        kl_labels = [IGNORE_INDEX] * kl_source_len + kl_response_ids
+        kl_labels = [IGNORE_INDEX] * kl_source_len + kl_response_label
         return input_ids, labels, kl_input_ids, kl_labels, kto_tag
 
     def preprocess_dataset(self, examples: dict[str, list[Any]]) -> dict[str, list[Any]]:
