@@ -81,11 +81,13 @@ llamafactory-cli train examples/train_lora/qwen3_lora_kto.yaml
 
 #### Preprocess Dataset
 
-It is useful for large dataset, use `tokenized_path` in config to load the preprocessed dataset.
+Set `tokenized_path` to a new directory to preprocess a large dataset once and save it for training.
 
 ```bash
 llamafactory-cli train examples/train_lora/qwen3_preprocess.yaml
 ```
+
+Use the same `tokenized_path` in the training config to reuse the saved splits. These splits take precedence over `dataset` and `eval_dataset`, even with `overwrite_cache: true`. To apply changes to the source data or tokenization settings (such as `template` or `cutoff_len`), rerun preprocessing with a new `tokenized_path`.
 
 #### Supervised Fine-Tuning on Multiple Nodes
 
