@@ -497,6 +497,55 @@ def test_qwen3_template(cot_messages: bool):
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize(
+    ("model_id", "template_name"),
+    [("LiquidAI/LFM2.5-1.2B-Instruct", "lfm2"), ("LiquidAI/LFM2.5-VL-1.6B", "lfm2_vl")],
+)
+def test_lfm2_template(model_id: str, template_name: str):
+    prompt_str = (
+        f"<|startoftext|><|im_start|>user\n{MESSAGES[0]['content']}<|im_end|>\n"
+        f"<|im_start|>assistant\n{MESSAGES[1]['content']}<|im_end|>\n"
+        f"<|im_start|>user\n{MESSAGES[2]['content']}<|im_end|>\n"
+        "<|im_start|>assistant\n"
+    )
+    answer_str = f"{MESSAGES[3]['content']}<|im_end|>\n"
+    _check_template(model_id, template_name, prompt_str, answer_str)
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_lfm2_template_tools():
+    tokenizer = AutoTokenizer.from_pretrained("LiquidAI/LFM2.5-1.2B-Instruct")
+    template = get_template_and_fix_tokenizer(tokenizer, DataArguments(template="lfm2"))
+    tool = {
+        "name": "get_weather",
+        "description": "Get the current weather in a city",
+        "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
+    }
+    system = "Be brief."
+    prompt_ids, _ = template.encode_oneturn(tokenizer, MESSAGES[:2], system=system, tools=json.dumps([tool]))
+    ref_ids = tokenizer.apply_chat_template(
+        [{"role": "system", "content": system}, MESSAGES[0]],
+        tools=[{"type": "function", "function": tool}],
+        tokenize=True,
+        add_generation_prompt=True,
+    )
+    if is_transformers_version_greater_than("5.0.0"):
+        ref_ids = ref_ids["input_ids"]
+
+    assert prompt_ids == ref_ids
+
+    # the tool result has no <|tool_response_start|> markers in the LFM2.5 template
+    messages = [
+        MESSAGES[0],
+        {"role": "function", "content": json.dumps({"name": "get_weather", "arguments": {"city": "Paris"}})},
+        {"role": "observation", "content": "20C"},
+        MESSAGES[1],
+    ]
+    prompt_ids, _ = template.encode_oneturn(tokenizer, messages, tools=json.dumps([tool]))
+    assert tokenizer.decode(prompt_ids).endswith("<|im_start|>tool\n20C<|im_end|>\n<|im_start|>assistant\n")
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
 def test_parse_llama3_template():
     tokenizer = AutoTokenizer.from_pretrained(TINY_LLAMA3)
     template = parse_template(tokenizer)

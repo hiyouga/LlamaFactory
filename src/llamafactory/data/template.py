@@ -1688,12 +1688,12 @@ register_template(
     format_function=FunctionFormatter(slots=["{{content}}<|im_end|>\n"], tool_format="lfm2"),
     format_observation=StringFormatter(
         slots=[
-            "<|im_start|>tool\n<|tool_response_start|>{{content}}<|tool_response_end|><|im_end|>\n"
+            "<|im_start|>tool\n{{content}}<|im_end|>\n"
             "<|im_start|>assistant\n"
         ]
     ),
     format_tools=ToolFormatter(tool_format="lfm2"),
-    default_system="You are a helpful AI assistant.",
+    format_prefix=EmptyFormatter(slots=[{"bos_token"}]),
     stop_words=["<|im_end|>"],
     tool_call_words=("<|tool_call_start|>", "<|tool_call_end|>"),
     replace_eos=True,
@@ -1708,12 +1708,12 @@ register_template(
     format_function=FunctionFormatter(slots=["{{content}}<|im_end|>\n"], tool_format="lfm2"),
     format_observation=StringFormatter(
         slots=[
-            "<|im_start|>tool\n<|tool_response_start|>{{content}}<|tool_response_end|><|im_end|>\n"
+            "<|im_start|>tool\n{{content}}<|im_end|>\n"
             "<|im_start|>assistant\n"
         ]
     ),
     format_tools=ToolFormatter(tool_format="lfm2"),
-    default_system="You are a helpful multimodal assistant by Liquid AI.",
+    format_prefix=EmptyFormatter(slots=[{"bos_token"}]),
     stop_words=["<|im_end|>"],
     tool_call_words=("<|tool_call_start|>", "<|tool_call_end|>"),
     replace_eos=True,
