@@ -59,7 +59,18 @@ def run_sft(
     if getattr(model, "is_quantized", False) and not training_args.do_train:
         setattr(model, "_hf_peft_config_loaded", True)  # hack here: make model compatible with prediction
 
+    # Gemma 3 supplies token_type_ids even for text-only batches. With ordinary
+    # DDP and frozen vision modules, those batches do not need a dummy image.
+    skip_dummy_image = (
+        training_args.do_train
+        and getattr(model.config, "model_type", None) == "gemma3"
+        and finetuning_args.finetuning_type == "lora"
+        and finetuning_args.freeze_vision_tower
+        and finetuning_args.freeze_multi_modal_projector
+        and getattr(training_args.distributed_state, "distributed_type", None) in ("MULTI_GPU", "MULTI_NPU")
+    )
     data_collator = SFTDataCollatorWith4DAttentionMask(
+        add_dummy_image=not skip_dummy_image,
         template=template,
         model=model if not training_args.predict_with_generate else None,
         pad_to_multiple_of=8 if training_args.do_train else None,  # for shift short attention
