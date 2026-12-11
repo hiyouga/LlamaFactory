@@ -3353,9 +3353,10 @@ class VideoLlavaPlugin(BasePlugin):
 class LFMVLPlugin(BasePlugin):
     r"""Plugin for LFM2.5-VL vision-language models.
 
-    LFM2.5-VL uses dynamic image token counts based on image resolution.
-    The image processor returns spatial_shapes tensor with [height, width] grid dimensions.
-    Token count per image = (spatial_h * spatial_w) / (downsample_factor^2)
+    LFM2.5-VL resizes small images to a single tile and splits large images into 512x512 tiles plus an
+    optional thumbnail. The placeholder follows `Lfm2VlProcessor`: `<|image_start|>`, then for each tile
+    `<|img_row_r_col_c|>` and its image tokens, then `<|img_thumbnail|>` and the thumbnail tokens, then
+    `<|image_end|>`. A single-tile image is `<|image_start|>` + image tokens + `<|image_end|>`.
     """
 
     @override
@@ -3377,6 +3378,40 @@ class LFMVLPlugin(BasePlugin):
             mm_inputs.update(image_processor(images, return_tensors="pt"))
         return mm_inputs
 
+    def _get_image_placeholder(self, mm_inputs: dict[str, Any], image_idx: int, processor: "MMProcessor") -> str:
+        r"""Build the expanded placeholder of one image, mirroring `Lfm2VlProcessor._build_image_tokens`."""
+        image_processor: BaseImageProcessor = getattr(processor, "image_processor")
+        tile_size: int = getattr(image_processor, "tile_size", 512)
+        patch_size: int = getattr(image_processor, "encoder_patch_size", 16)
+        downsample_factor: int = getattr(image_processor, "downsample_factor", 2)
+        use_thumbnail: bool = getattr(image_processor, "use_thumbnail", True)
+        image_start_token = getattr(processor, "image_start_token", "<|image_start|>")
+        image_end_token = getattr(processor, "image_end_token", "<|image_end|>")
+        image_thumbnail_token = getattr(processor, "image_thumbnail_token", "<|img_thumbnail|>")
+
+        rows, cols = int(mm_inputs["image_rows"][image_idx]), int(mm_inputs["image_cols"][image_idx])
+        height, width = (int(x) for x in mm_inputs["image_sizes"][image_idx])
+        tokens_per_tile = math.ceil((tile_size // patch_size) / downsample_factor) ** 2
+        tokens_for_image = math.ceil((height // patch_size) / downsample_factor) * math.ceil(
+            (width // patch_size) / downsample_factor
+        )
+
+        parts = [image_start_token]
+        if rows > 1 or cols > 1:
+            for row in range(rows):
+                for col in range(cols):
+                    parts.append(f"<|img_row_{row + 1}_col_{col + 1}|>")
+                    parts.append("{{image}}" * tokens_per_tile)
+
+            if use_thumbnail:
+                parts.append(image_thumbnail_token)
+                parts.append("{{image}}" * tokens_for_image)
+        else:
+            parts.append("{{image}}" * tokens_for_image)
+
+        parts.append(image_end_token)
+        return "".join(parts)
+
     @override
     def process_messages(
         self,
@@ -3390,30 +3425,48 @@ class LFMVLPlugin(BasePlugin):
         self._validate_messages(messages, images, videos, audios)
         num_image_tokens = 0
         messages = deepcopy(messages)
-        image_processor: BaseImageProcessor = getattr(processor, "image_processor")
-        downsample_factor: int = getattr(image_processor, "downsample_factor", 2)
-
         if self.expand_mm_tokens and len(images) > 0:
             mm_inputs = self._get_mm_inputs(images, videos, audios, processor)
-            spatial_shapes = mm_inputs.get("spatial_shapes", [])
+            if "image_rows" not in mm_inputs:  # the tile layout is needed to count the image tokens
+                raise ValueError(
+                    "The LFM2.5-VL image processor did not return `image_rows`, please update transformers."
+                )
         else:
-            spatial_shapes = []
+            mm_inputs = {}
 
         for message in messages:
             content = message["content"]
             while IMAGE_PLACEHOLDER in content:
-                if self.expand_mm_tokens and len(spatial_shapes) > num_image_tokens:
-                    h, w = spatial_shapes[num_image_tokens].tolist()
-                    image_seqlen = (h * w) // (downsample_factor * downsample_factor)
+                if self.expand_mm_tokens:
+                    placeholder = self._get_image_placeholder(mm_inputs, num_image_tokens, processor)
                 else:
-                    image_seqlen = 1
+                    placeholder = "{{image}}"
 
-                content = content.replace(IMAGE_PLACEHOLDER, "{{image}}" * image_seqlen, 1)
+                content = content.replace(IMAGE_PLACEHOLDER, placeholder, 1)
                 num_image_tokens += 1
 
             message["content"] = content.replace("{{image}}", self.image_token)
 
         return messages
+
+    @override
+    def get_mm_inputs(
+        self,
+        images: list["ImageInput"],
+        videos: list["VideoInput"],
+        audios: list["AudioInput"],
+        imglens: list[int],
+        vidlens: list[int],
+        audlens: list[int],
+        batch_ids: list[list[int]],
+        processor: Optional["MMProcessor"],
+    ) -> dict[str, Union[list[int], "torch.Tensor"]]:
+        self._validate_input(processor, images, videos, audios)
+        mm_inputs = self._get_mm_inputs(images, videos, audios, processor)
+        for key in ("image_rows", "image_cols", "image_sizes"):  # only used to build the placeholders
+            mm_inputs.pop(key, None)
+
+        return mm_inputs
 
 
 @dataclass
