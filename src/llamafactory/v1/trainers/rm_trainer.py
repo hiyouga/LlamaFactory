@@ -101,6 +101,14 @@ class RMTrainer(BaseTrainer):
             model = model.module
         return model
 
+    def count_loss_units(self, batch: BatchInput) -> int:
+        """The pairwise loss is averaged over valid pairs, not over label tokens."""
+        token_type_ids = batch.get("token_type_ids")
+        if token_type_ids is None:
+            return batch["input_ids"].size(0)
+
+        return int(((token_type_ids == 1).any(dim=-1) & (token_type_ids == 2).any(dim=-1)).sum().item())
+
     def compute_loss(self, batch: BatchInput) -> Tensor:
         input_ids = batch["input_ids"].to(self.device, non_blocking=True)
 

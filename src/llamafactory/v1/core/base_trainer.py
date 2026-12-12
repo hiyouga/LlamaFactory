@@ -247,6 +247,14 @@ class BaseTrainer:
         """
         ...
 
+    def count_loss_units(self, batch: BatchInput) -> int:
+        """Count the units that `compute_loss` averages over in a micro batch.
+
+        The training loop weights each micro batch by its share of these units so that
+        gradient accumulation reproduces the loss of one large batch.
+        """
+        return compute_valid_tokens([batch])
+
     def fit(self) -> None:
         """Train the model."""
         self.model.train()
@@ -266,14 +274,13 @@ class BaseTrainer:
                 self.callback_handler.on_step_begin(self.args, self.state)
 
                 step_loss = 0
-                step_valid_tokens = compute_valid_tokens(micro_batches)
-                step_valid_tokens = DistributedInterface().all_reduce(step_valid_tokens, op=ReduceOp.SUM)
+                micro_loss_units = [self.count_loss_units(micro_batch) for micro_batch in micro_batches]
+                step_loss_units = DistributedInterface().all_reduce(sum(micro_loss_units), op=ReduceOp.SUM)
                 num_micro = len(micro_batches)
                 for i, micro_batch in enumerate(micro_batches):
                     loss = self.compute_loss(micro_batch)
-                    mini_step_valid_tokens = compute_valid_tokens([micro_batch])
                     # fsdp uses mean reduction so we need to scale the loss by dp_size
-                    loss = loss * mini_step_valid_tokens * self.dp_size / (step_valid_tokens + 1e-6)
+                    loss = loss * micro_loss_units[i] * self.dp_size / (step_loss_units + 1e-6)
 
                     if self._deepspeed_engine is not None:
                         # deepspeed: set sync_gradients so engine.step() only fires on last micro-batch
