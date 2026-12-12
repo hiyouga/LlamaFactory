@@ -457,6 +457,9 @@ def test_lfm2_tool_round_trip():
         {"items": [True, False, None]},
         {"options": [{"active": [True, False, None], "label": "true false null"}]},
         {"enabled": True, "fallback": None},
+        {"text": 'say "hello"'},
+        {"path": "C:\\temp\\new"},
+        {"text": "line1\nline2"},
     ],
 )
 def test_lfm2_tool_round_trip_nested_json_literals(arguments):
