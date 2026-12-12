@@ -352,6 +352,10 @@ class DPOTrainer(BaseTrainer):
     # Main compute_loss
     # ------------------------------------------------------------------
 
+    def count_loss_units(self, batch: BatchInput) -> int:
+        """Preference losses are averaged over pairs (one row per pair), not over label tokens."""
+        return batch["input_ids"].size(0)
+
     def compute_loss(self, batch: BatchInput) -> Tensor:
         input_ids = batch["input_ids"].to(self.device, non_blocking=True)
         labels = batch["labels"].to(self.device, non_blocking=True)
