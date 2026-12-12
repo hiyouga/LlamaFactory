@@ -12,10 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import os
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pytest
 from transformers import DataCollatorWithPadding
 
@@ -87,3 +90,35 @@ def test_shuffle(disable_shuffling: bool):
         assert data_collator.verbose_list[0]["input_ids"] == dataset_module["train_dataset"][0]["input_ids"]
     else:
         assert data_collator.verbose_list[0]["input_ids"] != dataset_module["train_dataset"][0]["input_ids"]
+
+
+class _Tokenizer:
+    pad_token_id = 0
+
+    def batch_decode(self, sequences, skip_special_tokens: bool = False):
+        for ids in sequences:
+            if any(isinstance(token, (list, tuple)) for token in ids):
+                raise TypeError("argument 'ids': 'list' object cannot be interpreted as an integer")
+        return [",".join(str(int(token)) for token in ids) for ids in sequences]
+
+
+class _Dataset:
+    def __getitem__(self, column: str):
+        assert column == "input_ids"
+        return SimpleNamespace(to_pylist=lambda: [[[1, 2], [3]], [[4]]])
+
+
+def test_save_predictions_flattens_nested_vl_input_ids(tmp_path):
+    trainer = object.__new__(CustomSeq2SeqTrainer)
+    trainer.args = SimpleNamespace(output_dir=str(tmp_path))
+    trainer.processing_class = _Tokenizer()
+    trainer.is_world_process_zero = lambda: True
+    predict_results = SimpleNamespace(
+        label_ids=np.array([[1, 2], [4, 0]]),
+        predictions=np.array([[1, 2], [4, 0]]),
+    )
+
+    trainer.save_predictions(_Dataset(), predict_results)
+
+    lines = [json.loads(line) for line in (tmp_path / "generated_predictions.jsonl").read_text().splitlines()]
+    assert [line["prompt"] for line in lines] == ["1,2,3", "4"]
