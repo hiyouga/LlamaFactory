@@ -1080,7 +1080,7 @@ class LFM2ToolUtils(ToolUtils):
 
         results = []
         for node in call_nodes:
-            if not isinstance(node, ast.Call):
+            if not isinstance(node, ast.Call) or node.args:
                 return content
 
             # Extract function name
@@ -1093,6 +1093,8 @@ class LFM2ToolUtils(ToolUtils):
             args_dict = {}
             for keyword in node.keywords:
                 key = keyword.arg
+                if key is None or key in args_dict:
+                    return content
                 try:
                     value = LFM2ToolUtils._ast_to_value(keyword.value)
                 except (ValueError, SyntaxError):
