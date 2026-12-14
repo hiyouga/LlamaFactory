@@ -147,6 +147,12 @@ class TrainingArguments(ProfilerArguments, Fp8Arguments, RayArguments, BaseTrain
         default=False,
         metadata={"help": "deprecated"},
     )
+    tokenize_only: bool = field(
+        default=False,
+        metadata={
+            "help": "Tokenize and save the dataset to `tokenized_path` without loading the model or running training."
+        },
+    )
 
     def __post_init__(self):
         RayArguments.__post_init__(self)

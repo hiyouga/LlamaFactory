@@ -14,13 +14,13 @@
 
 import os
 import shutil
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional
 
 import torch
 import torch.distributed as dist
 from transformers import EarlyStoppingCallback, PreTrainedModel
 
-from ..data import get_template_and_fix_tokenizer
+from ..data import get_dataset, get_template_and_fix_tokenizer
 from ..extras import logging
 from ..extras.constants import V_HEAD_SAFE_WEIGHTS_NAME, V_HEAD_WEIGHTS_NAME
 from ..extras.misc import find_available_port, get_device_name, get_torch_device, infer_optim_dtype
@@ -62,14 +62,57 @@ if is_ray_available():
 if TYPE_CHECKING:
     from transformers import TrainerCallback
 
+    from ..hparams import DataArguments, FinetuningArguments, ModelArguments, TrainingArguments
+
 
 logger = logging.get_logger(__name__)
+
+DATASET_STAGE_MAPPING: dict[str, Literal["pt", "sft", "rm", "ppo", "kto"]] = {
+    "pt": "pt",
+    "sft": "sft",
+    "rm": "rm",
+    "dpo": "rm",
+    "ppo": "ppo",
+    "kto": "kto",
+}
+
+
+def _cleanup_distributed() -> None:
+    if is_ray_available() and ray.is_initialized():
+        return  # if ray is initialized it will destroy the process group on return
+
+    try:
+        if dist.is_initialized():
+            dist.destroy_process_group()
+    except Exception as e:
+        logger.warning(f"Failed to destroy process group: {e}.")
+
+
+def _run_tokenize_only(
+    model_args: "ModelArguments",
+    data_args: "DataArguments",
+    training_args: "TrainingArguments",
+    finetuning_args: "FinetuningArguments",
+) -> None:
+    dataset_stage = DATASET_STAGE_MAPPING.get(finetuning_args.stage)
+    if dataset_stage is None:
+        raise ValueError(f"`tokenize_only` does not support stage `{finetuning_args.stage}`.")
+
+    tokenizer_module = load_tokenizer(model_args)
+    template = get_template_and_fix_tokenizer(tokenizer_module["tokenizer"], data_args)
+    get_dataset(template, model_args, data_args, training_args, stage=dataset_stage, **tokenizer_module)
+    logger.info_rank0(f"Tokenization completed. Dataset is available at {data_args.tokenized_path}.")
 
 
 def _training_function(config: dict[str, Any]) -> None:
     args = config.get("args")
     callbacks: list[Any] = config.get("callbacks")
     model_args, data_args, training_args, finetuning_args, generating_args = get_train_args(args)
+
+    if training_args.tokenize_only:
+        _run_tokenize_only(model_args, data_args, training_args, finetuning_args)
+        _cleanup_distributed()
+        return
 
     callbacks.append(LogCallback())
     if finetuning_args.pissa_convert:
@@ -154,14 +197,7 @@ def _training_function(config: dict[str, Any]) -> None:
     else:
         raise ValueError(f"Unknown task: {finetuning_args.stage}.")
 
-    if is_ray_available() and ray.is_initialized():
-        return  # if ray is initialized it will destroy the process group on return
-
-    try:
-        if dist.is_initialized():
-            dist.destroy_process_group()
-    except Exception as e:
-        logger.warning(f"Failed to destroy process group: {e}.")
+    _cleanup_distributed()
 
 
 def run_exp(args: Optional[dict[str, Any]] = None, callbacks: Optional[list["TrainerCallback"]] = None) -> None:
