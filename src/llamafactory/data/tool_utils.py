@@ -293,9 +293,9 @@ class Gemma4ToolUtils(ToolUtils):
 
                 declaration += f",response:{{{','.join(response_parts)}}}"
 
-            declarations.append(declaration + "}")
+            declarations.append(f"<|tool>{declaration}}}<tool|>")
 
-        return "\n".join(declarations)
+        return "".join(declarations)
 
     @override
     @staticmethod
