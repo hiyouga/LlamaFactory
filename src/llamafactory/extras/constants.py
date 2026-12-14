@@ -1244,6 +1244,17 @@ register_model_group(
 
 register_model_group(
     models={
+        "Granite-Docling-V2-2B": {
+            DownloadSource.DEFAULT: "ibm-granite/granite-docling-v2-2b",
+        },
+    },
+    template="granite_docling",
+    multimodal=True,
+)
+
+
+register_model_group(
+    models={
         "Hunyuan-0.5B-Instruct": {
             DownloadSource.DEFAULT: "tencent/Hunyuan-0.5B-Instruct",
             DownloadSource.MODELSCOPE: "Tencent-Hunyuan/Hunyuan-0.5B-Instruct",
