@@ -662,7 +662,11 @@ cd bitsandbytes/
 pip install -r requirements-dev.txt
 
 # 安装编译工具依赖，该步骤在不同系统上命令有所不同，供参考
+# Debian/Ubuntu
 apt-get install -y build-essential cmake
+
+# SLES/openSUSE
+zypper install -y gcc gcc-c++ make cmake
 
 # 编译 & 安装
 cmake -DCOMPUTE_BACKEND=npu -S .
