@@ -25,6 +25,7 @@ USAGE = (
     + "|   llamafactory-cli api -h: launch an OpenAI-style API server       |\n"
     + "|   llamafactory-cli chat -h: launch a chat interface in CLI         |\n"
     + "|   llamafactory-cli export -h: merge LoRA adapters and export model |\n"
+    + "|   llamafactory-cli evaluate -h: run offline evaluation reports     |\n"
     + "|   llamafactory-cli train -h: train models                          |\n"
     + "|   llamafactory-cli webchat -h: launch a chat interface in Web UI   |\n"
     + "|   llamafactory-cli webui: launch LlamaBoard                        |\n"
@@ -150,6 +151,11 @@ def launch():
         from .train.tuner import export_model
 
         export_model()
+
+    elif command == "evaluate":
+        from .eval.reporting import run_evaluate
+
+        run_evaluate()
 
     elif command == "train":
         from .train.tuner import run_exp

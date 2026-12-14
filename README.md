@@ -701,6 +701,14 @@ llamafactory-cli chat examples/inference/qwen3_lora_sft.yaml
 llamafactory-cli export examples/merge_lora/qwen3_lora_sft.yaml
 ```
 
+For batch inference, classification accuracy, confusion matrices, and error reports, run:
+
+```bash
+llamafactory-cli evaluate examples/evaluate/classification_report.yaml
+```
+
+See the [offline evaluation guide](docs/en/inference/offline-evaluation.md) for details.
+
 See [examples/README.md](examples/README.md) for advanced usage (including distributed training).
 
 > [!TIP]
