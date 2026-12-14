@@ -27,6 +27,7 @@ LlamaFactory Docs
    :caption: Inference
 
    inference/deploy
+   inference/offline-evaluation
 
 .. toctree::
    :maxdepth: 1

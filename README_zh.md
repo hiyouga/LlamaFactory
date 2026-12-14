@@ -701,6 +701,14 @@ llamafactory-cli chat examples/inference/qwen3_lora_sft.yaml
 llamafactory-cli export examples/merge_lora/qwen3_lora_sft.yaml
 ```
 
+需要批量推理、计算分类准确率、生成混淆矩阵并导出错误样本时，可以使用：
+
+```bash
+llamafactory-cli evaluate examples/evaluate/classification_report.yaml
+```
+
+详细说明见[离线推理与一键评估报告](docs/zh/offline-evaluation.md)。
+
 高级用法请参考 [examples/README_zh.md](examples/README_zh.md)（包括多 GPU 微调）。
 
 > [!TIP]
