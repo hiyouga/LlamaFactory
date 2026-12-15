@@ -13,11 +13,13 @@
 # limitations under the License.
 
 import os
+from functools import partial
 
 import pytest
 import torch
 
 from llamafactory.extras.misc import get_current_device
+from llamafactory.model.model_utils.checkpointing import get_custom_gradient_checkpointing_func
 from llamafactory.train.test_utils import load_train_model
 
 
@@ -50,6 +52,31 @@ def test_unsloth_gradient_checkpointing():
     model = load_train_model(use_unsloth_gc=True, **TRAIN_ARGS)
     for module in filter(lambda m: hasattr(m, "gradient_checkpointing"), model.modules()):
         assert module._gradient_checkpointing_func.__self__.__name__ == "UnslothGradientCheckpointing"
+
+
+def test_checkpointing_resolves_module_from_unbound_partial():
+    class DummyLayer(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.ones(1))
+
+        def forward(self, hidden_states):
+            return hidden_states * self.weight
+
+    checkpoint_calls = []
+
+    def checkpoint_func(func, *args, **kwargs):
+        checkpoint_calls.append(func)
+        return func(*args, **kwargs)
+
+    layer = DummyLayer()
+    hidden_states = torch.ones(1)
+    checkpoint = get_custom_gradient_checkpointing_func(checkpoint_func)
+    output = checkpoint(partial(DummyLayer.forward, layer), hidden_states)
+
+    assert checkpoint_calls
+    assert hidden_states.requires_grad
+    torch.testing.assert_close(output, torch.ones(1))
 
 
 def test_upcast_layernorm():

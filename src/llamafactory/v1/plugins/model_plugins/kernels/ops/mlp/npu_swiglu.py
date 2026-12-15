@@ -48,7 +48,7 @@ def npu_swiglu_forward(self, hidden_state):
         hidden_state (Tensor): Input hidden state.
 
     Returns:
-        Tensor: Output of SwiGLU.
+        Tensor: MLP output after applying ``down_proj`` to the SwiGLU activation.
     """
     return self.down_proj(
         torch_npu.npu_swiglu(torch.cat((self.gate_proj(hidden_state), self.up_proj(hidden_state)), dim=-1), dim=-1)
@@ -91,6 +91,12 @@ _MODEL_TYPE_TO_PATCHES = {
     },
     "qwen3_5_moe_text": {
         "Qwen3_5MoeMLP": npu_swiglu_forward,
+    },
+    "qwen4_moe": {
+        "Qwen4MoeTextMLP": npu_swiglu_forward,
+    },
+    "qwen4_moe_text": {
+        "Qwen4MoeTextMLP": npu_swiglu_forward,
     },
 }
 

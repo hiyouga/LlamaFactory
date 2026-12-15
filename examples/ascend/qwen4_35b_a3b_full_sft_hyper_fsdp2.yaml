@@ -1,0 +1,55 @@
+# Start HyperParallel FSDP2 full fine-tuning on Ascend NPU.
+# Uses FSDP on one host and shares the frozen PLE table in /dev/shm.
+# The BF16 PLE table requires about 39 GiB of available /dev/shm.
+# Match the visible devices to the launch process count.
+# Usage:
+#   ASCEND_RT_VISIBLE_DEVICES=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 accelerate launch \
+#       --config_file examples/accelerate/fsdp2_config_qwen4_moe.yaml \
+#       src/train.py examples/ascend/qwen4_35b_a3b_full_sft_hyper_fsdp2.yaml
+
+### model
+model_name_or_path: Qwen/Qwen4-35B-A3B
+trust_remote_code: true
+use_v1_kernels: true
+flash_attn: disabled
+ple_embedding_on_cpu: true
+
+### method
+stage: sft
+do_train: true
+finetuning_type: full
+pure_bf16: true
+use_hyper_parallel: true
+freeze_vision_tower: false
+freeze_multi_modal_projector: false
+
+### dataset
+dataset: alpaca_en_demo
+template: qwen4
+cutoff_len: 2048
+max_samples: 1000
+overwrite_cache: true
+preprocessing_num_workers: 1
+dataloader_num_workers: 4
+
+### output
+output_dir: saves/Qwen4-35B-A3B/full/sft
+logging_steps: 1
+save_strategy: steps
+save_steps: 500
+save_total_limit: 1
+max_steps: 500
+plot_loss: true
+overwrite_output_dir: true
+report_to: none
+
+### train
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 1
+optim: adamw_torch_fused
+learning_rate: 1.0e-5
+lr_scheduler_type: cosine
+warmup_ratio: 0.1
+bf16: false
+ddp_timeout: 1800
+resume_from_checkpoint: null

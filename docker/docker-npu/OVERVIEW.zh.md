@@ -1,6 +1,6 @@
 # 面向昇腾 NPU 的 LlamaFactory 镜像
 
-LlamaFactory 昇腾 NPU 镜像面向华为昇腾 Atlas NPU，提供可直接使用的 LlamaFactory 环境。镜像基于昇腾 CANN 容器镜像构建，预装 Python、PyTorch、TorchNPU、DeepSpeed、LlamaFactory 等组件。
+LlamaFactory 昇腾 NPU 镜像面向华为昇腾 Atlas NPU，提供可直接使用的 LlamaFactory 环境。镜像基于昇腾 CANN 容器镜像构建，预装 Python、PyTorch、TorchNPU、DeepSpeed、FSDPTurbo、LlamaFactory 等组件。
 
 安装方法和问题排查请参考 [LlamaFactory NPU 安装及配置文档](https://llamafactory.readthedocs.io/zh-cn/latest/multibackend/npu/npu_installation.html)。
 
@@ -16,12 +16,12 @@ LlamaFactory 昇腾 NPU 镜像面向华为昇腾 Atlas NPU，提供可直接使�
 
 | 产品系列 | 操作系统 | Tag |
 | --- | --- | --- |
-| Atlas A2 系列产品 | Ubuntu 22.04 | `latest-910b-ubuntu` |
-| Atlas A3 系列产品 | Ubuntu 22.04 | `latest-a3-ubuntu` |
-| Atlas A2 系列产品 | openEuler 24.03 | `latest-910b-openeuler` |
-| Atlas A3 系列产品 | openEuler 24.03 | `latest-a3-openeuler` |
-| Ascend 950PR&950DT 系列产品 | Ubuntu 22.04 | `latest-950-ubuntu` |
-| Ascend 950PR&950DT 系列产品 | openEuler 24.03 | `latest-950-openeuler` |
+| Atlas A2训练系列产品 | Ubuntu 22.04 | `latest-910b-ubuntu` |
+| Atlas A3训练系列产品 | Ubuntu 22.04 | `latest-a3-ubuntu` |
+| Atlas A2训练系列产品 | openEuler 24.03 | `latest-910b-openeuler` |
+| Atlas A3训练系列产品 | openEuler 24.03 | `latest-a3-openeuler` |
+| Ascend 950PR&950DT系列产品 | Ubuntu 22.04 | `latest-950-ubuntu` |
+| Ascend 950PR&950DT系列产品 | openEuler 24.03 | `latest-950-openeuler` |
 
 历史版本的 NPU 镜像 Tag 及其对应的 Dockerfile 归档链接，请参阅 [Supported Tags](./supported_tags.md)。
 
@@ -37,7 +37,7 @@ LlamaFactory 昇腾 NPU 镜像面向华为昇腾 Atlas NPU，提供可直接使�
 | TorchNPU | `2.10.0.post7` |
 | torchvision / torchaudio | `0.25.0` / `2.10.0` |
 | Transformers | 构建时的最新兼容版本 |
-| Triton Ascend | `3.2.1` |
+| Triton Ascend | `3.6.0` |
 | DeepSpeed | 构建时的最新兼容版本 |
 | LlamaFactory | 从构建上下文中的仓库源码安装 |
 
@@ -93,7 +93,7 @@ latest-<芯片信息>-<操作系统>
 
 ### 拉取并运行镜像
 
-以下示例使用一张 NPU 启动最新的 A2 Ubuntu 镜像。请根据实际情况修改 ``DOCKER_IMAGE`` 和 ``device``。
+以下示例使用一张 NPU 启动最新的 A2 Ubuntu 镜像。请根据实际情况修改 ``DOCKER_IMAGE`` 和 ``--device``。
 
 ```bash
 CONTAINER_NAME=llamafactory-npu
@@ -181,7 +181,7 @@ docker compose --profile 950-openeuler up -d
 ## 硬件支持与兼容性说明
 
 - A2 镜像使用标记为 `910b` 的 CANN 基础镜像，A3 镜像使用标记为 `a3` 的 CANN 基础镜像，950PR&950DT 镜像使用标记为 `950` 的 CANN 基础镜像。
-- 镜像构建目标同时包含 x86-64（`linux/amd64`）和 AArch64（`linux/arm64`）宿主机。CPU 架构与产品系列是 A2、A3 还是 950PR&950DT 无关。
+- 镜像构建目标同时包含 x86-64（`linux/amd64`）和 AArch64（`linux/arm64`）宿主机。宿主机的 CPU 架构与所选 NPU 产品系列无关。
 - Ubuntu 22.04 和 openEuler 24.03 指容器内部的操作系统。
 - 旧式 NPU tag 已由 `latest-<910b|a3|950>-<ubuntu|openeuler>` 格式取代。
 - 正式部署前，请验证具体驱动、固件、CANN 和 SoC 组合的兼容性。
