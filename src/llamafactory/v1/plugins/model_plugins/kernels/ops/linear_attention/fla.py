@@ -12,9 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Flash Linear Attention kernel plugin backed by FSDPTurbo's operator registry."""
+"""Flash Linear Attention kernel plugin for FSDPTurbo and Ascend Triton."""
 
 from functools import partial
+from types import MethodType
+
+import torch
 
 from ......accelerator.helper import DeviceType, get_current_accelerator
 from ......utils import logging
@@ -39,7 +42,7 @@ SUPPORTED_CHUNK_SIZES = (16, 32, 64)
 
 @KernelPlugin("flash-linear-attention").register()
 class FlashLinearAttentionKernel(BaseKernel):
-    """Install selected FLA callables through FSDPTurbo's device operator registry."""
+    """Select the explicit FLA backend or the automatic Ascend training kernel."""
 
     @staticmethod
     def check_device() -> None:
@@ -48,7 +51,7 @@ class FlashLinearAttentionKernel(BaseKernel):
             raise RuntimeError(f"FlashLinearAttentionKernel requires CUDA or NPU, current accelerator is {current}.")
 
     @staticmethod
-    def check_deps() -> None:
+    def _check_fsdp_turbo_deps() -> None:
         try:
             import fla.ops.gated_delta_rule  # noqa: F401
             import fsdp_turbo.ops.gdn  # noqa: F401
@@ -60,6 +63,10 @@ class FlashLinearAttentionKernel(BaseKernel):
     @staticmethod
     def _apply(**kwargs) -> HFModel:
         model = kwargs["model"]
+        if kwargs.get("automatic", False):
+            return FlashLinearAttentionKernel._apply_ascend_triton(model)
+
+        FlashLinearAttentionKernel._check_fsdp_turbo_deps()
         config = kwargs.get("config") or {}
         include_kernels = config.get("include_kernels", "auto")
         chunk_size = config.get("chunk_size", 64)
@@ -101,3 +108,59 @@ class FlashLinearAttentionKernel(BaseKernel):
 
         logger.info_rank0(f"Flash Linear Attention kernels updated {patched} module callables: {selected}.")
         return model
+
+    @staticmethod
+    def _apply_ascend_triton(model: HFModel) -> HFModel:
+        """Apply the local training kernel to compatible Qwen4 layers."""
+        if model.config.model_type not in {"qwen4_moe", "qwen4_moe_text"} or not model.training:
+            return model
+
+        try:
+            from triton.backends import backends
+        except ImportError:
+            return model
+        if "ascend" not in backends:
+            logger.warning_rank0("Qwen4 Gated Delta Rule fusion requires the Ascend Triton backend.")
+            return model
+
+        patched = 0
+        for module in model.modules():
+            if type(module).__name__ != "Qwen4MoeTextGatedDeltaNet":
+                continue
+
+            # Transformers dispatches the module-level function through this
+            # per-layer wrapper. Leave other model instances and kernels alone.
+            kernel = getattr(module, "_kernel_funcs", {}).get(CHUNK_GATED_DELTA_RULE)
+            if kernel is not None and "forward" not in vars(kernel):
+                kernel.forward = MethodType(_ascend_chunk_gated_delta_rule, kernel)
+                patched += 1
+
+        if patched:
+            logger.info_rank0(f"Applied Ascend Triton Gated Delta Rule to {patched} Qwen4 layers.")
+        return model
+
+
+def _ascend_chunk_gated_delta_rule(self, query, key, value, g, beta, *args, **kwargs):
+    """Expand grouped query and key heads for the existing dense BF16 kernel."""
+    if (
+        args
+        or query.device.type != "npu"
+        or query.dtype != torch.bfloat16
+        or kwargs.get("initial_state") is not None
+        or kwargs.get("output_final_state", False)
+        or kwargs.get("cu_seqlens") is not None
+        or kwargs.get("chunk_size", 64) != 64
+    ):
+        return type(self).forward(self, query, key, value, g, beta, *args, **kwargs)
+
+    from llamafactory.third_party.triton.chunk_gated_delta_rule import chunk_gated_delta_rule
+
+    repeats = value.size(2) // key.size(2)
+    return chunk_gated_delta_rule(
+        query.repeat_interleave(repeats, dim=2),
+        key.repeat_interleave(repeats, dim=2),
+        value,
+        g,
+        beta,
+        use_qk_l2norm_in_kernel=kwargs.get("use_qk_l2norm_in_kernel", False),
+    )

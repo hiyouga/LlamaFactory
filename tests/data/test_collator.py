@@ -44,6 +44,7 @@ def test_exaone45_text_collator_and_loss():
     config = AutoConfig.for_model(
         "exaone4_5",
         text_config={
+            "model_type": "exaone4_5_text",
             "vocab_size": 16,
             "hidden_size": 32,
             "intermediate_size": 64,

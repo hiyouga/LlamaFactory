@@ -15,18 +15,23 @@
 """Model-specific HyperParallel plans owned by the LlamaFactory backend."""
 
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
-from hyper_parallel import Replicate
+from hyper_parallel import Replicate, Shard
 from hyper_parallel.distributed.context_parallel.wrappers import sdpa_hf_cp_wrapper
-from hyper_parallel.distributed.recipe_spec import ModuleShardingSpec
+from hyper_parallel.distributed.recipe_spec import EP, TP, ModuleShardingSpec
+from hyper_parallel.models.adapter_spec import ModelAdapterSpec
+from torch import nn
+
+from .batching import pad_inputs_for_model_cp, shard_inputs_for_cp
 
 
 ParallelPlan = list[dict[str, Any]]
-ParallelPlanProvider = Callable[[int], ParallelPlan]
+ParallelPlanProvider = Callable[[Any], ParallelPlan]
 
 
-def _get_qwen3_moe_parallel_plan(cp_size: int) -> ParallelPlan:
+def _get_qwen3_moe_parallel_plan(hp_args: Any) -> ParallelPlan:
     attention = (
         [
             {
@@ -36,12 +41,13 @@ def _get_qwen3_moe_parallel_plan(cp_size: int) -> ParallelPlan:
                     "implementation": {
                         "_target_": "hyper_parallel.components.modules.GroupedQueryAttention",
                         "fuse_qkv": False,
-                        "overlap": True,
+                        "ulysses_cp_size": hp_args.cp_size,
+                        "cp_comm_overlap": True,
                     },
                 },
             },
         ]
-        if cp_size > 1
+        if hp_args.cp_size > 1
         else []
     )
     return [
@@ -63,7 +69,7 @@ def _get_qwen3_moe_parallel_plan(cp_size: int) -> ParallelPlan:
     ]
 
 
-def _get_qwen3_vl_moe_parallel_plan(_cp_size: int) -> ParallelPlan:
+def _get_qwen3_vl_moe_parallel_plan(_hp_args: Any) -> ParallelPlan:
     replicated_vision_wrapper = (
         "hyper_parallel.models.qwen3_vl_moe.adapter.distributed.context_parallel."
         "qwen3_vl_moe_replicated_vision_cp_wrapper"
@@ -133,10 +139,95 @@ def _get_qwen3_vl_moe_parallel_plan(_cp_size: int) -> ParallelPlan:
     ]
 
 
+def _get_qwen4_moe_parallel_plan(hp_args: Any) -> ParallelPlan:
+    if hp_args.ep_size <= 1:
+        return []
+
+    expert_match = "model.language_model.layers.*.mlp.experts"
+    for override in hp_args.plan_overrides or ():
+        matches = override.get("match")
+        replace = override.get("replace") or {}
+        if (
+            override.get("when") is None
+            and replace.get("kind") == "module"
+            and (matches == expert_match or isinstance(matches, list) and expert_match in matches)
+        ):
+            return []
+
+    return [
+        {
+            "match": expert_match,
+            "replace": {
+                "kind": "module",
+                "implementation": {"_target_": "hyper_parallel.components.modules.GroupedExperts"},
+            },
+        }
+    ]
+
+
 MODEL_PARALLEL_PLAN_REGISTRY: dict[str, ParallelPlanProvider] = {
     "qwen3_moe": _get_qwen3_moe_parallel_plan,
     "qwen3_vl_moe": _get_qwen3_vl_moe_parallel_plan,
+    "qwen4_moe": _get_qwen4_moe_parallel_plan,
 }
+
+
+def _get_qwen4_moe_sharding_layouts(*, model: nn.Module, context):
+    """Use feature-parallel PLE and replicate other native computations across TP."""
+    use_tp = context.axis_sizes.get(TP, 1) > 1
+    use_ep = context.axis_sizes.get(EP, 1) > 1
+    layouts: dict[str, ModuleShardingSpec] = {}
+    found_ple = False
+    for fqn, module in model.named_modules():
+        # Let the routed expert family and its parent keep their existing EP contract.
+        if use_ep and "mlp" in fqn.split(".") and not fqn.startswith("model.visual."):
+            continue
+        if context.loss_parallel and fqn == "lm_head":
+            continue
+        if use_tp and fqn.endswith(".ple.ple_embedding.ngram_embedding"):
+            if not isinstance(module, nn.Embedding):
+                raise TypeError(f"Qwen4 PLE target {fqn!r} must be torch.nn.Embedding")
+            found_ple = True
+            layouts[fqn] = ModuleShardingSpec(
+                params={"weight": {TP: Shard(1)}},
+                in_src={"input": {TP: Replicate()}},
+                in_dst={"input": {TP: Replicate()}},
+                out_src={TP: Shard(-1)},
+                out_dst={TP: Replicate()},
+            )
+        else:
+            params = {name: {TP: Replicate()} for name, _ in module.named_parameters(recurse=False)}
+            if params:
+                layouts[fqn] = ModuleShardingSpec(params=params, in_src={}, in_dst={}, is_boundary=False)
+    if use_tp and not found_ple:
+        raise ValueError("Qwen4 TP requires a PLE ngram_embedding module")
+    return layouts
+
+
+_MODEL_LAYOUTS = {
+    "qwen4_moe": ModelAdapterSpec(
+        architecture="Qwen4MoeForConditionalGeneration",
+        model_type="qwen4_moe",
+        sharding=_get_qwen4_moe_sharding_layouts,
+    ),
+    "qwen4_moe_text": ModelAdapterSpec(
+        architecture="Qwen4MoeForCausalLM",
+        model_type="qwen4_moe_text",
+        sharding=_get_qwen4_moe_sharding_layouts,
+    ),
+}
+
+
+def get_cp_input_preparer(model, cp_mesh) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """Select the batch preparation required by the current model's CP path."""
+    if any(getattr(module, "_hp_cp_shards_inputs", False) for module in model.modules()):
+        return partial(pad_inputs_for_model_cp, cp_mesh=cp_mesh)
+
+    return partial(
+        shard_inputs_for_cp,
+        cp_mesh=cp_mesh,
+        prepare_4d_attention_mask=getattr(model.config, "model_type", None) == "qwen3_moe",
+    )
 
 
 def apply_model_parallel_plan(hp_args: Any, model_type: str | None) -> None:
@@ -145,7 +236,7 @@ def apply_model_parallel_plan(hp_args: Any, model_type: str | None) -> None:
     if provider is None:
         return
 
-    hp_args.plan_overrides = [*provider(hp_args.cp_size), *(hp_args.plan_overrides or [])]
+    hp_args.plan_overrides = [*provider(hp_args), *(hp_args.plan_overrides or [])]
 
 
 def build_model_distributed_setup(hp_args: Any, model_type: str | None) -> Any:
@@ -170,6 +261,11 @@ def build_model_distributed_setup(hp_args: Any, model_type: str | None) -> Any:
             spec.inner_target = None
             spec.region_dispatch = None
     return setup
+
+
+def get_model_layout(model: nn.Module) -> ModelAdapterSpec | None:
+    """Return the optional layout for this LlamaFactory model instance."""
+    return _MODEL_LAYOUTS.get(getattr(model.config, "model_type", None))
 
 
 def apply_replicated_vision_plan(model: Any, setup: Any) -> None:
