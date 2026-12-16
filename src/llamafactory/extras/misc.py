@@ -286,6 +286,16 @@ def is_accelerator_available() -> bool:
     )
 
 
+def is_bf16_available() -> bool:
+    r"""Check if bfloat16 is available on the current accelerator."""
+    return _is_bf16_available
+
+
+def is_fp16_available() -> bool:
+    r"""Check if float16 is available on the current accelerator."""
+    return _is_fp16_available
+
+
 def is_env_enabled(env_var: str, default: str = "0") -> bool:
     r"""Check if the environment variable is enabled."""
     return os.getenv(env_var, default).lower() in ["true", "y", "1"]

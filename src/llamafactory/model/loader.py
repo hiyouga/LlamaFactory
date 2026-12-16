@@ -32,7 +32,14 @@ from transformers import (
 from trl import AutoModelForCausalLMWithValueHead
 
 from ..extras import logging
-from ..extras.misc import count_parameters, skip_check_imports, try_download_model_from_other_hub
+from ..extras.misc import (
+    count_parameters,
+    infer_optim_dtype,
+    is_bf16_available,
+    is_fp16_available,
+    skip_check_imports,
+    try_download_model_from_other_hub,
+)
 from ..extras.packages import is_torch_version_greater_than
 from .adapter import init_adapter
 from .model_utils.embedding import QWEN4_PLE_EMBEDDING_NAME, prepare_shared_cpu_embedding
@@ -220,6 +227,45 @@ def _load_qwen4_with_shared_ple(load_class, init_kwargs):
             directory.cleanup()
 
 
+def _resolve_model_torch_dtype(
+    config: "PretrainedConfig",
+    model_args: "ModelArguments",
+    init_kwargs: dict[str, Any],
+) -> Any:
+    r"""Resolve `torch_dtype` for `from_pretrained` without loading bfloat16 onto non-bf16 accelerators."""
+    if is_bf16_available() or not is_fp16_available():
+        return "auto"
+
+    device_map = init_kwargs.get("device_map")
+    if device_map == "cpu" or device_map == torch.device("cpu"):
+        return "auto"
+
+    if isinstance(device_map, dict) and device_map and all(str(device) == "cpu" for device in device_map.values()):
+        return "auto"
+
+    if (
+        model_args.quantization_bit is not None
+        or getattr(config, "quantization_config", None) is not None
+        or "quantization_config" in init_kwargs
+    ):
+        return "auto"
+
+    if model_args.compute_dtype == torch.bfloat16:
+        return "auto"
+
+    config_dtype = getattr(config, "torch_dtype", None) or getattr(config, "dtype", None)
+    if config_dtype is None and hasattr(config, "get_text_config"):
+        text_config = config.get_text_config()
+        config_dtype = getattr(text_config, "torch_dtype", None) or getattr(text_config, "dtype", None)
+
+    if str(config_dtype) in ("bfloat16", "torch.bfloat16"):
+        resolved_dtype = model_args.compute_dtype or infer_optim_dtype(torch.bfloat16)
+        logger.info_rank0(f"Accelerator does not support bfloat16, loading bfloat16 model in {resolved_dtype}.")
+        return resolved_dtype
+
+    return "auto"
+
+
 def load_model(
     tokenizer: "PreTrainedTokenizer",
     model_args: "ModelArguments",
@@ -261,7 +307,7 @@ def load_model(
     if model is None:
         init_kwargs["config"] = config
         init_kwargs["pretrained_model_name_or_path"] = model_args.model_name_or_path
-        init_kwargs["torch_dtype"] = "auto"
+        init_kwargs["torch_dtype"] = _resolve_model_torch_dtype(config, model_args, init_kwargs)
 
         if model_args.mixture_of_depths == "load":
             model = load_mod_pretrained_model(**init_kwargs)
