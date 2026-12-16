@@ -29,7 +29,7 @@ logger = logging.get_logger(__name__)
 class AlpacaSample(TypedDict, total=False):
     system: NotRequired[str]
     instruction: str
-    input: NotRequired[str]
+    input: NotRequired[str | None]
     output: str
     images: NotRequired[list[str] | str]
     videos: NotRequired[list[str] | str]
@@ -150,12 +150,13 @@ def alpaca_converter(raw_sample: AlpacaSample) -> SFTSample:
         )
 
     if "instruction" in raw_sample or "input" in raw_sample:
+        # Arrow fills missing optional fields with None in mixed datasets.
+        parts = (raw_sample.get("instruction"), raw_sample.get("input"))
+        prompt = "\n".join(part for part in parts if part not in (None, ""))
         messages.append(
             {
                 "role": "user",
-                "content": _to_content_blocks(
-                    raw_sample.get("instruction", "") + raw_sample.get("input", ""), media_iters
-                ),
+                "content": _to_content_blocks(prompt, media_iters),
                 "loss_weight": 0.0,
             }
         )
