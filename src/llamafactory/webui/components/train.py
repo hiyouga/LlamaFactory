@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from transformers.trainer_utils import SchedulerType
 
 from ...extras.constants import TRAINING_STAGES
-from ...extras.misc import get_device_count
+from ...extras.misc import get_device_count, is_bf16_available, is_fp16_available
 from ...extras.packages import is_gradio_available
 from ..common import DEFAULT_DATA_DIR
 from ..control import change_stage, list_checkpoints, list_config_paths, list_datasets, list_output_dirs
@@ -32,6 +32,14 @@ if TYPE_CHECKING:
     from gradio.components import Component
 
     from ..engine import Engine
+
+
+def _get_default_compute_type() -> str:
+    r"""Return the default compute type based on accelerator bf16/fp16 support."""
+    if is_fp16_available() and not is_bf16_available():
+        return "fp16"
+
+    return "bf16"
 
 
 def create_train_tab(engine: "Engine") -> dict[str, "Component"]:
@@ -54,7 +62,7 @@ def create_train_tab(engine: "Engine") -> dict[str, "Component"]:
         max_grad_norm = gr.Textbox(value="1.0")
         train_seed = gr.Textbox(value="42")
         max_samples = gr.Textbox(value="100000")
-        compute_type = gr.Dropdown(choices=["bf16", "fp16", "fp32", "pure_bf16"], value="bf16")
+        compute_type = gr.Dropdown(choices=["bf16", "fp16", "fp32", "pure_bf16"], value=_get_default_compute_type())
 
     input_elems.update({learning_rate, num_train_epochs, max_grad_norm, train_seed, max_samples, compute_type})
     elem_dict.update(
