@@ -183,6 +183,17 @@ def test_moss_vl_registration():
     assert TEMPLATES["moss_vl"].mm_plugin.time_eos_token == "<|time_end|>"
 
 
+def test_granite_docling_registration():
+    model_name = "Granite-Docling-V2-2B"
+
+    assert model_name in SUPPORTED_MODELS
+    assert SUPPORTED_MODELS[model_name][DownloadSource.DEFAULT] == "ibm-granite/granite-docling-v2-2b"
+    assert DEFAULT_TEMPLATE[model_name] == "granite_docling"
+    assert model_name in MULTIMODAL_SUPPORTED_MODELS
+    assert TEMPLATES["granite_docling"].mm_plugin.__class__.__name__ == "GraniteDoclingPlugin"
+    assert TEMPLATES["granite_docling"].mm_plugin.image_token == "<image>"
+
+
 def test_qwen38_registration():
     multimodal_model = "Qwen3.8-27B"
     text_model = "Qwen3.8-2.4T-A95B-Thinking"

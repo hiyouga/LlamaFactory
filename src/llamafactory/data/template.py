@@ -1797,6 +1797,19 @@ register_template(
 
 
 register_template(
+    name="granite_docling",
+    format_user=StringFormatter(
+        slots=[
+            "<|start_of_role|>user<|end_of_role|>{{content}}<|end_of_text|>\n<|start_of_role|>assistant<|end_of_role|>"
+        ]
+    ),
+    format_assistant=StringFormatter(slots=["{{content}}<|end_of_text|>\n"]),
+    format_system=StringFormatter(slots=["<|start_of_role|>system<|end_of_role|>{{content}}<|end_of_text|>\n"]),
+    mm_plugin=get_mm_plugin(name="granite_docling", image_token="<image>"),
+)
+
+
+register_template(
     name="index",
     format_user=StringFormatter(slots=["reserved_0{{content}}reserved_1"]),
     format_system=StringFormatter(slots=["<unk>{{content}}"]),
@@ -2914,13 +2927,9 @@ register_template(
     name="xing4_0",
     format_user=StringFormatter(slots=["<_user>{{content}}<_bot>"]),
     format_assistant=StringFormatter(slots=["{{content}}", {"eos_token"}, "\n"]),
-    format_function=FunctionFormatter(
-        slots=["{{content}}", {"eos_token"}, "\n"], tool_format="xing4"
-    ),
+    format_function=FunctionFormatter(slots=["{{content}}", {"eos_token"}, "\n"], tool_format="xing4"),
     format_system=StringFormatter(slots=["{{content}}"]),
-    format_observation=StringFormatter(
-        slots=["<_observation><tool_response>{{content}}</tool_response><_bot>"]
-    ),
+    format_observation=StringFormatter(slots=["<_observation><tool_response>{{content}}</tool_response><_bot>"]),
     format_prefix=EmptyFormatter(slots=["<_system>"]),
     format_tools=ToolFormatter(tool_format="xing4"),
     thought_words=("<think>\n", "</think>"),
