@@ -178,6 +178,20 @@ class CustomSeq2SeqTrainer(Seq2SeqTrainer):
             verify_fp8_status(self.accelerator, training_args)
 
     @override
+    def _move_model_to_device(self, model: "torch.nn.Module", device: "torch.device") -> None:
+        # With BF16/FP16 full evaluation, Trainer.train() moves the model before FSDP2 can
+        # shard rank 0's CPU weights and populate the other ranks' meta parameters.
+        if (
+            (self.args.bf16_full_eval or self.args.fp16_full_eval)
+            and getattr(self, "is_in_train", False)
+            and getattr(self.accelerator, "is_fsdp2", False)
+            and self.accelerator.state.fsdp_plugin.cpu_ram_efficient_loading
+        ):
+            return
+
+        super()._move_model_to_device(model, device)
+
+    @override
     def create_optimizer(self, *args, **kwargs) -> "torch.optim.Optimizer":
         if self.optimizer is None:
             self.optimizer = create_custom_optimizer(self.model, self.args, self.finetuning_args)
