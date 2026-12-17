@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import torch
 from transformers.utils import cached_file
+from trl import AutoModelForCausalLMWithValueHead
 
 from ...extras import logging
 from ...extras.constants import V_HEAD_SAFE_WEIGHTS_NAME, V_HEAD_WEIGHTS_NAME
@@ -70,3 +71,53 @@ def prepare_valuehead_model(model: "PreTrainedModel") -> None:
     if getattr(model.config, "model_type", None) == "internlm2":
         setattr(model, "lm_head", model.output)
         setattr(model, "_keys_to_ignore_on_save", ["lm_head.weight"])
+
+
+class RewardModelWithValueHead(AutoModelForCausalLMWithValueHead):
+    def forward(
+        self,
+        input_ids=None,
+        past_key_values=None,
+        attention_mask=None,
+        return_past_key_values=False,
+        *,
+        reward_values_only=False,
+        **kwargs,
+    ):
+        forward_kwargs = {
+            **kwargs,
+            "input_ids": input_ids,
+            "attention_mask": attention_mask,
+            "past_key_values": past_key_values,
+        }
+        if not reward_values_only or return_past_key_values:
+            return super().forward(return_past_key_values=return_past_key_values, **forward_kwargs)
+
+        from transformers import LlamaForCausalLM, Qwen3ForCausalLM
+
+        causal_lm = self.pretrained_model
+        if self.is_peft_model:
+            from peft import PeftModelForCausalLM, PeftType
+
+            if type(causal_lm) is PeftModelForCausalLM and causal_lm.active_peft_config.peft_type == PeftType.LORA:
+                causal_lm = causal_lm.get_base_model()
+
+        # Only use models whose backbone output is the same tensor as hidden_states[-1].
+        if type(causal_lm) not in (LlamaForCausalLM, Qwen3ForCausalLM):
+            return super().forward(**forward_kwargs)
+
+        last_hidden_state = None
+
+        def capture_last_hidden_state(module, inputs, output):
+            nonlocal last_hidden_state
+            last_hidden_state = output.last_hidden_state
+
+        forward_kwargs["output_hidden_states"] = False
+        with causal_lm.base_model.register_forward_hook(capture_last_hidden_state):
+            self.pretrained_model(**forward_kwargs)
+
+        if last_hidden_state is None:
+            raise RuntimeError("The reward model did not produce a final hidden state.")
+
+        value = self.v_head(last_hidden_state.to(self.v_head.summary.weight.device)).squeeze(-1)
+        return None, None, value
