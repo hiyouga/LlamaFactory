@@ -499,7 +499,19 @@ def _create_muon_optimizer(
     model: "PreTrainedModel",
     training_args: "TrainingArguments",
 ) -> "torch.optim.Optimizer":
+    from torch.distributed.fsdp import FullyShardedDataParallel
+
     from ..third_party.muon import Muon
+
+    # Under FSDP1, HF Trainer wraps the model before creating the optimizer, so every parameter has
+    # already been flattened into a 1D (sharded) tensor. None of them would pass the 2D check below,
+    # and training would silently run as pure AdamW.
+    if any(isinstance(module, FullyShardedDataParallel) for module in model.modules()):
+        raise ValueError(
+            "`use_muon` is not compatible with FSDP1: parameters are flattened to 1D before the optimizer "
+            "is created, so Muon would silently fall back to AdamW for all parameters. "
+            "Please use FSDP2 (`fsdp_version: 2`) instead."
+        )
 
     muon_params, adamw_params = [], []
     for name, param in model.named_parameters():
@@ -509,6 +521,13 @@ def _create_muon_optimizer(
                 muon_params.append(param)
             else:
                 adamw_params.append(param)
+
+    if len(muon_params) == 0:
+        raise ValueError(
+            "`use_muon` is enabled but no trainable parameter is eligible for Muon (2D, non-embedding, "
+            "non-lm_head), so training would silently fall back to AdamW. Disable `use_muon` or check that "
+            "the model parameters are not flattened/sharded by the distributed backend."
+        )
 
     optimizer = Muon(
         lr=training_args.learning_rate,
