@@ -467,6 +467,19 @@ def test_lfm2_tool_round_trip_nested_json_literals(arguments):
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize(
+    "value",
+    ['say "hi"', "line1\nline2", "path\\to\\file", "tab\there"],
+)
+def test_lfm2_tool_round_trip_escaped_string(value):
+    formatter = FunctionFormatter(slots=["{{content}}"], tool_format="lfm2")
+    extractor = ToolFormatter(tool_format="lfm2")
+    arguments = {"foo": value}
+    rendered = formatter.apply(content=json.dumps({"name": "test_tool", "arguments": arguments}))[0]
+    assert extractor.extract(rendered) == [("test_tool", json.dumps(arguments, ensure_ascii=False))]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
 @pytest.mark.parametrize("value", ['{"enabled": unknown}', "[1 + 2]"])
 def test_lfm2_tool_extractor_rejects_nonliteral_values(value):
     content = f"<|tool_call_start|>[test_tool(options={value})]<|tool_call_end|>"
