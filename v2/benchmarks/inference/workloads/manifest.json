@@ -1,0 +1,11 @@
+{
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "seed": 1218,
+  "tokenizer_sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+  "files": {
+    "decode.jsonl": "9a6f84e88662753dfaacaacf5986cd05cfe7c23c3ea1e731a0bc9694a8a1b791",
+    "prefill.jsonl": "e8504eb4898997be2147ea3ea3fcdfce83ec7946b5ee7e7238a2d0f2d6538375",
+    "tickets.jsonl": "7dde44b96df8ab124c9d49bdb7209223e08e33f06e477c93b2b48e5c3e4d03ba"
+  }
+}
