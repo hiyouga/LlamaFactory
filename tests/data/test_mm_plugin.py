@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import os
+from io import BytesIO
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -418,6 +419,92 @@ def test_qwen2_vl_plugin():
     _check_plugin(**check_inputs)
 
 
+@pytest.mark.parametrize(("plugin_name", "patch_size"), [("qwen2_vl", 14), ("qwen3_vl", 16)])
+@pytest.mark.parametrize(
+    "processor_name",
+    [
+        "Qwen2VLImageProcessor",
+        "Qwen2VLImageProcessorPil" if is_transformers_version_greater_than("5.0.0") else "Qwen2VLImageProcessorFast",
+    ],
+)
+def test_qwen_static_image_token_metadata(plugin_name, patch_size, processor_name, tmp_path, monkeypatch):
+    import transformers
+
+    plugin = get_mm_plugin(name=plugin_name, image_token="<|image_pad|>")
+    processor = SimpleNamespace(
+        image_processor=getattr(transformers, processor_name)(patch_size=patch_size),
+        video_processor=SimpleNamespace(merge_size=2),
+        image_max_pixels=256 * 256,
+        image_min_pixels=56 * 56,
+    )
+    screenshot = tmp_path / "screen.png"
+    exif = Image.Exif()
+    exif[274] = 1
+    Image.new("RGBA", (643, 347)).save(screenshot, exif=exif)
+    encoded = BytesIO()
+    exif = Image.Exif()
+    exif[305] = "screen recorder"
+    Image.new("RGB", (39, 73)).save(encoded, format="JPEG", exif=exif)
+    images = [
+        str(screenshot),
+        encoded.getvalue(),
+        {"path": str(screenshot), "bytes": None},
+        {"path": "unused", "bytes": encoded.getvalue()},
+        Image.new("L", (9, 17)),
+        Image.new("RGB", (16000, 20)),
+    ]
+    full = plugin._get_mm_inputs(images, [], [], processor)
+    grids = full["image_grid_thw"]
+    messages = [{"role": "user", "content": "<image>\n" * len(images)}]
+    expected_tokens = [int(grid.prod()) // processor.image_processor.merge_size**2 for grid in grids]
+
+    def unexpected_decode(*args, **kwargs):
+        pytest.fail("Expanding static image placeholders should only read image dimensions.")
+
+    monkeypatch.setattr(plugin, "_get_mm_inputs", unexpected_decode)
+    monkeypatch.setattr(Image.Image, "load", unexpected_decode)
+    metadata = plugin._get_mm_token_metadata(images, [], [], processor)
+    assert metadata.keys() == {"image_grid_thw"}
+    torch.testing.assert_close(metadata["image_grid_thw"], grids)
+    content = plugin.process_messages(messages, images, [], [], processor)[0]["content"]
+    assert [line.count("<|image_pad|>") for line in content.splitlines()] == expected_tokens
+
+
+def test_qwen_static_image_metadata_fallback(tmp_path):
+    from transformers import Qwen2VLImageProcessor
+
+    plugin = get_mm_plugin(name="qwen2_vl", image_token="<|image_pad|>")
+    processor = SimpleNamespace(image_processor=Qwen2VLImageProcessor())
+    image = Image.new("RGB", (112, 56))
+    oriented = tmp_path / "oriented.jpg"
+    exif = image.getexif()
+    exif[274] = 6
+    image.save(oriented, exif=exif)
+    animated = tmp_path / "animated.png"
+    image.save(animated, save_all=True, append_images=[Image.new("RGB", image.size, "blue")])
+    malformed = image.copy()
+    malformed.info["exif"] = b"not an EXIF block"
+    for images in ([str(oriented)], [str(animated)], [str(animated), image], [malformed]):
+        metadata = plugin._get_mm_token_metadata(images, [], [], processor)
+        assert "pixel_values" in metadata
+        torch.testing.assert_close(
+            metadata["image_grid_thw"], plugin._get_mm_inputs(images, [], [], processor)["image_grid_thw"]
+        )
+
+    class CustomImageProcessor(Qwen2VLImageProcessor):
+        pass
+
+    for image_processor in (CustomImageProcessor(), Qwen2VLImageProcessor(do_resize=False)):
+        processor.image_processor = image_processor
+        metadata = plugin._get_mm_token_metadata([image], [], [], processor)
+        assert "pixel_values" in metadata
+
+    processor.image_processor = Qwen2VLImageProcessor()
+    processor.image_max_pixels = 1024
+    with pytest.raises(ValueError, match="height and width must be > 0"):
+        plugin.process_messages(MM_MESSAGES, [Image.new("RGB", (8192, 1))], [], [], processor)
+
+
 def test_moss_vl_plugin():
     messages = [
         {"role": "user", "content": "First <image>, finally <image>."},
@@ -486,10 +573,11 @@ def test_qwen3_vl_plugin_video_path():
     videos = [video_path]
 
     # fast path: metadata-only, no frame decoding
-    fast_mm_inputs = qwen3_vl_plugin._get_mm_token_metadata([], videos, [], processor)
+    fast_mm_inputs = qwen3_vl_plugin._get_mm_token_metadata(IMAGES, videos, [], processor)
     assert fast_mm_inputs is not None, "_get_mm_token_metadata should succeed for a real video file"
 
-    full_mm_inputs = qwen3_vl_plugin._get_mm_inputs([], videos, [], processor)
+    full_mm_inputs = qwen3_vl_plugin._get_mm_inputs(IMAGES, videos, [], processor)
+    torch.testing.assert_close(fast_mm_inputs["image_grid_thw"], full_mm_inputs["image_grid_thw"])
 
     # video_grid_thw must be identical between the two paths
     assert torch.equal(fast_mm_inputs["video_grid_thw"], full_mm_inputs["video_grid_thw"]), (
