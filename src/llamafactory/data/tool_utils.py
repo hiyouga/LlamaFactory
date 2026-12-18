@@ -767,7 +767,8 @@ class Qwen35ToolUtils(ToolUtils):
                 try:
                     parsed_value = json.loads(value)
                 except json.JSONDecodeError:
-                    parsed_value = raw_value.strip()
+                    # The formatter adds one newline on each side of a string parameter.
+                    parsed_value = raw_value.removeprefix("\n").removesuffix("\n")
                 args_dict[key] = parsed_value
 
             results.append(FunctionCall(func_name.strip(), json.dumps(args_dict, ensure_ascii=False)))
