@@ -8,7 +8,7 @@ on:
     paths:
       - "**/*.py"
       - "pyproject.toml"
-      - "requirements/fsdpturbo.txt"
+      - "requirements/*.txt"
       - "Makefile"
       - ".github/workflows/*.yml"
   pull_request:
@@ -17,7 +17,7 @@ on:
     paths:
       - "**/*.py"
       - "pyproject.toml"
-      - "requirements/fsdpturbo.txt"
+      - "requirements/*.txt"
       - "Makefile"
       - ".github/workflows/*.yml"
 
@@ -40,7 +40,7 @@ jobs:
       cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
     container:
-      image: ascendai/cann:9.1.0-910b-ubuntu22.04-py3.12
+      image: quay.io/ascend/cann:9.2.0-910b-ubuntu22.04-py3.12
       env:
         HF_ENDPOINT: https://hf-mirror.com
         HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -50,12 +50,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
-
-      - name: Set nginx-cache for Ascend CI
-        run: |
-          sed -Ei 's@(ports|archive).ubuntu.com@cache-service.nginx-pypi-cache.svc.cluster.local:8081@g' /etc/apt/sources.list
-          pip config set global.index-url http://cache-service.nginx-pypi-cache.svc.cluster.local/pypi/simple
-          pip config set global.trusted-host cache-service.nginx-pypi-cache.svc.cluster.local
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7

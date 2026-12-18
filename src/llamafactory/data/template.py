@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import re
 from copy import deepcopy
 from dataclasses import dataclass
@@ -664,6 +665,243 @@ class Qwen38ReasoningTemplate(ReasoningTemplate):
 
 
 @dataclass
+class Qwen4ReasoningTemplate(ReasoningTemplate):
+    r"""Qwen4 template backed by the checkpoint's segment-based Python chat encoder."""
+
+    reasoning_effort: str = "xhigh"
+
+    @override
+    def fix_jinja_template(self, tokenizer: "PreTrainedTokenizer") -> None:
+        r"""Keep Qwen4's Python segment encoder as the single chat-template implementation."""
+        return
+
+    @staticmethod
+    def _split_reasoning(content: str) -> tuple[Optional[str], str]:
+        match = re.search(r"<think>(.*?)</think>", content, flags=re.DOTALL)
+        if match is None:
+            return None, content
+
+        answer = (content[: match.start()] + content[match.end() :]).lstrip("\n")
+        return match.group(1).strip(), answer
+
+    @staticmethod
+    def _parse_tools(tools: Optional[str]) -> Optional[list[dict]]:
+        if not tools:
+            return None
+
+        parsed = json.loads(tools)
+        if not isinstance(parsed, list):
+            raise ValueError("Qwen4 tools must be encoded as a JSON list.")
+
+        return parsed
+
+    @staticmethod
+    def _parse_tool_calls(content: str) -> list[dict]:
+        parsed = json.loads(content)
+        calls = parsed if isinstance(parsed, list) else [parsed]
+        tool_calls = []
+        for call in calls:
+            if not isinstance(call, dict) or not isinstance(call.get("name"), str):
+                raise ValueError("Qwen4 tool calls must contain a string `name` field.")
+
+            tool_calls.append(
+                {
+                    "type": "function",
+                    "function": {"name": call["name"], "arguments": call.get("arguments", {})},
+                }
+            )
+
+        return tool_calls
+
+    @staticmethod
+    def _convert_multimodal_content(content: str) -> Union[str, list[dict]]:
+        pattern = re.compile(r"<\|vision_start\|>(?P<pads>(?:<\|image_pad\|>)+|(?:<\|video_pad\|>)+)<\|vision_end\|>")
+        matches = list(pattern.finditer(content))
+        if not matches:
+            return content
+
+        parts: list[dict] = []
+        cursor = 0
+        for match in matches:
+            if match.start() > cursor:
+                parts.append({"type": "text", "text": content[cursor : match.start()]})
+
+            pads = match.group("pads")
+            media_type = "image" if pads.startswith("<|image_pad|>") else "video"
+            pad_token = f"<|{media_type}_pad|>"
+            parts.append({"type": media_type, "_llamafactory_pad_count": pads.count(pad_token)})
+            cursor = match.end()
+
+        if cursor < len(content):
+            parts.append({"type": "text", "text": content[cursor:]})
+
+        return parts
+
+    def _convert_messages(
+        self,
+        messages: list[dict[str, str]],
+        system: Optional[str],
+        strip_history_reasoning: bool,
+    ) -> list[dict]:
+        converted = []
+        thinking_disabled = self._thinking_kwargs()["enable_thinking"] is False
+        system = system or self.default_system
+        if system:
+            converted.append({"role": "system", "content": system})
+
+        for index, message in enumerate(messages):
+            role = message["role"]
+            if role == Role.USER:
+                content = self._convert_multimodal_content(message["content"])
+                converted.append({"role": "user", "content": content})
+            elif role == Role.ASSISTANT:
+                reasoning, content = self._split_reasoning(message["content"])
+                if thinking_disabled or (strip_history_reasoning and index < len(messages) - 1):
+                    reasoning = None
+
+                content = self._convert_multimodal_content(content)
+                converted.append({"role": "assistant", "reasoning_content": reasoning, "content": content})
+            elif role == Role.FUNCTION:
+                converted.append(
+                    {"role": "assistant", "content": None, "tool_calls": self._parse_tool_calls(message["content"])}
+                )
+            elif role == Role.OBSERVATION:
+                converted.append({"role": "tool", "content": message["content"]})
+            else:
+                raise NotImplementedError(f"Unexpected role: {role}")
+
+        return converted
+
+    def _thinking_kwargs(self) -> dict:
+        if self.enable_thinking is False or self.reasoning_effort == "off":
+            return {"enable_thinking": False, "reasoning_effort": None}
+
+        if self.reasoning_effort not in {"xhigh", "high", "low"}:
+            raise ValueError("Qwen4 reasoning effort must be one of xhigh, high, low, or off.")
+
+        return {"enable_thinking": self.enable_thinking, "reasoning_effort": self.reasoning_effort}
+
+    @staticmethod
+    def _extract_input_ids(encoded: Union[list[int], dict]) -> list[int]:
+        if isinstance(encoded, dict):
+            encoded = encoded["input_ids"]
+        if encoded and isinstance(encoded[0], list):
+            encoded = encoded[0]
+        return list(encoded)
+
+    @staticmethod
+    def _expand_multimodal_ids(
+        tokenizer: "PreTrainedTokenizer", input_ids: list[int], expansions: list[tuple[str, int]]
+    ) -> list[int]:
+        if not expansions:
+            return input_ids
+
+        expanded = []
+        expansion_index = 0
+        for token_id in input_ids:
+            if expansion_index < len(expansions):
+                token, count = expansions[expansion_index]
+                if token_id == tokenizer.convert_tokens_to_ids(token):
+                    expanded.extend([token_id] * count)
+                    expansion_index += 1
+                    continue
+
+            expanded.append(token_id)
+
+        if expansion_index != len(expansions):
+            raise ValueError("Qwen4 chat encoding did not preserve every multimodal placeholder.")
+
+        return expanded
+
+    @staticmethod
+    def _collect_multimodal_expansions(messages: list[dict]) -> list[tuple[str, int]]:
+        expansions = []
+        for message in messages:
+            content = message.get("content")
+            if not isinstance(content, list):
+                continue
+
+            for part in content:
+                if not isinstance(part, dict) or "_llamafactory_pad_count" not in part:
+                    continue
+
+                media_type = part.get("type")
+                expansions.append((f"<|{media_type}_pad|>", part["_llamafactory_pad_count"]))
+
+        return expansions
+
+    def _apply_chat_template(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        messages: list[dict],
+        tools: Optional[list[dict]],
+        add_generation_prompt: bool,
+    ) -> list[int]:
+        encoded = tokenizer.apply_chat_template(
+            messages,
+            tools=tools,
+            add_generation_prompt=add_generation_prompt,
+            tokenize=True,
+            preserve_thinking=True,
+            **self._thinking_kwargs(),
+        )
+        expansions = self._collect_multimodal_expansions(messages)
+        return self._expand_multimodal_ids(tokenizer, self._extract_input_ids(encoded), expansions)
+
+    @override
+    def encode_multiturn(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        messages: list[dict[str, str]],
+        system: Optional[str] = None,
+        tools: Optional[str] = None,
+        discarding_history_cot: bool = False,
+    ) -> list[tuple[list[int], list[int]]]:
+        if not messages or len(messages) % 2 != 0:
+            raise ValueError("Qwen4 training messages must contain complete prompt-response pairs.")
+
+        converted = self._convert_messages(
+            messages,
+            system,
+            strip_history_reasoning=discarding_history_cot or not self.preserve_thinking,
+        )
+        tool_schemas = self._parse_tools(tools)
+        system_count = int(bool(system or self.default_system))
+        history = converted[:system_count]
+        previous_ids: list[int] = []
+        pairs = []
+        for index in range(system_count, len(converted), 2):
+            history.append(converted[index])
+            prompt_ids = self._apply_chat_template(tokenizer, history, tool_schemas, True)
+            history.append(converted[index + 1])
+            full_ids = self._apply_chat_template(tokenizer, history, tool_schemas, False)
+            if prompt_ids[: len(previous_ids)] != previous_ids or full_ids[: len(prompt_ids)] != prompt_ids:
+                raise ValueError("Qwen4 chat encoding does not preserve incremental conversation prefixes.")
+
+            pairs.append((prompt_ids[len(previous_ids) :], full_ids[len(prompt_ids) :]))
+            previous_ids = full_ids
+
+        return pairs
+
+    @override
+    def encode_oneturn(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        messages: list[dict[str, str]],
+        system: Optional[str] = None,
+        tools: Optional[str] = None,
+    ) -> tuple[list[int], list[int]]:
+        pairs = self.encode_multiturn(tokenizer, messages, system, tools)
+        prompt_ids = []
+        for turn_prompt_ids, turn_response_ids in pairs[:-1]:
+            prompt_ids.extend(turn_prompt_ids)
+            prompt_ids.extend(turn_response_ids)
+
+        prompt_ids.extend(pairs[-1][0])
+        return prompt_ids, pairs[-1][1]
+
+
+@dataclass
 class Glm47ReasoningTemplate(ReasoningTemplate):
     r"""GLM-4.7 uses only the closing </think> tag for empty thinking blocks."""
 
@@ -673,6 +911,82 @@ class Glm47ReasoningTemplate(ReasoningTemplate):
             return self.thought_words[1]
 
         return self.thought_words[0] + content + self.thought_words[1]
+
+
+@dataclass
+class Xing4ReasoningTemplate(ReasoningTemplate):
+    r"""Xing4.0 places the thinking-mode marker in the generation prompt."""
+
+    @override
+    def add_thought(self, content: str = "") -> str:
+        if not self.enable_thinking:
+            return self.thought_words[1] + content
+
+        return self.thought_words[0] + "\n" + self.thought_words[1] + content
+
+    def _move_thought_prefix(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        prompt_ids: list[int],
+        response_ids: list[int],
+    ) -> tuple[list[int], list[int]]:
+        if not self.enable_thinking:
+            return prompt_ids, response_ids
+
+        thought_prefix_ids = tokenizer.encode(self.thought_words[0], add_special_tokens=False)
+        if response_ids[: len(thought_prefix_ids)] == thought_prefix_ids:
+            prompt_ids += thought_prefix_ids
+            response_ids = response_ids[len(thought_prefix_ids) :]
+
+        return prompt_ids, response_ids
+
+    @override
+    def encode_oneturn(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        messages: list[dict[str, str]],
+        system: Optional[str] = None,
+        tools: Optional[str] = None,
+    ) -> tuple[list[int], list[int]]:
+        prompt_ids, response_ids = super().encode_oneturn(tokenizer, messages, system, tools)
+        return self._move_thought_prefix(tokenizer, prompt_ids, response_ids)
+
+    @override
+    def encode_multiturn(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        messages: list[dict[str, str]],
+        system: Optional[str] = None,
+        tools: Optional[str] = None,
+        discarding_history_cot: bool = False,
+    ) -> list[tuple[list[int], list[int]]]:
+        encoded_pairs = super().encode_multiturn(
+            tokenizer, messages, system, tools, discarding_history_cot=discarding_history_cot
+        )
+        return [
+            self._move_thought_prefix(tokenizer, prompt_ids, response_ids)
+            for prompt_ids, response_ids in encoded_pairs
+        ]
+
+
+@dataclass
+class Exaone45Template(ReasoningTemplate):
+    r"""Render the tool declaration as a separate turn before the system turn."""
+
+    @override
+    def _encode(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        messages: list[dict[str, str]],
+        system: Optional[str],
+        tools: Optional[str],
+    ) -> list[list[int]]:
+        encoded_messages = super()._encode(tokenizer, messages, system, None)
+        if encoded_messages and tools:
+            tool_ids = self._convert_elements_to_ids(tokenizer, self.format_tools.apply(content=tools))
+            encoded_messages[0] = tool_ids + encoded_messages[0]
+
+        return encoded_messages
 
 
 TEMPLATES: dict[str, "Template"] = {}
@@ -834,8 +1148,13 @@ def get_template_and_fix_tokenizer(tokenizer: "PreTrainedTokenizer", data_args: 
     if data_args.train_on_prompt and template.efficient_eos:
         raise ValueError("Current template does not support `train_on_prompt`.")
 
-    if isinstance(template, Qwen38ReasoningTemplate) and data_args.tool_format not in {None, "qwen3_8"}:
-        raise ValueError("Template `qwen3_8` uses its built-in tool format; remove the incompatible `tool_format`.")
+    if isinstance(template, (Qwen38ReasoningTemplate, Qwen4ReasoningTemplate)):
+        expected_tool_format = "qwen3_8" if isinstance(template, Qwen38ReasoningTemplate) else "qwen4"
+        if data_args.tool_format not in {None, expected_tool_format}:
+            raise ValueError(
+                f"Template `{expected_tool_format}` uses its built-in tool format; remove the incompatible "
+                "`tool_format`."
+            )
 
     if data_args.tool_format is not None:
         logger.info_rank0(f"Using tool format: {data_args.tool_format}.")
@@ -856,7 +1175,7 @@ def get_template_and_fix_tokenizer(tokenizer: "PreTrainedTokenizer", data_args: 
             "e.g., qwen3_vl_nothink"
         )
         template.enable_thinking = data_args.enable_thinking
-        if isinstance(template, Qwen38ReasoningTemplate):
+        if isinstance(template, (Qwen38ReasoningTemplate, Qwen4ReasoningTemplate)):
             template.reasoning_effort = data_args.reasoning_effort
             template.preserve_thinking = True if data_args.preserve_thinking is None else data_args.preserve_thinking
         elif data_args.preserve_thinking is not None:
@@ -1132,6 +1451,20 @@ register_template(
     format_user=StringFormatter(slots=["[|user|]{{content}}\n[|assistant|]"]),
     format_assistant=StringFormatter(slots=["{{content}}", {"eos_token"}, "\n"]),
     format_system=StringFormatter(slots=["[|system|]{{content}}[|endofturn|]\n"]),
+)
+
+
+register_template(
+    name="exaone4_5",
+    format_user=StringFormatter(slots=["<|user|>\n{{content}}<|endofturn|>\n<|assistant|>\n"]),
+    format_assistant=StringFormatter(slots=["{{content}}", {"eos_token"}, "\n"]),
+    format_system=StringFormatter(slots=["<|system|>\n{{content}}<|endofturn|>\n"]),
+    format_function=FunctionFormatter(slots=["{{content}}", {"eos_token"}, "\n"], tool_format="exaone4_5"),
+    format_observation=StringFormatter(
+        slots=["<|tool|>\n<tool_result>{{content}}</tool_result><|endofturn|>\n<|assistant|>\n"]
+    ),
+    format_tools=ToolFormatter(tool_format="exaone4_5"),
+    template_class=Exaone45Template,
 )
 
 
@@ -2475,6 +2808,22 @@ register_template(
 
 
 register_template(
+    name="qwen4",
+    format_user=StringFormatter(slots=["{{content}}"]),
+    format_assistant=StringFormatter(slots=["{{content}}"]),
+    format_system=StringFormatter(slots=["{{content}}"]),
+    format_function=FunctionFormatter(slots=["{{content}}"], tool_format="qwen4"),
+    format_observation=StringFormatter(slots=["{{content}}"]),
+    format_tools=ToolFormatter(tool_format="qwen4"),
+    stop_words=["<|im_end|>"],
+    replace_eos=True,
+    preserve_thinking=True,
+    mm_plugin=get_mm_plugin(name="qwen3_vl", image_token="<|image_pad|>", video_token="<|video_pad|>"),
+    template_class=Qwen4ReasoningTemplate,
+)
+
+
+register_template(
     name="sailor",
     format_user=StringFormatter(slots=["<|im_start|>question\n{{content}}<|im_end|>\n<|im_start|>answer\n"]),
     format_assistant=StringFormatter(slots=["{{content}}<|im_end|>\n"]),
@@ -2558,6 +2907,25 @@ register_template(
     default_system=(
         "你是中国电信星辰语义大模型，英文名是TeleChat，你是由中电信人工智能科技有限公司和中国电信人工智能研究院（TeleAI）研发的人工智能助手。"
     ),
+)
+
+
+register_template(
+    name="xing4_0",
+    format_user=StringFormatter(slots=["<_user>{{content}}<_bot>"]),
+    format_assistant=StringFormatter(slots=["{{content}}", {"eos_token"}, "\n"]),
+    format_function=FunctionFormatter(
+        slots=["{{content}}", {"eos_token"}, "\n"], tool_format="xing4"
+    ),
+    format_system=StringFormatter(slots=["{{content}}"]),
+    format_observation=StringFormatter(
+        slots=["<_observation><tool_response>{{content}}</tool_response><_bot>"]
+    ),
+    format_prefix=EmptyFormatter(slots=["<_system>"]),
+    format_tools=ToolFormatter(tool_format="xing4"),
+    thought_words=("<think>\n", "</think>"),
+    tool_call_words=("<tool_call>", "</tool_call>"),
+    template_class=Xing4ReasoningTemplate,
 )
 
 

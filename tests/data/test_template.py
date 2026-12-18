@@ -12,8 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import os
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -58,6 +60,8 @@ MESSAGES_WITH_THOUGHT = [
 
 class CharTokenizer:
     r"""Minimal reversible tokenizer for testing rendered template text."""
+
+    eos_token_id = ord("~")
 
     def encode(self, text: str, add_special_tokens: bool = False) -> list[int]:
         return [ord(char) for char in text]
@@ -109,6 +113,60 @@ def _check_template(
     _check_tokenization(tokenizer, (prompt_ids, answer_ids), (prompt_str, answer_str))
 
 
+def test_exaone45_registration():
+    model_name = "EXAONE-4.5-33B-Instruct"
+
+    assert SUPPORTED_MODELS[model_name][DownloadSource.DEFAULT] == "LGAI-EXAONE/EXAONE-4.5-33B"
+    assert DEFAULT_TEMPLATE[model_name] == "exaone4_5"
+    assert DEFAULT_TEMPLATE["EXAONE-3.0-7.8B-Instruct"] == "exaone"
+
+
+def test_exaone45_reasoning():
+    tokenizer = CharTokenizer()
+    template = deepcopy(TEMPLATES["exaone4_5"])
+    prompt_ids, answer_ids = template.encode_oneturn(tokenizer, MESSAGES_WITH_THOUGHT[:2], system="Be concise.")
+
+    assert tokenizer.decode(prompt_ids) == (
+        "<|system|>\nBe concise.<|endofturn|>\n<|user|>\nHow are you<|endofturn|>\n<|assistant|>\n"
+    )
+    assert tokenizer.decode(answer_ids) == "<think>\nModel thought here\n</think>\n\nI am fine!~\n"
+    assert template.get_stop_token_ids(tokenizer) == [tokenizer.eos_token_id]
+
+
+def test_exaone45_tool_round_trip():
+    tokenizer = CharTokenizer()
+    template = deepcopy(TEMPLATES["exaone4_5"])
+    tools = json.dumps([{"name": "lookup", "description": "Search records", "parameters": {"type": "object"}}])
+    messages = [
+        {"role": "user", "content": "Look up a record."},
+        {"role": "function", "content": '{"name": "lookup", "arguments": {"query": "서울"}}'},
+        {"role": "observation", "content": "Found it."},
+        {"role": "assistant", "content": "Here is the record."},
+    ]
+    (user, call), (observation, answer) = template.encode_multiturn(
+        tokenizer, messages, system="Use tools.", tools=tools
+    )
+
+    assert tokenizer.decode(user) == (
+        '<|tool_declare|>\n# Tools\n<tool>{"type": "function", "function": {"name": "lookup", '
+        '"description": "Search records", "parameters": {"type": "object"}}}</tool>\n<|endofturn|>\n'
+        "<|system|>\nUse tools.<|endofturn|>\n<|user|>\nLook up a record.<|endofturn|>\n<|assistant|>\n"
+    )
+    calls = '<tool_call>{"name": "lookup", "arguments": {"query": "서울"}}</tool_call>'
+    assert tokenizer.decode(call) == f"<think>\n\n</think>\n\n{calls}~\n"
+    assert template.extract_tool(calls) == [("lookup", '{"query": "서울"}')]
+    assert (
+        tokenizer.decode(observation) == "<|tool|>\n<tool_result>Found it.</tool_result><|endofturn|>\n<|assistant|>\n"
+    )
+    assert tokenizer.decode(answer) == "<think>\n\n</think>\n\nHere is the record.~\n"
+
+
+@pytest.mark.parametrize("payload", ["null", "true", "[]", '{"name": [], "arguments": {}}'])
+def test_exaone45_ignores_malformed_tool_call(payload: str):
+    content = f"<tool_call>{payload}</tool_call>"
+    assert TEMPLATES["exaone4_5"].extract_tool(content) == content
+
+
 def test_moss_vl_registration():
     model_name = "MOSS-VL-Instruct-0708"
 
@@ -137,6 +195,63 @@ def test_qwen38_registration():
     assert DEFAULT_TEMPLATE[text_model] == "qwen3_8"
     assert text_model not in MULTIMODAL_SUPPORTED_MODELS
     assert {"qwen3_5_moe_text", "qwen3_5_text"} <= MCA_SUPPORTED_MODELS
+
+
+def test_qwen4_registration():
+    model_name = "Qwen4-35B-A3B"
+
+    assert SUPPORTED_MODELS[model_name][DownloadSource.DEFAULT] == "Qwen/Qwen4-35B-A3B"
+    assert DEFAULT_TEMPLATE[model_name] == "qwen4"
+    assert model_name in MULTIMODAL_SUPPORTED_MODELS
+    assert TEMPLATES["qwen4"].__class__.__name__ == "Qwen4ReasoningTemplate"
+    assert TEMPLATES["qwen4"].mm_plugin.__class__.__name__ == "Qwen3VLPlugin"
+
+
+def test_qwen4_python_template_contracts():
+    template = deepcopy(TEMPLATES["qwen4"])
+    tokenizer = SimpleNamespace(chat_template=None)
+
+    template.fix_jinja_template(tokenizer)
+    assert tokenizer.chat_template is None
+
+    template.enable_thinking = None
+    template.reasoning_effort = "high"
+    assert template._thinking_kwargs() == {"enable_thinking": None, "reasoning_effort": "high"}
+    template.enable_thinking = False
+    assert template._thinking_kwargs() == {"enable_thinking": False, "reasoning_effort": None}
+
+    template.enable_thinking = None
+    template.reasoning_effort = "medium"
+    with pytest.raises(ValueError, match="reasoning effort"):
+        template._thinking_kwargs()
+
+    content = "before<|vision_start|><|image_pad|><|image_pad|><|vision_end|>after"
+    assert template._convert_multimodal_content(content) == [
+        {"type": "text", "text": "before"},
+        {"type": "image", "_llamafactory_pad_count": 2},
+        {"type": "text", "text": "after"},
+    ]
+
+    with pytest.raises(ValueError, match="complete prompt-response pairs"):
+        template.encode_multiturn(tokenizer, MESSAGES[:1])
+
+
+@pytest.mark.parametrize("enable_thinking,reasoning_effort", [(True, "off"), (None, "off"), (False, "xhigh")])
+def test_qwen4_disabled_thinking_removes_multiturn_reasoning(enable_thinking, reasoning_effort):
+    template = deepcopy(TEMPLATES["qwen4"])
+    template.enable_thinking = enable_thinking
+    template.reasoning_effort = reasoning_effort
+    messages = [
+        {"role": "user", "content": "What is 1 + 1?"},
+        {"role": "assistant", "content": "<think>Add one and one.</think>2"},
+        {"role": "user", "content": "And 2 + 2?"},
+        {"role": "assistant", "content": "<think>Add two and two.</think>4"},
+    ]
+
+    assert template._thinking_kwargs() == {"enable_thinking": False, "reasoning_effort": None}
+    converted = template._convert_messages(messages, system=None, strip_history_reasoning=False)
+    assert [message["reasoning_content"] for message in converted[1::2]] == [None, None]
+    assert [message["content"] for message in converted[1::2]] == ["2", "4"]
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])

@@ -31,7 +31,9 @@ def print_env() -> None:
     import peft
     import torch
     import transformers
-    from transformers.utils import is_torch_cuda_available, is_torch_npu_available
+    from transformers.utils import is_torch_cuda_available, is_torch_npu_available, is_torch_xpu_available
+
+    from .misc import is_torch_supa_available
 
     info = OrderedDict(
         {
@@ -46,7 +48,15 @@ def print_env() -> None:
         }
     )
 
-    if is_torch_cuda_available():
+    if is_torch_supa_available():
+        info["PyTorch version"] += " (SUPA)"
+        info["SUPA type"] = torch.supa.get_device_name()
+        info["SUPA number"] = torch.supa.device_count()
+        try:
+            info["SUPA memory"] = f"{torch.supa.mem_get_info()[1] / (1024**3):.2f}GB"
+        except Exception:
+            pass
+    elif is_torch_cuda_available():
         info["PyTorch version"] += " (GPU)"
         info["GPU type"] = torch.cuda.get_device_name()
         info["GPU number"] = torch.cuda.device_count()
@@ -56,6 +66,13 @@ def print_env() -> None:
         info["PyTorch version"] += " (NPU)"
         info["NPU type"] = torch.npu.get_device_name()
         info["CANN version"] = torch.version.cann
+
+    if is_torch_xpu_available():
+        info["PyTorch version"] += " (XPU)"
+        info["XPU type"] = torch.xpu.get_device_name()
+        info["XPU number"] = torch.xpu.device_count()
+        info["XPU memory"] = f"{torch.xpu.mem_get_info()[1] / (1024**3):.2f}GB"
+        info["XPU driver version"] = torch.xpu.get_device_properties().driver_version
 
     try:
         import trl  # type: ignore

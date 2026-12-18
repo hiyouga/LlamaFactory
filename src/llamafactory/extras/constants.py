@@ -645,6 +645,16 @@ register_model_group(
 
 register_model_group(
     models={
+        "EXAONE-4.5-33B-Instruct": {
+            DownloadSource.DEFAULT: "LGAI-EXAONE/EXAONE-4.5-33B",
+        },
+    },
+    template="exaone4_5",
+)
+
+
+register_model_group(
+    models={
         "Falcon-7B": {
             DownloadSource.DEFAULT: "tiiuae/falcon-7b",
             DownloadSource.MODELSCOPE: "AI-ModelScope/falcon-7b",
@@ -3035,6 +3045,17 @@ register_model_group(
 
 register_model_group(
     models={
+        "Qwen4-35B-A3B": {
+            DownloadSource.DEFAULT: "Qwen/Qwen4-35B-A3B",
+        },
+    },
+    template="qwen4",
+    multimodal=True,
+)
+
+
+register_model_group(
+    models={
         "Qwen2-Audio-7B": {
             DownloadSource.DEFAULT: "Qwen/Qwen2-Audio-7B",
             DownloadSource.MODELSCOPE: "Qwen/Qwen2-Audio-7B",
@@ -3419,6 +3440,17 @@ register_model_group(
         },
     },
     template="telechat2",
+)
+
+
+register_model_group(
+    models={
+        "Xing4.0-29B-A4B": {
+            DownloadSource.DEFAULT: "XingChen-AGI/Xing4.0-29B-A4B",
+            DownloadSource.MODELSCOPE: "XingChen-AGI/Xing4.0-29B-A4B",
+        },
+    },
+    template="xing4_0",
 )
 
 

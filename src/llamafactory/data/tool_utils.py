@@ -63,6 +63,15 @@ GLM5_NEXT_TOOL_PROMPT = (
     "<arg_key>{{arg-key-2}}</arg_key><arg_value>{{arg-value-2}}</arg_value>...</tool_call>"
 )
 
+XING4_TOOL_PROMPT = (
+    "\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\n"
+    "You are provided with function signatures within <tools></tools> XML tags:\n<tools>{tool_text}"
+    "\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n"
+    "<tool_call>{{function-name}}<param_key>{{param-key-1}}</param_key>"
+    "<param_value>{{param-value-1}}</param_value><param_key>{{param-key-2}}</param_key>"
+    "<param_value>{{param-value-2}}</param_value>...</tool_call>"
+)
+
 LLAMA3_TOOL_PROMPT = (
     "Cutting Knowledge Date: December 2023\nToday Date: {date}\n\n"
     "You have access to the following functions. To call a function, please respond with JSON for a function call. "
@@ -850,6 +859,86 @@ class GLM5NextToolUtils(GLM4MOEToolUtils):
         return "".join(calls)
 
 
+class Xing4ToolUtils(ToolUtils):
+    r"""Xing4 tool using template."""
+
+    @override
+    @staticmethod
+    def tool_formatter(tools: list[dict[str, Any]]) -> str:
+        tool_text = "".join("\n" + json.dumps(tool, ensure_ascii=False) for tool in tools)
+        return XING4_TOOL_PROMPT.format(tool_text=tool_text)
+
+    @override
+    @staticmethod
+    def function_formatter(functions: list["FunctionCall"]) -> str:
+        calls = []
+        for name, arguments in functions:
+            if not isinstance(name, str) or not re.fullmatch(r"[^\s<>]+", name):
+                raise ValueError("Invalid xing4 function name.")
+
+            arguments = json.loads(arguments)
+            if not isinstance(arguments, dict):
+                raise ValueError("Xing4 function arguments must be a JSON object.")
+
+            call = f"<tool_call>{name}"
+            for key, value in arguments.items():
+                if not re.fullmatch(r"[^<>]+", key):
+                    raise ValueError("Invalid xing4 parameter name.")
+
+                value = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                call += f"<param_key>{key}</param_key><param_value>{value}</param_value>"
+
+            calls.append(call + "</tool_call>")
+
+        return "".join(calls)
+
+    @override
+    @staticmethod
+    def tool_extractor(content: str) -> Union[str, list["FunctionCall"]]:
+        call_pattern = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
+        call_matches = list(re.finditer(call_pattern, content))
+        if not call_matches:
+            return content
+
+        if content.count("<tool_call>") != len(call_matches) or content.count("</tool_call>") != len(call_matches):
+            return content
+
+        results = []
+        param_pattern = re.compile(r"<param_key>(.*?)</param_key><param_value>(.*?)</param_value>", re.DOTALL)
+        for call_match in call_matches:
+            call_content = call_match.group(1)
+            name_match = re.match(r"\s*([^\s<>]+)", call_content)
+            if name_match is None:
+                return content
+
+            arguments = {}
+            params_content = call_content[name_match.end() :]
+            position = 0
+            for param_match in re.finditer(param_pattern, params_content):
+                if params_content[position : param_match.start()].strip():
+                    return content
+
+                key, raw_value = param_match.groups()
+                key = key.strip()
+                if not key:
+                    return content
+
+                try:
+                    value = json.loads(raw_value)
+                except json.JSONDecodeError:
+                    value = raw_value
+
+                arguments[key] = value
+                position = param_match.end()
+
+            if params_content[position:].strip():
+                return content
+
+            results.append(FunctionCall(name_match.group(1), json.dumps(arguments, ensure_ascii=False)))
+
+        return results
+
+
 class SeedToolUtils(ToolUtils):
     r"""Seed tool using template."""
 
@@ -866,7 +955,7 @@ class SeedToolUtils(ToolUtils):
         ]
         function_texts = []
         for func in function_json:
-            prompt = "\n<seed:tool_call>\n<function=" + func["func_name"]
+            prompt = "\n<seed:tool_call>\n<function=" + func["func_name"] + ">"
             for key, value in func["func_key_values"].items():
                 prompt += "\n<parameter=" + key + ">"
                 if not isinstance(value, str):
@@ -882,7 +971,7 @@ class SeedToolUtils(ToolUtils):
     def tool_extractor(content: str) -> Union[str, list["FunctionCall"]]:
         results = []
         regex = re.compile(
-            r"<seed:tool_call>\s*<function=\s*([^\s<]+)\s*(.*?)\s*</function>\s*</seed:tool_call>", re.DOTALL
+            r"<seed:tool_call>\s*<function=\s*([^\s<>]+)\s*>\s*(.*?)\s*</function>\s*</seed:tool_call>", re.DOTALL
         )
         for func_name, params_block in re.findall(regex, content):
             args_dict = {}
@@ -947,19 +1036,16 @@ class LFM2ToolUtils(ToolUtils):
     @staticmethod
     def _ast_to_value(node: ast.AST) -> Any:
         """Convert an AST node to a Python value, handling JSON-style booleans/null."""
-        # Handle JSON-style true/false/null as Name nodes
-        if isinstance(node, ast.Name):
-            if node.id == "true":
-                return True
-            elif node.id == "false":
-                return False
-            elif node.id == "null":
-                return None
-            else:
-                raise ValueError(f"Unknown identifier: {node.id}")
 
-        # Use literal_eval for other cases (strings, numbers, lists, dicts)
-        return ast.literal_eval(node)
+        class JsonLiteralTransformer(ast.NodeTransformer):
+            def visit_Name(self, name: ast.Name) -> ast.AST:
+                literals = {"true": True, "false": False, "null": None}
+                if name.id in literals:
+                    return ast.copy_location(ast.Constant(value=literals[name.id]), name)
+                return name
+
+        # Normalize literals at every depth without evaluating names or expressions.
+        return ast.literal_eval(JsonLiteralTransformer().visit(node))
 
     @override
     @staticmethod
@@ -1018,8 +1104,77 @@ class LFM2ToolUtils(ToolUtils):
         return results if results else content
 
 
+def _exaone45_tool_dict(tool: dict[str, Any]) -> dict[str, Any]:
+    r"""Normalize wrapped and bare function declarations for the EXAONE template."""
+    wrapped = isinstance(tool.get("function"), dict)
+    function = tool["function"] if wrapped else tool
+    defer_loading = function.get("defer_loading")
+    if wrapped and defer_loading is None:
+        defer_loading = tool.get("defer_loading")
+
+    function_dict = {
+        "name": function["name"],
+        "description": function.get("description"),
+        "parameters": function.get("parameters"),
+    }
+    if function.get("strict") is not None:
+        function_dict["strict"] = function["strict"]
+
+    if defer_loading is not None:
+        function_dict["defer_loading"] = defer_loading
+
+    result = {"type": "function", "function": function_dict}
+    if wrapped and tool.get("defer_loading") is not None:
+        result["defer_loading"] = tool["defer_loading"]
+
+    return result
+
+
+class Exaone45ToolUtils(ToolUtils):
+    r"""Format EXAONE-4.5 tool declarations and calls."""
+
+    @override
+    @staticmethod
+    def tool_formatter(tools: list[dict[str, Any]]) -> str:
+        tool_text = "".join(
+            "<tool>" + json.dumps(_exaone45_tool_dict(tool), ensure_ascii=False) + "</tool>\n" for tool in tools
+        )
+        return "<|tool_declare|>\n# Tools\n" + tool_text + "<|endofturn|>\n"
+
+    @override
+    @staticmethod
+    def function_formatter(functions: list["FunctionCall"]) -> str:
+        return "\n".join(
+            f'<tool_call>{{"name": {json.dumps(name, ensure_ascii=False)}, "arguments": {arguments}}}</tool_call>'
+            for name, arguments in functions
+        )
+
+    @override
+    @staticmethod
+    def tool_extractor(content: str) -> Union[str, list["FunctionCall"]]:
+        regex = re.compile(r"<tool_call>(.+?)</tool_call>(?=\s*<tool_call>|\s*$)", re.DOTALL)
+        tool_match: list[str] = re.findall(regex, content)
+        if not tool_match:
+            return content
+
+        results = []
+        for tool in tool_match:
+            try:
+                tool = json.loads(tool.strip())
+            except json.JSONDecodeError:
+                return content
+
+            if not isinstance(tool, dict) or not isinstance(tool.get("name"), str) or "arguments" not in tool:
+                return content
+
+            results.append(FunctionCall(tool["name"], json.dumps(tool["arguments"], ensure_ascii=False)))
+
+        return results
+
+
 TOOLS = {
     "default": DefaultToolUtils(),
+    "exaone4_5": Exaone45ToolUtils(),
     "gemma4": Gemma4ToolUtils(),
     "glm4": GLM4ToolUtils(),
     "llama3": Llama3ToolUtils(),
@@ -1031,6 +1186,8 @@ TOOLS = {
     "qwen": QwenToolUtils(),
     "qwen3_5": Qwen35ToolUtils(),
     "qwen3_8": Qwen38ToolUtils(),
+    "qwen4": Qwen38ToolUtils(),
+    "xing4": Xing4ToolUtils(),
     "glm4_moe": GLM4MOEToolUtils(),
     "glm5_next": GLM5NextToolUtils(),
     "seed_oss": SeedToolUtils(),
