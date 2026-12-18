@@ -474,6 +474,29 @@ def test_lfm2_tool_extractor_rejects_nonliteral_values(value):
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"query": 'find "exact phrase" here'},   # double quote in string arg
+        {"code": "x = 1\ny = 2"},               # newline in string arg
+        {"path": "C:\\Users\\name"},             # backslash in string arg
+        {"query": 'say "hello"\nand "bye"'},     # combined: quote + newline
+    ],
+)
+def test_lfm2_tool_round_trip_special_chars_in_string(arguments):
+    """String arguments with quotes, newlines, or backslashes must round-trip correctly.
+
+    Regression for: https://github.com/hiyouga/LLaMA-Factory/issues/11135
+    The formatter was interpolating string values raw between double quotes, so a
+    value containing a double quote or newline produced an AST-unparseable call.
+    """
+    formatter = FunctionFormatter(slots=["{{content}}"], tool_format="lfm2")
+    extractor = ToolFormatter(tool_format="lfm2")
+    rendered = formatter.apply(content=json.dumps({"name": "test_tool", "arguments": arguments}))[0]
+    assert extractor.extract(rendered) == [("test_tool", json.dumps(arguments, ensure_ascii=False))]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
 def test_seed_oss_function_formatter():
     formatter = FunctionFormatter(slots=["{{content}}"], tool_format="seed_oss")
     tool_calls = json.dumps(FUNCTION)
