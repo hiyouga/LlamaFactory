@@ -1024,10 +1024,7 @@ class LFM2ToolUtils(ToolUtils):
             args = json.loads(args_json)
             kwargs_parts = []
             for key, value in args.items():
-                if isinstance(value, str):
-                    kwargs_parts.append(f'{key}="{value}"')
-                else:
-                    kwargs_parts.append(f"{key}={json.dumps(value, ensure_ascii=False)}")
+                kwargs_parts.append(f"{key}={json.dumps(value, ensure_ascii=False)}")
 
             calls.append(f"{name}({', '.join(kwargs_parts)})")
 
