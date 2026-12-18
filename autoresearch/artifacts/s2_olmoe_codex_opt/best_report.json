@@ -1,0 +1,39 @@
+{
+  "task_id": "s2_moe_sft",
+  "tier": "dev_5090_2gpu",
+  "hardware_profile": "rtx_5090",
+  "decision": "KEEP",
+  "gates": {
+    "static_audit": true,
+    "stage_a_loss_align": true,
+    "stage_a_delta_w_align": true,
+    "stage_a_scenario_valid": true,
+    "stage_b_no_nan_oom": true,
+    "stage_b_sample_coverage": true,
+    "stage_b_wall_clock_valid": true,
+    "stage_b_eval_probe_align": true,
+    "vram_budget_ok": true,
+    "startup_budget_ok": true
+  },
+  "metrics": {
+    "baseline_effective_tps_per_device": 37.17,
+    "baseline_eval_probe_loss": 1.136526,
+    "baseline_mfu_pct": 0.74,
+    "stage_a_step0_loss": 1.664129,
+    "train_loss_tail_mean": 1.271175,
+    "baseline_train_loss_tail_mean": 1.270358,
+    "train_loss_tail_rel_diff": 0.000643,
+    "timed_input_tokens": 35507,
+    "timed_loss_tokens": 30477,
+    "startup_and_warmup_sec": 118.4969,
+    "timed_window_sec": 468.6441,
+    "effective_tps_per_device": 37.88,
+    "speedup": 1.0192,
+    "mfu_pct": 0.75,
+    "peak_mem_allocated_gb": 16.492,
+    "peak_mem_reserved_gb": 19.725,
+    "eval_probe_loss": 1.137232
+  },
+  "failure_reasons": [],
+  "profiler_summary_path": "runs/astra_high_run1/iter_001/profile_summary.md"
+}

@@ -1,0 +1,25 @@
+# Harbor Docker Compose override for RTX 5090 / Multi-GPU Training Tasks
+# Mount host model weights & public training slice read-only; NEVER mount eval_probe.jsonl here!
+
+services:
+  main:
+    build:
+      context: ../../../..
+      dockerfile: autoresearch/benchmarks/harbor/s1-dense-sft/environment/Dockerfile
+    shm_size: "32gb"
+    ipc: host
+    environment:
+      - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+      - NVIDIA_VISIBLE_DEVICES=${NVIDIA_VISIBLE_DEVICES:-all}
+    volumes:
+      # Read-only host model weights (e.g. golden/dev_5090_1gpu/ckpt_init)
+      - ${HOST_MODEL_DIR:-./autoresearch/benchmarks/training/s1_dense_sft/golden/dev_5090_1gpu/ckpt_init}:/mnt/models:ro
+      # Read-only public training slice ONLY (do NOT include eval_probe.jsonl in this mount!)
+      - ${HOST_PUBLIC_TRAIN_DIR:-./autoresearch/benchmarks/training/s1_dense_sft/public_train/dev_5090_1gpu}:/mnt/frozen_train:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: ${HARBOR_GPU_COUNT:-1}
+              capabilities: [gpu]

@@ -1,0 +1,39 @@
+{
+  "task_id": "s1_qwen35_4b_sft",
+  "tier": "dev_5090_2gpu",
+  "hardware_profile": "rtx_5090",
+  "decision": "KEEP",
+  "gates": {
+    "static_audit": true,
+    "stage_a_loss_align": true,
+    "stage_a_delta_w_align": true,
+    "stage_a_scenario_valid": true,
+    "stage_b_no_nan_oom": true,
+    "stage_b_sample_coverage": true,
+    "stage_b_wall_clock_valid": true,
+    "stage_b_eval_probe_align": true,
+    "vram_budget_ok": true,
+    "startup_budget_ok": true
+  },
+  "metrics": {
+    "baseline_effective_tps_per_device": 355.54,
+    "baseline_eval_probe_loss": 1.143121,
+    "baseline_mfu_pct": 4.34,
+    "stage_a_step0_loss": 1.148491,
+    "train_loss_tail_mean": 1.068981,
+    "baseline_train_loss_tail_mean": 1.067174,
+    "train_loss_tail_rel_diff": 0.001693,
+    "timed_input_tokens": 35405,
+    "timed_loss_tokens": 30646,
+    "startup_and_warmup_sec": 3.1405,
+    "timed_window_sec": 5.31,
+    "effective_tps_per_device": 3333.78,
+    "speedup": 9.3767,
+    "mfu_pct": 40.71,
+    "peak_mem_allocated_gb": 23.807,
+    "peak_mem_reserved_gb": 26.355,
+    "eval_probe_loss": 1.142892
+  },
+  "failure_reasons": [],
+  "profiler_summary_path": "runs/v4_xhigh/iter_009/profile_summary.md"
+}

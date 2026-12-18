@@ -1,0 +1,39 @@
+version = "1.0"
+
+[metadata]
+author_name = "LLaMA-Factory AutoResearch Team"
+difficulty = "hard"
+category = "ml-systems"
+tags = ["llm-training", "pytorch", "cuda", "rtx-5090", "sft", "qwen2.5", "llama-factory", "autoresearch"]
+task_id = "s1-dense-sft"
+tier = "dev_5090_1gpu"
+# Explicit workload specification (mirrors benchmarks/training/s1_dense_sft/task.yaml)
+model_name = "Qwen/Qwen2.5-0.5B"
+model_architecture = "Qwen2ForCausalLM (24L, hidden=896, GQA 14/2, SwiGLU, RoPE theta=1e6, vocab=151936, tied_emb=true)"
+dataset_name = "yahma/alpaca-cleaned"
+train_samples = 512
+eval_probe_samples = 64
+algorithm = "full_sft"
+precision = "bf16"
+optimizer = "adamw"
+learning_rate = 2.0e-5
+global_batch_size = 8
+max_seq_len = 2048
+total_steps = 40
+warmup_steps = 5
+vram_budget_gb = 28.5
+
+[verifier]
+timeout_sec = 900.0
+
+[agent]
+timeout_sec = 3600.0
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 8
+memory_mb = 49152
+storage_mb = 51200
+gpus = 1
+gpu_types = ["RTX_5090", "H100", "A100"]
+allow_internet = false

@@ -1,0 +1,1 @@
+"""LLaMA-Factory AutoResearch package."""

@@ -1,0 +1,41 @@
+### LLaMA-Factory Baseline Template for S1 Dense Full SFT (dev_5090_1gpu)
+### generate_golden.py overrides model_name_or_path / dataset_dir / output_dir / max_steps dynamically.
+
+### model
+model_name_or_path: Qwen/Qwen2.5-0.5B
+trust_remote_code: true
+
+### method
+stage: sft
+do_train: true
+finetuning_type: full
+
+### dataset
+dataset: s1_dense_sft_frozen_train
+template: qwen
+cutoff_len: 2048
+overwrite_cache: true
+preprocessing_num_workers: 4
+
+### output
+output_dir: golden/dev_5090_1gpu/llamafactory_run
+logging_steps: 1
+save_strategy: "no"
+overwrite_output_dir: true
+
+### train
+per_device_train_batch_size: 2
+gradient_accumulation_steps: 4
+learning_rate: 2.0e-5
+lr_scheduler_type: cosine
+warmup_ratio: 0.1
+weight_decay: 0.01
+adam_beta1: 0.9
+adam_beta2: 0.95
+adam_epsilon: 1.0e-8
+max_grad_norm: 1.0
+bf16: true
+max_steps: 40
+seed: 42
+dataloader_drop_last: true
+report_to: none

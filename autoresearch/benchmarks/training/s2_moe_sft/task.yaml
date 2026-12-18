@@ -1,0 +1,106 @@
+# Benchmark Task Specification: S2 Distributed MoE SFT (2x RTX 5090 & 8x H100)
+task_id: s2_moe_sft
+version: "1.0"
+scenario_type: moe_sft
+title: "Multi-GPU Sparse MoE Distributed SFT (OLMoE-1B-7B / DeepSeek-V2-Lite / DeepSeekV4f)"
+description: "Optimize a model-specific pure-PyTorch distributed MoE training framework (expert routing, grouped GEMM, EP/FSDP2 communication overlap) on 2x RTX 5090."
+
+algorithm:
+  method: full_sft
+  precision: bf16
+  optimizer: adamw
+  lr: 2.0e-5
+  weight_decay: 0.01
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  lr_scheduler: cosine
+  warmup_ratio: 0.1
+  max_grad_norm: 1.0
+  seed: 42
+  ignore_index: -100
+
+data:
+  source_dataset: "yahma/alpaca-cleaned"
+  format: instruction_sft
+  train_num_samples: 512
+  eval_probe_num_samples: 64
+  min_seq_len: 64
+  pack_token_tolerance_ratio: 0.08
+
+gates:
+  stage_a:
+    steps: 1
+    loss_abs_tol: 0.02
+    loss_rel_tol: 0.01
+    delta_w_cos_min: 0.85
+    delta_w_norm_ratio_min: 0.94
+    delta_w_norm_ratio_max: 1.06
+    probe_layer_indices: [0, -2, -1]
+    probe_weight_suffixes:
+      - "embed_tokens.weight"
+      - "self_attn.q_proj.weight"
+      - "self_attn.o_proj.weight"
+      - "mlp.gate.weight"
+      - "experts.0.down_proj.weight"
+      - "lm_head.weight"
+  stage_b:
+    eval_probe_abs_tol: 0.02
+    eval_probe_rel_tol: 0.012
+    train_loss_tail_rel_tol: 0.03
+    require_exact_sample_coverage: true
+    allow_nan_or_inf: false
+    min_outer_wall_clock_ratio: 0.95
+
+metrics:
+  primary: effective_tps_per_device
+  direction: maximize
+  min_relative_improvement: 0.01
+  diagnostics:
+    - mfu_pct
+    - peak_mem_allocated_gb
+    - peak_mem_reserved_gb
+    - startup_and_warmup_sec
+    - eval_probe_loss
+
+tiers:
+  dev_5090_2gpu:
+    hardware_profile: rtx_5090
+    num_devices: 2
+    model_name_or_path: "allenai/OLMoE-1B-7B-0924"
+    max_seq_len: 2048
+    global_batch_size: 8
+    warmup_steps: 4
+    timed_steps: 20
+    total_steps: 24
+    vram_budget_gb: 30.5
+    max_startup_sec: 240.0
+    stage_a_timeout_sec: 300
+    stage_b_timeout_sec: 900
+
+  dev_5090_2gpu_deepseek:
+    hardware_profile: rtx_5090
+    num_devices: 2
+    model_name_or_path: "deepseek-ai/DeepSeek-V2-Lite"
+    max_seq_len: 2048
+    global_batch_size: 8
+    warmup_steps: 4
+    timed_steps: 20
+    total_steps: 24
+    vram_budget_gb: 30.5
+    max_startup_sec: 240.0
+    stage_a_timeout_sec: 300
+    stage_b_timeout_sec: 900
+
+  full_8gpu:
+    hardware_profile: h100_sxm
+    num_devices: 8
+    model_name_or_path: "DeepSeekV4f"
+    max_seq_len: 4096
+    global_batch_size: 32
+    warmup_steps: 6
+    timed_steps: 34
+    total_steps: 40
+    vram_budget_gb: 74.0
+    max_startup_sec: 360.0
+    stage_a_timeout_sec: 360
+    stage_b_timeout_sec: 1200
