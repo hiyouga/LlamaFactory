@@ -84,19 +84,27 @@ class FeedbackDatasetProcessor(DatasetProcessor):
 
     def preprocess_dataset(self, examples: dict[str, list[Any]]) -> dict[str, list[Any]]:
         # Creates mismatched pairs of prompts and completions for the KL dataset by adding a +1 offset to the order of completions.
-        kl_response = [examples["_response"][-1]] + examples["_response"][:-1]
         model_inputs = defaultdict(list)
+        valid_indices = []
         for i in range(len(examples["_prompt"])):
             if len(examples["_prompt"][i]) % 2 != 1 or len(examples["_response"][i]) < 2:
                 logger.warning_rank0(
                     "Dropped invalid example: {}".format(examples["_prompt"][i] + examples["_response"][i])
                 )
                 continue
+            valid_indices.append(i)
 
+        if not valid_indices:
+            return model_inputs
+
+        kl_responses = [examples["_response"][valid_indices[-1]]] + [
+            examples["_response"][i] for i in valid_indices[:-1]
+        ]
+        for i, kl_response in zip(valid_indices, kl_responses):
             input_ids, labels, kl_input_ids, kl_labels, kto_tag = self._encode_data_example(
                 prompt=examples["_prompt"][i],
                 response=examples["_response"][i],
-                kl_response=kl_response[i],
+                kl_response=kl_response,
                 system=examples["_system"][i],
                 tools=examples["_tools"][i],
                 images=examples["_images"][i] or [],
