@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
+
 import pytest
 
 from llamafactory.data import Role
@@ -62,3 +64,40 @@ def test_sharegpt_converter():
         "_videos": None,
         "_audios": None,
     }
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_openai_preference_tool_calls():
+    dataset_attr = DatasetAttr(
+        "file",
+        "preferences.json",
+        formatting="openai",
+        ranking=True,
+        messages="messages",
+        chosen="chosen",
+        rejected="rejected",
+        role_tag="role",
+        content_tag="content",
+        user_tag="user",
+        assistant_tag="assistant",
+    )
+    converter = get_dataset_converter("openai", dataset_attr, DataArguments())
+    chosen = {"name": "tap", "arguments": '{"button":"Save"}'}
+    rejected = {"name": "tap", "arguments": '{"button":"Cancel"}'}
+    example = {
+        "messages": [{"role": "user", "content": "Save this draft."}],
+        "chosen": {"role": "assistant", "content": None, "tool_calls": [{"type": "function", "function": chosen}]},
+        "rejected": {"role": "assistant", "content": None, "tool_calls": [{"type": "function", "function": rejected}]},
+    }
+
+    result = converter(example)
+    assert result["_response"] == [
+        {"role": Role.FUNCTION.value, "content": json.dumps([chosen])},
+        {"role": Role.FUNCTION.value, "content": json.dumps([rejected])},
+    ]
+
+    example["rejected"] = {"role": "assistant", "content": "I cannot do that."}
+    assert converter(example)["_response"] == [
+        {"role": Role.FUNCTION.value, "content": json.dumps([chosen])},
+        {"role": Role.ASSISTANT.value, "content": "I cannot do that."},
+    ]
