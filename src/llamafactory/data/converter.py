@@ -229,6 +229,10 @@ class SharegptDatasetConverter(DatasetConverter):
 
 @dataclass
 class OpenAIDatasetConverter(DatasetConverter):
+    @staticmethod
+    def _serialize_tool_calls(tool_calls: list[dict[str, Any]]) -> str:
+        return json.dumps([tool["function"] for tool in tool_calls], ensure_ascii=False)
+
     def __call__(self, example: dict[str, Any]) -> dict[str, Any]:
         tag_mapping = {
             self.dataset_attr.user_tag: Role.USER.value,
@@ -258,8 +262,7 @@ class OpenAIDatasetConverter(DatasetConverter):
 
             if role in [self.dataset_attr.assistant_tag, self.dataset_attr.function_tag]:
                 if tool_calls := message.get("tool_calls"):
-                    tool_calls_list = [tool["function"] for tool in tool_calls]
-                    content = json.dumps(tool_calls_list, ensure_ascii=False)
+                    content = self._serialize_tool_calls(tool_calls)
                     role = self.dataset_attr.function_tag
 
             if role == self.dataset_attr.observation_tag:
@@ -322,16 +325,13 @@ class OpenAIDatasetConverter(DatasetConverter):
                 broken_data = True
 
             prompt = aligned_messages
-            response = [
-                {
-                    "role": tag_mapping[chosen[self.dataset_attr.role_tag]],
-                    "content": chosen[self.dataset_attr.content_tag],
-                },
-                {
-                    "role": tag_mapping[rejected[self.dataset_attr.role_tag]],
-                    "content": rejected[self.dataset_attr.content_tag],
-                },
-            ]
+            response = []
+            for candidate in (chosen, rejected):
+                role = tag_mapping[candidate[self.dataset_attr.role_tag]]
+                if role in even_tags and (tool_calls := candidate.get("tool_calls")):
+                    response.append({"role": Role.FUNCTION.value, "content": self._serialize_tool_calls(tool_calls)})
+                else:
+                    response.append({"role": role, "content": candidate[self.dataset_attr.content_tag]})
         else:  # normal example
             prompt = aligned_messages[:-1]
             response = aligned_messages[-1:]
