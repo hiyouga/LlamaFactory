@@ -1,0 +1,19 @@
+# Requires Transformers 5.26.0, tiktoken and xgrammar.
+# For a single-GPU smoke test, set CUDA_VISIBLE_DEVICES to one device with enough memory.
+# USE_HUB_KERNELS=0 USE_V1=1 llamafactory-cli train examples/v1/train_lora/train_lora_qwen4_sft.yaml
+model: Qwen/Qwen4-35B-A3B
+trust_remote_code: true
+flash_attn: eager
+
+peft_config:
+  name: lora
+  r: 8
+  lora_alpha: 16
+  target_modules: [q_proj, v_proj]
+
+train_dataset: data/v1_sft_demo.yaml
+output_dir: outputs/qwen4_lora_sft
+micro_batch_size: 1
+cutoff_len: 128
+learning_rate: 1.0e-4
+max_steps: 2

@@ -34,6 +34,7 @@ def worker(rank, store_path):
     )
     try:
         check_cp_gradients()
+        check_ep_only_gradients(rank)
         dist.barrier()
     finally:
         dist.destroy_process_group()
@@ -56,6 +57,7 @@ def check_cp_gradients():
         efsdp_mesh=None,
         expert_cp_mesh=expert["expert_cp"],
         cp_size=2,
+        ep_grad_divisor=1,
         EP="ep",
         EFSDP="efsdp",
     )
@@ -105,6 +107,27 @@ def check_cp_gradients():
         plugin.clip_grad_norm(model, float("inf"))
     finally:
         dist.all_reduce = all_reduce
+
+
+def check_ep_only_gradients(rank):
+    from llamafactory.v1.plugins.trainer_plugins.distributed.fsdpturbo import gradients as backend
+
+    mesh = init_device_mesh("cpu", (4,), mesh_dim_names=("ep",))
+    backend.get_fsdpturbo_parallel_state = lambda: SimpleNamespace(
+        initialized=True, cp_size=1, ep_grad_divisor=4, EP="ep", EFSDP="efsdp"
+    )
+    model = torch.nn.Module()
+    expected = torch.tensor([rank + 1.0])
+    expert = torch.nn.Parameter(DTensor.from_local(torch.zeros_like(expected), mesh, [Shard(0)]))
+    expert.grad = DTensor.from_local(4 * expected, mesh, [Shard(0)])
+    dense = torch.nn.Parameter(torch.zeros(1))
+    dense.grad = torch.ones(1)
+    model.register_parameter("expert", expert)
+    model.register_parameter("dense", dense)
+
+    backend.synchronize_gradients(model)
+    torch.testing.assert_close(expert.grad.to_local(), expected)
+    torch.testing.assert_close(dense.grad, torch.ones(1))
 
 
 def test_cp_replica_gradients_are_averaged_before_norm_and_update(tmp_path):

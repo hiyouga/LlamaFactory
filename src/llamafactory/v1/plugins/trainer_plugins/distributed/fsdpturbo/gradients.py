@@ -103,9 +103,20 @@ def synchronize_gradients(model: HFModel) -> None:
     state = get_fsdpturbo_parallel_state()
     if not state.initialized:
         raise RuntimeError("FSDPTurbo parallel state must be initialized before synchronizing gradients.")
+    if state.cp_size <= 1 and state.ep_grad_divisor == 1:
+        return
+
+    experts, dense = _parameter_groups(model, state)
+    # With EP alone, all-to-all accumulates gradients from all EP ranks
+    # and there is no EFSDP reduction to apply the averaging factor.
+    if state.ep_grad_divisor > 1:
+        for param in experts:
+            if param.grad is not None:
+                param.grad.detach().div_(state.ep_grad_divisor)
+
     if state.cp_size <= 1:
         return
-    experts, dense = _parameter_groups(model, state)
+
     expert_group = state.expert_cp_mesh.get_group() if state.expert_cp_mesh is not None else None
     _average_cp_gradients(dense, interface.get_group(Dim.CP), interface.current_device)
     _average_cp_gradients(experts, expert_group, interface.current_device)
