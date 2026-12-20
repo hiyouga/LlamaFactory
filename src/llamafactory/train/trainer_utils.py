@@ -695,6 +695,7 @@ def asft_loss_func(
         return outputs.get("loss", torch.tensor(0.0))
 
     logits = logits.float()
+    ref_logits = ref_logits.float()
 
     # shift for causal LM
     shift_logits = logits[..., :-1, :].contiguous()
@@ -761,8 +762,11 @@ def _kl_divergence(
 
     # mask padding tokens
     mask = (labels != ignore_index).float()
+    valid_tokens = mask.sum()
+    if valid_tokens == 0:
+        return (kl * mask).sum()
 
-    return (kl * mask).sum() / mask.sum()
+    return (kl * mask).sum() / valid_tokens
 
 
 def eaft_loss_func(
