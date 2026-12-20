@@ -15,7 +15,7 @@
 
 import pytest
 
-from llamafactory.data.processor.processor_utils import infer_seqlen
+from llamafactory.data.processor.processor_utils import greedy_knapsack, infer_seqlen
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
@@ -33,3 +33,16 @@ from llamafactory.data.processor.processor_utils import infer_seqlen
 )
 def test_infer_seqlen(test_input: tuple[int, int, int], test_output: tuple[int, int]):
     assert test_output == infer_seqlen(*test_input)
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize("lengths,capacity", [([6], 5), ([6, 2], 5), ([1], 0)])
+def test_greedy_knapsack_rejects_oversized_sequences(lengths: list[int], capacity: int):
+    with pytest.raises(ValueError, match="Cannot pack sequence"):
+        greedy_knapsack(lengths, capacity)
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_greedy_knapsack_exact_fit():
+    assert greedy_knapsack([2, 5, 3], 5) == [[5], [3, 2]]
+    assert greedy_knapsack([], 5) == []

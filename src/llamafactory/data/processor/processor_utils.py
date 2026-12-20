@@ -54,6 +54,9 @@ def search_for_fit(numbers: list[int], capacity: int) -> int:
 def greedy_knapsack(numbers: list[int], capacity: int) -> list[list[int]]:
     r"""Implement efficient greedy algorithm with binary search for the knapsack problem."""
     numbers.sort()  # sort numbers in ascending order for binary search
+    if numbers and numbers[-1] > capacity:
+        raise ValueError(f"Cannot pack sequence of length {numbers[-1]} into capacity {capacity}.")
+
     knapsacks = []
 
     while numbers:
