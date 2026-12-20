@@ -50,7 +50,18 @@ def is_torch_supa_available() -> bool:
         return False
 
 
-_is_fp16_available = is_torch_npu_available() or is_torch_supa_available() or is_torch_cuda_available() or is_torch_xpu_available()
+def _detect_fp16_available() -> bool:
+    r"""Return whether the current accelerator can run float16 kernels."""
+    return (
+        is_torch_npu_available()
+        or is_torch_supa_available()
+        or is_torch_cuda_available()
+        or is_torch_xpu_available()
+        or is_torch_mps_available()
+    )
+
+
+_is_fp16_available = _detect_fp16_available()
 try:
     if is_torch_supa_available():
         _is_bf16_available = torch.supa.is_bf16_supported()
