@@ -1185,6 +1185,8 @@ class InternVLPlugin(BasePlugin):
         videos: list["VideoInput"],
         audios: list["AudioInput"],
         processor: "ProcessorMixin",
+        imglens: Optional[list[int]] = None,
+        vidlens: Optional[list[int]] = None,
         **kwargs,
     ) -> dict[str, "torch.Tensor"]:
         image_processor: BaseImageProcessor = getattr(processor, "image_processor")
@@ -1234,7 +1236,6 @@ class InternVLPlugin(BasePlugin):
             video_pixel_values = video_inputs.pop("pixel_values")
             video_num_patches_indices = np.cumsum(video_num_patches)
 
-        # NOT SUPPORT IMAGE VIDEO INTERLEAVED
         if len(images) != 0 and image_pixel_values is not None:
             for i in range(len(images)):
                 start_index = image_num_patches_indices[i - 1] if i > 0 else 0
@@ -1249,6 +1250,18 @@ class InternVLPlugin(BasePlugin):
                 start_index = video_num_patches_indices[current_patch_index - 1] if i > 0 else 0
                 end_index = video_num_patches_indices[end_patch_index - 1]
                 image_video_patches.append(video_pixel_values[start_index:end_index])
+
+        if images and videos and imglens is not None and vidlens is not None:
+            # Restore sample order. Within a sample, images still precede videos.
+            ordered_patches = []
+            image_idx, video_idx = 0, len(images)
+            for imglen, vidlen in zip(imglens, vidlens, strict=True):
+                ordered_patches.extend(image_video_patches[image_idx : image_idx + imglen])
+                ordered_patches.extend(image_video_patches[video_idx : video_idx + vidlen])
+                image_idx += imglen
+                video_idx += vidlen
+
+            image_video_patches = ordered_patches
 
         if len(images) != 0 or len(videos) != 0:
             mm_inputs["pixel_values"] = torch.cat(image_video_patches, dim=0)
@@ -1320,7 +1333,7 @@ class InternVLPlugin(BasePlugin):
         processor: Optional["ProcessorMixin"],
     ) -> dict[str, Union[list[int], "torch.Tensor"]]:
         self._validate_input(processor, images, videos, audios)
-        mm_inputs = self._get_mm_inputs(images, videos, audios, processor)
+        mm_inputs = self._get_mm_inputs(images, videos, audios, processor, imglens=imglens, vidlens=vidlens)
         mm_inputs.pop("image_num_patches", None)
         mm_inputs.pop("video_patch_indices", None)
         mm_inputs.pop("video_num_patches", None)

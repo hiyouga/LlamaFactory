@@ -263,6 +263,37 @@ def test_internvl_plugin():
     _check_plugin(**check_inputs)
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_internvl_batch_preserves_media_order(reverse):
+    from transformers import GotOcr2ImageProcessor
+
+    plugin = get_mm_plugin("intern_vl", image_token="<image>", video_token="<video>")
+    processor = SimpleNamespace(
+        image_processor=GotOcr2ImageProcessor(size={"height": 32, "width": 32}), crop_to_patches=True
+    )
+    video = [Image.new("RGB", (32, 32), color) for color in ("red", "green")]
+    image = Image.new("RGB", (64, 32), "blue")
+    rows = [([], [video]), ([], []), ([image], [])]
+    if reverse:
+        rows.reverse()
+
+    def pixels(samples):
+        return plugin.get_mm_inputs(
+            images=[im for images, _ in samples for im in images],
+            videos=[vid for _, videos in samples for vid in videos],
+            audios=[],
+            imglens=[len(images) for images, _ in samples],
+            vidlens=[len(videos) for _, videos in samples],
+            audlens=[0] * len(samples),
+            batch_ids=[[1] for _ in samples],
+            processor=processor,
+        )["pixel_values"]
+
+    expected = torch.cat([pixels([row]) for row in rows if row[0] or row[1]])
+    assert expected.shape[0] == 5
+    torch.testing.assert_close(pixels(rows), expected)
+
+
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
 @pytest.mark.skipif(not is_transformers_version_greater_than("4.51.0"), reason="Requires transformers>=4.51.0")
 def test_llama4_plugin():
