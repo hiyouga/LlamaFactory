@@ -685,7 +685,9 @@ def get_train_args(args: dict[str, Any] | list[str] | None = None) -> _TRAIN_CLS
         model_args.compute_dtype = torch.float16
 
     data_args.packing = data_args.packing if data_args.packing is not None else finetuning_args.stage == "pt"
-    model_args.device_map = {"": get_current_device()}
+    # Honor `use_cpu`: on a host with an accelerator, get_current_device() still
+    # returns it, which would load the weights there despite training on CPU.
+    model_args.device_map = {"": torch.device("cpu") if training_args.use_cpu else get_current_device()}
     model_args.model_max_length = data_args.cutoff_len
     model_args.block_diag_attn = data_args.neat_packing
 
