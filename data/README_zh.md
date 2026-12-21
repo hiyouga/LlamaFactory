@@ -1,8 +1,20 @@
-[dataset_info.json](dataset_info.json) 包含了所有可用的数据集。如果您希望使用自定义数据集，请**务必**在 `dataset_info.json` 文件中添加*数据集描述*，并通过修改 `dataset: 数据集名称` 配置来使用数据集。
+如果训练配置使用 `dataset` 参数，请先在 [dataset_info.json](dataset_info.json) 中注册自定义数据集，再将 `dataset` 设为注册时使用的数据集名称。
 
 其中 `dataset_info.json` 文件应放置在 `dataset_dir` 目录下。您可以通过修改 `dataset_dir` 参数来使用其他目录。默认值为 `./data`。
 
-目前我们支持 **alpaca** 格式和 **sharegpt** 格式的数据集。允许的文件类型包括 json、jsonl、csv、parquet 和 arrow。
+> [!TIP]
+> [reason_tool_use_demo_50.jsonl](reason_tool_use_demo_50.jsonl) 使用 **v1 Messages** 格式。每条消息的 `content` 都是由 `text`、`reasoning`、`tool_call` 等内容块组成的列表。ShareGPT 的字段映射无法将这些列表转换为模板所需的字符串。
+>
+> 实验版 v1 可以直接读取这份数据，无需在 `dataset_info.json` 中注册。请将 [v1 LoRA SFT 示例配置](../examples/v1/train_lora/train_lora_sft.yaml) 复制到仓库根目录，命名为 `tool_use.yaml`，并修改以下两项。
+>
+> ```yaml
+> train_dataset: data/reason_tool_use_demo_50.jsonl
+> cutoff_len: 4096
+> ```
+>
+> 使用 Qwen3-4B 分词器时，调高 `cutoff_len` 可以避免较长的样本被截断。训练时，请在仓库根目录下运行 `USE_V1=1 llamafactory-cli sft tool_use.yaml`。
+
+下文介绍 **alpaca** 和 **sharegpt** 两种格式。允许的文件类型包括 json、jsonl、csv、parquet 和 arrow。
 
 ```json
 "数据集名称": {
