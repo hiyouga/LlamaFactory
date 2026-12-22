@@ -28,8 +28,6 @@ from transformers import Trainer
 from transformers.integrations import is_deepspeed_zero3_enabled
 from transformers.modeling_utils import is_fsdp_enabled
 from transformers.optimization import get_scheduler
-from transformers.pytorch_utils import ALL_LAYERNORM_LAYERS
-from transformers.trainer_pt_utils import get_parameter_names
 from typing_extensions import override
 
 from ..extras import logging
@@ -192,9 +190,8 @@ def create_reward_model(
 
 def _get_decay_parameter_names(model: "PreTrainedModel") -> list[str]:
     r"""Return a list of names of parameters with weight decay. (weights in non-layernorm layers)."""
-    decay_parameters = get_parameter_names(model, ALL_LAYERNORM_LAYERS)
-    decay_parameters = [name for name in decay_parameters if "bias" not in name]
-    return decay_parameters
+    # RMSNorm layers are not in `ALL_LAYERNORM_LAYERS` since transformers v4.53, use the default name patterns instead
+    return Trainer.get_decay_parameter_names(None, model)
 
 
 def _create_galore_optimizer(
