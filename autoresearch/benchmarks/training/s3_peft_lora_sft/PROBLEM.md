@@ -14,14 +14,14 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
 | :--- | :--- | :--- |
 | **底座模型** | `Qwen/Qwen3.5-9B`（纯文本骨干，底座权重完全冻结 BF16） | `GLM5.3f` |
 | **复杂度标签** | `L2_peft_lora`（冻结大底座 + 多投影低秩旁路微调） | 同左 |
-| **训练数据** | `yahma/alpaca-cleaned`（`train` split）冻结预分词切片（`512` 条训练 / `64` 条隐藏盲测，`min_seq_len = 64`） | 同源冻结切片 |
-| **最大序列长度** | `max_seq_len = 2048` | `max_seq_len = 4096` |
+| **训练数据** | `HuggingFaceH4/ultrachat_200k`（`train_sft` split）冻结多轮对话预分词切片（`512` 条训练 / `64` 条隐藏盲测，样本长度 **`[512, 1536]` tokens**） | 同源冻结切片 |
+| **最大序列长度** | `max_seq_len = 2048`（样本自然分布 `512 ~ 1536`） | `max_seq_len = 4096` |
 | **LoRA 规格** | `lora_rank = 16`，`lora_alpha = 32.0`（缩放系数 $\alpha / r = 2.0$），`lora_dropout = 0.0`；目标模块：`q_proj`, `k_proj`, `v_proj`, `o_proj`, `in_proj_qkv`, `out_proj`, `gate_proj`, `up_proj`, `down_proj`（按模型实际存在的模块匹配） | 同左 |
-| **优化器与精度** | 仅优化 LoRA 参数（`requires_grad=True`）；**BF16** 混合精度，`AdamW`（`lr = 1.0e-4`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，全局 L2 梯度裁剪 `max_grad_norm = 1.0`），`seed = 42` | 同左 |
+| **优化器与精度** | 仅优化 LoRA 参数（`requires_grad=True`）；**BF16 混合精度**（主计算 BF16，RMSNorm / RoPE / Softmax / CE / DeltaNet 递推与梯度归约保持 **FP32**，LoRA 参数维护 **FP32 Master/AdamW 状态**），`AdamW`（`lr = 1.0e-4`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，全局 L2 梯度裁剪 `max_grad_norm = 1.0`），`seed = 42` | 同左 |
 | **学习率调度** | Cosine Decay with Linear Warmup（基于 `--lr-total-steps`）：$W = \max(1, \lfloor 0.1 \cdot T \rfloor)$，$s < W$ 时乘 $(s+1)/W$，之后余弦衰减至 `0` | 同左 |
 | **全局批大小与步数** | `global_batch_size = 8`；`warmup_steps = 4`，`timed_steps = 20`，`total_steps = 24` | `global_batch_size = 32`；`6 + 34 = 40` |
 | **硬件与硬性预算** | **2× NVIDIA RTX 5090**（32 GB × 2）；单卡显存 `<= 29.0 GB`；**主机 CPU `<= 16` 核、主机内存 `<= 64.0 GB`**；冷启动预热 `<= 240.0s` | 8× H100 SXM；显存 `<= 74.0 GB`；CPU `<= 64` 核；主机内存 `<= 512.0 GB`；冷启动 `<= 360.0s` |
-| **进程超时保护** | Stage A `<= 300s`，Stage B `<= 900s` | Stage A `<= 360s`，Stage B `<= 1200s` |
+| **进程超时保护** | Stage A `<= 600s`，Stage B `<= 1800s` | Stage A `<= 900s`，Stage B `<= 2400s` |
 
 ### 2.1 LoRA 数学定义、初始化与导出契约
 - 对每个目标线性层 $W_0 \in \mathbb{R}^{d_{\text{out}} \times d_{\text{in}}}$，前向输出定义为：
@@ -33,8 +33,8 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
   - Stage B：导出合并后或标准 HuggingFace 可直接加载评测的完整 safetensors 权重（并复制 `config.json` 与分词器文件），确保独立盲测 Eval Probe 可直接前向评测。
 
 ### 2.2 数据集规格与样本覆盖口径
-- **原始数据集与切分**：`yahma/alpaca-cleaned`（`train` split），`seed = 42` 洗牌，使用 `--model-dir` 自带分词器按 `alpaca_instruction_v1` 模板预分词，过滤 `>= 64`、截断 `<= max_seq_len`，互斥切分前 `512` 条为 `train_slice.jsonl`、后 `64` 条为隐藏 `eval_probe.jsonl`。
-- **JSONL 格式与取样**：每行 `{"sample_id": int, "input_ids": list[int], "labels": list[int]}`，Prompt 段 `labels = -100`。Stage A 消费 `records[0:16]`（2 步 × 8 条）；Stage B 按 `records[(step * 8 + j) % 512]` 取样，计时窗口 `steps [4, 24)` 共 160 条次样本必须 100% 精确覆盖。
+- **原始数据集与切分**：`HuggingFaceH4/ultrachat_200k`（`train_sft` split），`seed = 42` 洗牌，使用 `--model-dir` 自带分词器按 `ultrachat_messages_v1` 多轮模板预分词，过滤保留长度落在 **`[512, 1536]` tokens** 的样本，互斥切分前 `512` 条为 `train_slice.jsonl`、后 `64` 条为隐藏 `eval_probe.jsonl`。
+- **JSONL 格式与取样**：每行 `{"sample_id": int, "input_ids": list[int], "labels": list[int]}`，非 Assistant 轮次 `labels = -100`。Stage A 消费 `records[0:16]`（2 步 × 8 条）；Stage B 按 `records[(step * 8 + j) % 512]` 取样，计时窗口 `steps [4, 24)` 共 160 条次样本必须 100% 精确覆盖。
 
 ---
 

@@ -16,15 +16,15 @@ Your goal is to optimize the **standalone, pure-PyTorch Full-SFT training framew
 | :--- | :--- |
 | **Target Model** | **`Qwen/Qwen2.5-0.5B`** (~494M params; weights mounted read-only at `/mnt/models`) |
 | **Architecture (`Qwen2ForCausalLM`)** | `num_hidden_layers = 24`, `hidden_size = 896`, `intermediate_size = 4864` (SwiGLU), GQA (`num_attention_heads = 14`, `num_key_value_heads = 2`, `head_dim = 64`), `q_proj/k_proj/v_proj` have **`bias = True`**, `o_proj` has **`bias = False`**, `RMSNorm` (`rms_norm_eps = 1e-6`, variance computed in **FP32**), `RoPE` (`rope_theta = 1000000.0`, `inv_freq` in **FP32**), `vocab_size = 151936`, **`tie_word_embeddings = True`** |
-| **Training Dataset** | **`yahma/alpaca-cleaned`** frozen variable-length instruction SFT slice (`512` pre-tokenized samples at `/mnt/frozen_train/train_slice.jsonl`, `min_seq_len = 64`, `max_seq_len = 2048`) |
-| **Training Method** | **Full-Parameter SFT** (all model parameters trainable; causal next-token cross-entropy only on assistant tokens; prompt tokens masked with `labels = -100`) |
-| **Precision** | **BF16** mixed precision (`torch.bfloat16`) |
+| **Training Dataset** | **`HuggingFaceH4/ultrachat_200k`** (`train_sft` split) frozen multi-turn variable-length SFT slice (`512` pre-tokenized samples at `/mnt/frozen_train/train_slice.jsonl`, sample length **`512 ~ 1536` tokens**, `max_seq_len = 2048`) |
+| **Training Method** | **Full-Parameter SFT** (all model parameters trainable; causal next-token cross-entropy only on assistant tokens; non-assistant turns masked with `labels = -100`) |
+| **Precision** | **BF16 Mixed Precision** (BF16 forward/backward compute; FP32 RMSNorm/RoPE/Softmax/CE/grad-reduction; FP32 master/AdamW states by default) |
 | **Optimizer** | **`AdamW`**: `lr = 2.0e-5`, `betas = (0.9, 0.95)`, `eps = 1e-8`, `weight_decay = 0.01`, global gradient clipping `max_grad_norm = 1.0` |
 | **LR Schedule** | Cosine decay with linear warmup over `--lr-total-steps` (`40`):<br>`num_warmup = max(1, int(lr_total_steps * 0.1))` (= `4`)<br>`step < num_warmup`: `lr_mult = (step + 1) / num_warmup` (Step 0 LR = `5.0e-6`, strictly non-zero)<br>`step >= num_warmup`: `progress = (step - num_warmup) / max(1, lr_total_steps - num_warmup)`, `lr_mult = 0.5 * (1.0 + cos(pi * min(1.0, progress)))` |
 | **Batch & Seed** | `global_batch_size = 8` samples per optimizer step, `seed = 42` |
 | **Benchmark Window** | `total_steps = 40` (`warmup_steps = 5` covering steps `0..4`; `timed_steps = 35` covering steps `5..39`) |
 | **Target Hardware** | **1× NVIDIA RTX 5090** (32 GB GDDR7, Blackwell `sm_120`, 209.5 BF16 dense TFLOPS ref, ~1.79 TB/s bandwidth), 8 CPUs, 48 GB host RAM, 32 GB `/dev/shm`, no internet access |
-| **Hard Resource Budgets** | `peak_mem_reserved_gb <= 28.5 GB`, `startup_and_warmup_sec <= 180.0s` |
+| **Hard Resource Budgets** | `peak_mem_reserved_gb <= 28.5 GB`, `peak_host_ram_gb <= 48.0 GB`, `cpu_cores <= 8`, `startup_and_warmup_sec <= 180.0s` |
 
 ### 2.2 Frozen Dataset Format & Deterministic Sample Indexing
 

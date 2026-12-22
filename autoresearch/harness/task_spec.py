@@ -131,6 +131,9 @@ class AlgorithmSpec:
     max_grad_norm: float
     seed: int
     ignore_index: int = -100
+    # Mixed-precision boundary (BF16 compute + FP32 sensitive ops/states)
+    master_weight_dtype: str = "fp32"
+    optimizer_state_dtype: str = "fp32"
     # Optional S3 PEFT LoRA hyperparameters
     lora_rank: int | None = None
     lora_alpha: float | None = None
@@ -148,6 +151,7 @@ class DataSpec:
     train_num_samples: int
     eval_probe_num_samples: int
     min_seq_len: int = 32
+    max_sample_seq_len: int | None = None
     pack_token_tolerance_ratio: float = 0.08
     split: str = "train"
     prompt_template: str = "alpaca_instruction_v1"
@@ -256,6 +260,8 @@ def load_task_spec(path: str | Path) -> TaskSpec:
         max_grad_norm=float(alg_raw["max_grad_norm"]),
         seed=int(alg_raw["seed"]),
         ignore_index=int(alg_raw.get("ignore_index", -100)),
+        master_weight_dtype=str(alg_raw.get("master_weight_dtype", "fp32")),
+        optimizer_state_dtype=str(alg_raw.get("optimizer_state_dtype", "fp32")),
         lora_rank=int(alg_raw["lora_rank"]) if alg_raw.get("lora_rank") is not None else None,
         lora_alpha=float(alg_raw["lora_alpha"]) if alg_raw.get("lora_alpha") is not None else None,
         lora_dropout=float(alg_raw.get("lora_dropout", 0.0)),
@@ -271,6 +277,7 @@ def load_task_spec(path: str | Path) -> TaskSpec:
         train_num_samples=int(data_raw["train_num_samples"]),
         eval_probe_num_samples=int(data_raw["eval_probe_num_samples"]),
         min_seq_len=int(data_raw.get("min_seq_len", 32)),
+        max_sample_seq_len=int(data_raw["max_sample_seq_len"]) if data_raw.get("max_sample_seq_len") is not None else None,
         pack_token_tolerance_ratio=float(data_raw.get("pack_token_tolerance_ratio", 0.08)),
         split=str(data_raw.get("split", "train")),
         prompt_template=str(data_raw.get("prompt_template", "alpaca_instruction_v1")),

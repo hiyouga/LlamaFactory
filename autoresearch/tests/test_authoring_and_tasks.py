@@ -57,8 +57,16 @@ class TestAuthoringAndNewTasks(unittest.TestCase):
         self.assertEqual(t2_2.model_name_or_path, "openbmb/MiniCPM5-15B-A2.5B")
         self.assertEqual(t2_2.cpu_cores_budget, 24)
         self.assertEqual(t2_2.host_ram_budget_gb, 192.0)
-        self.assertEqual(s2_2.data.source_dataset, "yahma/alpaca-cleaned")
-        self.assertEqual(s2_2.data.prompt_template, "alpaca_instruction_v1")
+        self.assertEqual(s2_2.data.source_dataset, "HuggingFaceH4/ultrachat_200k")
+        self.assertEqual(s2_2.data.prompt_template, "ultrachat_messages_v1")
+        self.assertEqual(s2_2.data.min_seq_len, 512)
+        self.assertEqual(s2_2.data.max_sample_seq_len, 1536)
+        self.assertEqual(s2_2.algorithm.master_weight_dtype, "fp32")
+        self.assertEqual(s2_2.algorithm.optimizer_state_dtype, "fp32")
+        self.assertEqual(t1.stage_a_timeout_sec, 600)
+        self.assertEqual(t1.stage_b_timeout_sec, 1800)
+        self.assertEqual(t2_2.stage_a_timeout_sec, 900)
+        self.assertEqual(t2_2.stage_b_timeout_sec, 2400)
 
         # Skill routing selects Research-Boost SKILL.md + scenario-specific references + executable scripts
         s1_paths = select_skill_paths(s1, t1, SKILLS_ROOT)

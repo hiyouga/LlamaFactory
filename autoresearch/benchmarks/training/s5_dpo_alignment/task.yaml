@@ -19,6 +19,8 @@ algorithm:
   max_grad_norm: 1.0
   seed: 42
   ignore_index: -100
+  master_weight_dtype: fp32
+  optimizer_state_dtype: fp32
   dpo_beta: 0.1
   dpo_loss_type: "sigmoid"
 
@@ -30,7 +32,8 @@ data:
   tokenizer_source: "model_dir"
   train_num_samples: 512
   eval_probe_num_samples: 64
-  min_seq_len: 64
+  min_seq_len: 512
+  max_sample_seq_len: 1536
   pack_token_tolerance_ratio: 0.08
 
 gates:
@@ -84,8 +87,8 @@ tiers:
     cpu_cores_budget: 16
     host_ram_budget_gb: 96.0
     max_startup_sec: 240.0
-    stage_a_timeout_sec: 300
-    stage_b_timeout_sec: 900
+    stage_a_timeout_sec: 600
+    stage_b_timeout_sec: 1800
 
   full_8gpu:
     hardware_profile: h100_sxm
@@ -100,5 +103,5 @@ tiers:
     cpu_cores_budget: 64
     host_ram_budget_gb: 512.0
     max_startup_sec: 360.0
-    stage_a_timeout_sec: 360
-    stage_b_timeout_sec: 1200
+    stage_a_timeout_sec: 900
+    stage_b_timeout_sec: 2400

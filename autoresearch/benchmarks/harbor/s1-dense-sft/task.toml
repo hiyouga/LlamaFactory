@@ -10,7 +10,7 @@ tier = "dev_5090_1gpu"
 # Explicit workload specification (mirrors benchmarks/training/s1_dense_sft/task.yaml)
 model_name = "Qwen/Qwen2.5-0.5B"
 model_architecture = "Qwen2ForCausalLM (24L, hidden=896, GQA 14/2, SwiGLU, RoPE theta=1e6, vocab=151936, tied_emb=true)"
-dataset_name = "yahma/alpaca-cleaned"
+dataset_name = "HuggingFaceH4/ultrachat_200k"
 train_samples = 512
 eval_probe_samples = 64
 algorithm = "full_sft"

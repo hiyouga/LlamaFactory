@@ -1,4 +1,7 @@
-"""Unified frozen tokenized SFT dataset & manifest builder for S1 (Hybrid Dense) & S2 (MoE).
+"""Unified frozen tokenized SFT dataset & manifest builder for S1 ~ S4 benchmarks.
+
+Supports both multi-turn `messages` datasets (e.g. `HuggingFaceH4/ultrachat_200k`, `THUDM/LongAlign-10k`)
+and single-turn `instruction/input/output` datasets (e.g. `yahma/alpaca-cleaned`).
 
 Produces:
   - <output_dir>/train_slice.jsonl      : Pre-tokenized training samples with fixed sample_id
@@ -67,6 +70,54 @@ def tokenize_sft_example(
     }
 
 
+def tokenize_messages_example(
+    tokenizer: Any,
+    messages: list[dict[str, Any]],
+    max_seq_len: int,
+    ignore_index: int = -100,
+) -> dict[str, Any] | None:
+    """Tokenize multi-turn chat `messages` with `labels = ignore_index` on all non-assistant turns."""
+    input_ids: list[int] = []
+    labels: list[int] = []
+    eos_id = tokenizer.eos_token_id
+    bos_id = getattr(tokenizer, "bos_token_id", None)
+    if bos_id is not None:
+        input_ids.append(int(bos_id))
+        labels.append(ignore_index)
+
+    for msg in messages:
+        role = str(msg.get("role", "")).strip().lower()
+        content = str(msg.get("content", "")).strip()
+        if not content:
+            continue
+        if role == "assistant":
+            header_ids = tokenizer.encode("### Assistant:\n", add_special_tokens=False)
+            body_ids = tokenizer.encode(content + "\n\n", add_special_tokens=False)
+            if eos_id is not None:
+                body_ids = body_ids + [int(eos_id)]
+            input_ids.extend(header_ids + body_ids)
+            labels.extend([ignore_index] * len(header_ids) + body_ids)
+        else:
+            tag = "System" if role == "system" else "User"
+            turn_ids = tokenizer.encode(f"### {tag}:\n{content}\n\n", add_special_tokens=False)
+            input_ids.extend(turn_ids)
+            labels.extend([ignore_index] * len(turn_ids))
+        if len(input_ids) >= max_seq_len:
+            break
+
+    input_ids = input_ids[:max_seq_len]
+    labels = labels[:max_seq_len]
+    n_loss_tokens = sum(1 for x in labels if x != ignore_index)
+    if n_loss_tokens == 0:
+        return None
+    return {
+        "input_ids": input_ids,
+        "labels": labels,
+        "n_input_tokens": len(input_ids),
+        "n_loss_tokens": n_loss_tokens,
+    }
+
+
 def prepare_frozen_sft_dataset(
     task_path: Path,
     tier_name: str,
@@ -84,26 +135,42 @@ def prepare_frozen_sft_dataset(
     n_train = spec.data.train_num_samples
     n_eval = spec.data.eval_probe_num_samples
     total_needed = n_train + n_eval
+    max_len_cap = min(tier.max_seq_len, spec.data.max_sample_seq_len or tier.max_seq_len)
 
-    ds = load_dataset(spec.data.source_dataset, split="train")
-    raw_samples = list(ds)
-    rng = random.Random(spec.algorithm.seed)
-    rng.shuffle(raw_samples)
+    # Use streaming shuffle for large datasets (e.g. ultrachat_200k) to avoid loading 200k rows into RAM
+    try:
+        ds = load_dataset(spec.data.source_dataset, split=spec.data.split, streaming=True)
+        raw_iter = ds.shuffle(seed=spec.algorithm.seed, buffer_size=10000)
+    except Exception:
+        ds = load_dataset(spec.data.source_dataset, split=spec.data.split)
+        raw_list = list(ds)
+        random.Random(spec.algorithm.seed).shuffle(raw_list)
+        raw_iter = raw_list
 
     tok_src = str(model_dir_override) if model_dir_override else tier.model_name_or_path
     tokenizer = AutoTokenizer.from_pretrained(tok_src, trust_remote_code=True)
 
     tokenized_records: list[dict[str, Any]] = []
-    for raw in raw_samples:
-        prompt, resp = format_instruction_prompt(raw)
-        tok = tokenize_sft_example(
-            tokenizer=tokenizer,
-            prompt=prompt,
-            response=resp,
-            max_seq_len=tier.max_seq_len,
-            ignore_index=spec.algorithm.ignore_index,
-        )
+    for raw in raw_iter:
+        if isinstance(raw.get("messages"), list):
+            tok = tokenize_messages_example(
+                tokenizer=tokenizer,
+                messages=raw["messages"],
+                max_seq_len=max_len_cap,
+                ignore_index=spec.algorithm.ignore_index,
+            )
+        else:
+            prompt, resp = format_instruction_prompt(raw)
+            tok = tokenize_sft_example(
+                tokenizer=tokenizer,
+                prompt=prompt,
+                response=resp,
+                max_seq_len=max_len_cap,
+                ignore_index=spec.algorithm.ignore_index,
+            )
         if tok is None or tok["n_input_tokens"] < spec.data.min_seq_len:
+            continue
+        if spec.data.max_sample_seq_len is not None and tok["n_input_tokens"] > spec.data.max_sample_seq_len:
             continue
         tokenized_records.append(
             {
@@ -177,6 +244,7 @@ def prepare_frozen_sft_dataset(
         "task_id": spec.task_id,
         "tier": tier_name,
         "model_name_or_path": tier.model_name_or_path,
+        "source_dataset": spec.data.source_dataset,
         "max_seq_len": tier.max_seq_len,
         "train_num_samples": len(train_records),
         "eval_probe_num_samples": len(eval_records),
@@ -185,6 +253,8 @@ def prepare_frozen_sft_dataset(
         "stage_b_timed_input_tokens": timed_in_tokens,
         "stage_b_timed_loss_tokens": timed_loss_tokens,
         "avg_seq_len": round(sum(r["n_input_tokens"] for r in train_records) / len(train_records), 2),
+        "min_observed_seq_len": min(r["n_input_tokens"] for r in train_records),
+        "max_observed_seq_len": max(r["n_input_tokens"] for r in train_records),
         "samples": sample_meta,
         "checksums": {
             "train_slice.jsonl": sha256_file(train_path),
@@ -213,7 +283,8 @@ def main() -> None:
     )
     print(
         f"Prepared {m['task_id']} ({m['tier']}): train={m['train_num_samples']}, "
-        f"eval={m['eval_probe_num_samples']}, avg_seq_len={m['avg_seq_len']}, "
+        f"eval={m['eval_probe_num_samples']}, avg_seq_len={m['avg_seq_len']} "
+        f"[{m['min_observed_seq_len']}..{m['max_observed_seq_len']}], "
         f"timed_tokens={m['stage_b_timed_input_tokens']}"
     )
 

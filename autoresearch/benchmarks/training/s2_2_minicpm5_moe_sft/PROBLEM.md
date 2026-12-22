@@ -14,13 +14,13 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
 | :--- | :--- | :--- |
 | **目标模型** | `openbmb/MiniCPM5-15B-A2.5B`（`15.0B` 总参 / `2.5B` 激活，`13,269` 个权重张量，BF16 权重 `27.94 GB`） | 同左 |
 | **复杂度标签** | `L4_moe_160e`（大规模细粒度 160 专家 MoE + 共享专家 + 门控注意力） | 同左 |
-| **训练数据** | `yahma/alpaca-cleaned`（`train` split）冻结预分词切片（`512` 条训练 / `64` 条隐藏盲测，`min_seq_len = 64`） | 同源冻结切片 |
-| **最大序列长度** | `max_seq_len = 2048` | `max_seq_len = 4096` |
-| **训练方法与精度** | Full-Parameter SFT（Prompt 段 `labels = -100`），**BF16** 混合精度，`AdamW`（`lr = 2.0e-5`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，全局 L2 梯度裁剪 `max_grad_norm = 1.0`），`seed = 42` | 同左 |
+| **训练数据** | `HuggingFaceH4/ultrachat_200k`（`train_sft` split）冻结多轮对话预分词切片（`512` 条训练 / `64` 条隐藏盲测，样本长度 **`[512, 1536]` tokens**） | 同源冻结切片 |
+| **最大序列长度** | `max_seq_len = 2048`（样本自然分布 `512 ~ 1536`） | `max_seq_len = 4096` |
+| **训练方法与精度** | Full-Parameter SFT（非 Assistant 轮次 `labels = -100`），**BF16 混合精度**（前反向主计算 BF16；RMSNorm / RoPE / Softmax / CE / FP32 Router 门控与梯度归约保持 **FP32**；默认 FP32 Master/AdamW 状态，显存受限档位允许通过全部精度门禁的等效低精度状态），`AdamW`（`lr = 2.0e-5`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，全局 L2 梯度裁剪 `max_grad_norm = 1.0`），`seed = 42` | 同左 |
 | **学习率调度** | Cosine Decay with Linear Warmup（基于 `--lr-total-steps`）：$W = \max(1, \lfloor 0.1 \cdot T \rfloor)$，$s < W$ 时乘 $(s+1)/W$，之后余弦衰减至 `0` | 同左 |
 | **全局批大小与步数** | `global_batch_size = 8`；`warmup_steps = 4`，`timed_steps = 20`，`total_steps = 24` | `global_batch_size = 32`；`6 + 34 = 40` |
 | **硬件与硬性预算** | **2× NVIDIA RTX 5090**（32 GB × 2，`sm_120`）；单卡显存 `<= 30.5 GB`；**主机 CPU `<= 24` 核、主机内存 `<= 192.0 GB`**；冷启动预热 `<= 300.0s` | **8× H100 SXM**（80 GB × 8）；单卡显存 `<= 74.0 GB`；**主机 CPU `<= 64` 核、主机内存 `<= 512.0 GB`**；冷启动 `<= 360.0s` |
-| **进程超时保护** | Stage A `<= 420s`，Stage B `<= 1200s` | Stage A `<= 420s`，Stage B `<= 1200s` |
+| **进程超时保护** | Stage A `<= 900s`，Stage B `<= 2400s` | Stage A `<= 900s`，Stage B `<= 2400s` |
 
 ### 2.1 MiniCPM5-15B-A2.5B 精确架构规格
 所有维度均须从 `--model-dir/config.json` 动态读取；`openbmb/MiniCPM5-15B-A2.5B` 的关键配置如下：
@@ -43,8 +43,8 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
   - 160 个路由专家（`e = 0..159`）：`model.layers.{i}.mlp.experts.{e}.{gate_proj,up_proj,down_proj}.weight`
 
 ### 2.3 数据集规格、格式化规则与样本覆盖口径
-- **原始数据集与切分**：来自 HuggingFace 数据集 `yahma/alpaca-cleaned`（`train` split），经 `seed = 42` 确定性洗牌后，使用 `--model-dir` 自带分词器预分词并过滤保留长度 `>= 64`、截断至 `<= max_seq_len` 的样本，依次取前 `512` 条为 `train_slice.jsonl`，后 `64` 条为隐藏盲测集 `eval_probe.jsonl`。
-- **Prompt 模板 (`alpaca_instruction_v1`)**：按 `### Instruction:\n{instruction}\n\n### Input:\n{input}\n\n### Response:\n` 拼接 Prompt + `{output} + EOS`，Prompt 段 `labels = -100`。
+- **原始数据集与切分**：来自 HuggingFace 数据集 `HuggingFaceH4/ultrachat_200k`（`train_sft` split），经 `seed = 42` 确定性洗牌后，使用 `--model-dir` 自带分词器预分词并过滤保留长度位于 **`[512, 1536]` tokens** 的样本，依次取前 `512` 条为 `train_slice.jsonl`，后 `64` 条为隐藏盲测集 `eval_probe.jsonl`。
+- **多轮对话模板 (`ultrachat_messages_v1`)**：按 `### User:\n{content}\n\n` 与 `### Assistant:\n{content}\n\n + EOS` 拼接，非 Assistant 轮次与角色前缀 `labels = -100`。
 - **JSONL 格式与取样**：每行 `{"sample_id": int, "input_ids": list[int], "labels": list[int]}`。Stage A 消费 `records[0:8]`；Stage B 按 `records[(step * 8 + j) % 512]` 确定性循环取样，计时窗口 `steps [4, 24)` 共 160 条次样本必须 100% 精确覆盖。
 
 ---

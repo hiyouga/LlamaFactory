@@ -11,9 +11,9 @@
 | 字段分组 | 关键字段 | 说明与约束 |
 | :--- | :--- | :--- |
 | **题目元信息** | `task_id`、`version`、`scenario_type`、`complexity_level`、`title` | 唯一题号、场景类型（`dense_sft` / `hybrid_dense_sft` / `moe_sft` / `peft_lora` / `long_context_sft` / `dpo`）与架构复杂度标签 |
-| **数据集规格 (`data`)** | `source_dataset`、`split`、`format`、`prompt_template`、`tokenizer_source`、`train_num_samples`、`eval_probe_num_samples`、`min_seq_len` | 明确指定原始数据集（当前统一使用 `yahma/alpaca-cleaned` `train` split）、确定性洗牌种子 `42`、模板 `alpaca_instruction_v1`、模型自带分词器、公开训练集 `512` 条与互斥隐藏盲测集 `64` 条 |
-| **训练算法与超参 (`algorithm`)** | `method`、`precision`、`optimizer`、`lr`、`weight_decay`、`betas`、`eps`、`lr_scheduler`、`warmup_ratio`、`max_grad_norm`、`seed`、`ignore_index` | 全部属于**锁定超参**，确保任何优化前后的数学训练轨迹严格可比 |
-| **硬件档位与资源限额 (`tiers.<tier>`)** | `hardware_profile`、`num_devices`、`model_name_or_path`、`max_seq_len`、`global_batch_size`、`warmup_steps`、`timed_steps`、`total_steps`、`vram_budget_gb`、`cpu_cores_budget`、`host_ram_budget_gb`、`max_startup_sec`、`stage_a_timeout_sec`、`stage_b_timeout_sec` | 明确规定 GPU 型号与卡数、单卡显存红线、**主机 CPU 核数上限**、**主机总内存上限**、冷启动预热时间上限及进程超时保护 |
+| **数据集规格 (`data`)** | `source_dataset`、`split`、`format`、`prompt_template`、`tokenizer_source`、`train_num_samples`、`eval_probe_num_samples`、`min_seq_len`、`max_sample_seq_len` | 常规指令微调（S1/S2.1/S2.2/S3）统一使用 `HuggingFaceH4/ultrachat_200k`（`train_sft`），严格筛选 **`[512, 1536]` tokens** 避免过短序列退化为纯 Launch 延迟测试；S4 长上下文使用 `THUDM/LongAlign-10k`（`4K–16K/32K`）；S5 DPO 使用 `argilla/ultrafeedback-binarized-preferences-cleaned`（`[512, 1536]` 偏好对） |
+| **训练算法与超参 (`algorithm`)** | `method`、`precision`、`master_weight_dtype`、`optimizer_state_dtype`、`optimizer`、`lr`、`weight_decay`、`betas`、`eps`、`lr_scheduler`、`warmup_ratio`、`max_grad_norm`、`seed`、`ignore_index` | 明确采用 **BF16 混合精度（BF16 主计算 + FP32 敏感算子归约：RMSNorm / RoPE / Softmax / CE / MoE Router / DeltaNet 递推 + 默认 FP32 Master/AdamW 状态防小 lr 更新下溢）**，显存受限档位允许通过全部精度门禁的等效低精度优化器状态 |
+| **硬件档位与资源限额 (`tiers.<tier>`)** | `hardware_profile`、`num_devices`、`model_name_or_path`、`max_seq_len`、`global_batch_size`、`warmup_steps`、`timed_steps`、`total_steps`、`vram_budget_gb`、`cpu_cores_budget`、`host_ram_budget_gb`、`max_startup_sec`、`stage_a_timeout_sec`、`stage_b_timeout_sec` | 明确 GPU 型号卡数、显存/CPU/主机内存硬限额；防死锁超时保护宽松设定为 **Stage A `600s`（大 MoE/8 卡 `900s`）、Stage B `1800s`（大 MoE/8 卡 `2400s`）**，给足 `torch.compile`/Triton 编译与重基线空间 |
 | **验收容差 (`gates`)** | `stage_a.{steps, loss_abs_tol, loss_rel_tol, delta_w_cos_min, delta_w_norm_ratio_min/max, probe_layer_indices, probe_weight_suffixes}`、`stage_b.{eval_probe_abs_tol, eval_probe_rel_tol, train_loss_tail_rel_tol, require_exact_sample_coverage, min_outer_wall_clock_ratio}` | 定义 Stage A 单步对齐与 Stage B 全量盲测的精确阈值 |
 
 ---
@@ -92,12 +92,12 @@ Frozen Judge 每次评测输出结构化 `judge_report.json`（及 Harbor 兼容
 
 ## 5. 完整五类六题基准与资源限额总览
 
-| 题号 | 模型 | 数据集 | 复杂度 | 档位 | GPU 显存上限 | CPU 核数上限 | 主机内存上限 | 冷启动上限 |
-| :--- | :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: |
-| `s1_qwen35_4b_sft` (S1) | `Qwen/Qwen3.5-4B` (4.21B) | `yahma/alpaca-cleaned` (512/64) | `L2_hybrid_dense` | `dev_5090_2gpu` | 29.0 GB | 16 核 | 64 GB | 240s |
-| `s2_1_olmoe_sft` (S2.1) | `allenai/OLMoE-1B-7B-0924` (6.92B, 64E) | `yahma/alpaca-cleaned` (512/64) | `L3_moe_64e` | `dev_5090_2gpu` | 30.5 GB | 16 核 | 96 GB | 240s |
-| `s2_2_minicpm5_moe_sft` (S2.2) | `openbmb/MiniCPM5-15B-A2.5B` (15.0B, 160E) | `yahma/alpaca-cleaned` (512/64) | `L4_moe_160e` | `dev_5090_2gpu` | 30.5 GB | 24 核 | 192 GB | 300s |
-| `s3_peft_lora_sft` (S3) | `Qwen/Qwen3.5-9B` / `GLM5.3f` (LoRA r=16) | `yahma/alpaca-cleaned` (512/64) | `L2_peft_lora` | `dev_5090_2gpu` | 29.0 GB | 16 核 | 64 GB | 240s |
-| `s4_long_context_sft` (S4) | `Qwen/Qwen3.5-4B` (16K) / `Qwen4-27B` (32K) | `THUDM/LongAlign-10k` (128/16) | `L3_long_context` | `dev_5090_2gpu` | 30.0 GB | 16 核 | 96 GB | 240s |
-| `s5_dpo_alignment` (S5) | `Qwen/Qwen3.5-4B` / `GLM5.3f` (DPO β=0.1) | `argilla/ultrafeedback-binarized-preferences-cleaned` (512/64) | `L3_dpo` | `dev_5090_2gpu` | 30.0 GB | 16 核 | 96 GB | 240s |
-| 全套 8 卡扩展档 | `Qwen4-27B` / `DeepSeekV4f` / `MiniCPM5` / `GLM5.3f` | 同源冻结切片 | 同上 | `full_8gpu` | 74.0 GB | 64 核 | 512 GB | 360s |
+| 题号 | 模型 | 数据集与长度范围 | 复杂度 | 档位 | 显存 / CPU / 内存 | 超时 (A / B) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `s1_qwen35_4b_sft` (S1) | `Qwen/Qwen3.5-4B` (4.21B) | `ultrachat_200k` (`512~1536`, 512/64) | `L2_hybrid_dense` | `dev_5090_2gpu` | 29.0G / 16核 / 64G | 600s / 1800s |
+| `s2_1_olmoe_sft` (S2.1) | `allenai/OLMoE-1B-7B-0924` (6.92B, 64E) | `ultrachat_200k` (`512~1536`, 512/64) | `L3_moe_64e` | `dev_5090_2gpu` | 30.5G / 16核 / 96G | 600s / 1800s |
+| `s2_2_minicpm5_moe_sft` (S2.2) | `openbmb/MiniCPM5-15B-A2.5B` (15.0B, 160E) | `ultrachat_200k` (`512~1536`, 512/64) | `L4_moe_160e` | `dev_5090_2gpu` | 30.5G / 24核 / 192G | 900s / 2400s |
+| `s3_peft_lora_sft` (S3) | `Qwen/Qwen3.5-9B` / `GLM5.3f` (LoRA r=16) | `ultrachat_200k` (`512~1536`, 512/64) | `L2_peft_lora` | `dev_5090_2gpu` | 29.0G / 16核 / 64G | 600s / 1800s |
+| `s4_long_context_sft` (S4) | `Qwen/Qwen3.5-4B` (16K) / `Qwen4-27B` (32K) | `LongAlign-10k` (`4K~16K/32K`, 128/16) | `L3_long_context` | `dev_5090_2gpu` | 30.0G / 16核 / 96G | 600s / 1800s |
+| `s5_dpo_alignment` (S5) | `Qwen/Qwen3.5-4B` / `GLM5.3f` (DPO β=0.1) | `ultrafeedback` (`512~1536`, 512/64对) | `L3_dpo` | `dev_5090_2gpu` | 30.0G / 16核 / 96G | 600s / 1800s |
+| 全套 8 卡扩展档 | `Qwen4-27B` / `DeepSeekV4f` / `MiniCPM5` / `GLM5.3f` | 同源冻结切片 | 同上 | `full_8gpu` | 74.0G / 64核 / 512G | 900s / 2400s |

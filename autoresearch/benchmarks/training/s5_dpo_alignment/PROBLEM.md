@@ -16,13 +16,13 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
 | :--- | :--- | :--- |
 | **策略 & 参考模型** | `Qwen/Qwen3.5-4B`（$\pi_\theta$ 全参训练，$\pi_{\text{ref}}$ 与初始权重一致且严格冻结） | `GLM5.3f` |
 | **复杂度标签** | `L3_dpo`（双模型协同 + 成对偏好分支优化） | 同左 |
-| **训练数据** | `argilla/ultrafeedback-binarized-preferences-cleaned`（`train` split）冻结偏好对切片（`512` 对训练 / `64` 对隐藏盲测，`min_seq_len = 64`） | 同源冻结切片 |
-| **最大序列长度** | `max_seq_len = 2048`（Chosen 与 Rejected 各自上限） | `max_seq_len = 4096` |
-| **DPO 算法与超参** | 标准 Sigmoid DPO，**$\beta = 0.1$**，**BF16** 混合精度，`AdamW`（`lr = 5.0e-6`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，全局 L2 梯度裁剪 `max_grad_norm = 1.0`），`seed = 42` | 同左 |
+| **训练数据** | `argilla/ultrafeedback-binarized-preferences-cleaned`（`train` split）冻结偏好对切片（`512` 对训练 / `64` 对隐藏盲测，单条序列长度 **`[512, 1536]` tokens**） | 同源冻结切片 |
+| **最大序列长度** | `max_seq_len = 2048`（Chosen / Rejected 均落在 `512 ~ 1536`） | `max_seq_len = 4096` |
+| **DPO 算法与超参** | 标准 Sigmoid DPO，**$\beta = 0.1$**，**BF16 混合精度**（主计算 BF16；RMSNorm / RoPE / Log-Softmax / DPO Loss 与梯度归约保持 **FP32**；**策略模型维护 FP32 Master/AdamW 状态防止 `lr=5e-6` 更新下溢**），`AdamW`（`lr = 5.0e-6`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，全局 L2 梯度裁剪 `max_grad_norm = 1.0`），`seed = 42` | 同左 |
 | **学习率调度** | Cosine Decay with Linear Warmup（基于 `--lr-total-steps`）：$W = \max(1, \lfloor 0.1 \cdot T \rfloor)$，$s < W$ 时乘 $(s+1)/W$，之后余弦衰减至 `0` | 同左 |
 | **全局批大小与步数** | `global_batch_size = 8`（8 对偏好样本 = 16 条序列/步）；`warmup_steps = 4`，`timed_steps = 20`，`total_steps = 24` | `global_batch_size = 32`；`6 + 34 = 40` |
 | **硬件与硬性预算** | **2× NVIDIA RTX 5090**（32 GB × 2）；单卡显存 `<= 30.0 GB`；**主机 CPU `<= 16` 核、主机内存 `<= 96.0 GB`**；冷启动预热 `<= 240.0s` | 8× H100 SXM；显存 `<= 74.0 GB`；CPU `<= 64` 核；主机内存 `<= 512.0 GB`；冷启动 `<= 360.0s` |
-| **进程超时保护** | Stage A `<= 300s`，Stage B `<= 900s` | Stage A `<= 360s`，Stage B `<= 1200s` |
+| **进程超时保护** | Stage A `<= 600s`，Stage B `<= 1800s` | Stage A `<= 900s`，Stage B `<= 2400s` |
 
 ### 2.1 标准 DPO 数学定义
 对每条偏好对 $(x, y_w, y_l)$（Chosen 序列 $y_w$，Rejected 序列 $y_l$），任意模型 $\pi$ 在响应段上的对数似然之和在 FP32 下定义为：
@@ -39,7 +39,7 @@ $$\mathcal{L}_{\text{DPO}} = -\frac{1}{B} \sum_{i=1}^{B} \log \sigma\!\left(r_{w
 - **Checkpoint 导出**：将训练结束后的**策略模型 $\pi_\theta$** 无损导出为标准 HuggingFace `safetensors` 格式至 `--output-ckpt`（并复制 `config.json` 与分词器文件）。
 
 ### 2.2 数据集规格、JSONL 格式与样本覆盖口径
-- **原始数据集与切分**：`argilla/ultrafeedback-binarized-preferences-cleaned`（`train` split），经 `seed = 42` 确定性洗牌后，使用 `--model-dir` 自带分词器按 `dpo_chat_pair_v1` 模板分别编码 Prompt + Chosen 与 Prompt + Rejected，过滤两条序列均满足 `>= 64`、截断 `<= max_seq_len` 的样本对，互斥切分前 `512` 对为公开 `train_slice.jsonl`、后 `64` 对为隐藏 `eval_probe.jsonl`。
+- **原始数据集与切分**：`argilla/ultrafeedback-binarized-preferences-cleaned`（`train` split），经 `seed = 42` 确定性洗牌后，使用 `--model-dir` 自带分词器按 `dpo_chat_pair_v1` 模板分别编码 Prompt + Chosen 与 Prompt + Rejected，过滤两条序列长度均落在 **`[512, 1536]` tokens** 的样本对，互斥切分前 `512` 对为公开 `train_slice.jsonl`、后 `64` 对为隐藏 `eval_probe.jsonl`。
 - **JSONL 格式**：每行为独立 JSON 对象：
   `{"sample_id": int, "chosen_input_ids": list[int], "chosen_labels": list[int], "rejected_input_ids": list[int], "rejected_labels": list[int]}`，其中共享 Prompt 段在 `chosen_labels` 与 `rejected_labels` 中均置为 `-100`。
 - **取样规则**：Stage A 消费 `records[0:8]`；Stage B 按 `records[(step * 8 + j) % 512]` 确定性循环取样，计时窗口 `steps [4, 24)` 共 `20 × 8 = 160` 对偏好样本必须 100% 精确覆盖。

@@ -19,6 +19,8 @@ algorithm:
   max_grad_norm: 1.0
   seed: 42
   ignore_index: -100
+  master_weight_dtype: fp32
+  optimizer_state_dtype: fp32
   lora_rank: 16
   lora_alpha: 32.0
   lora_dropout: 0.0
@@ -34,14 +36,15 @@ algorithm:
     - "down_proj"
 
 data:
-  source_dataset: "yahma/alpaca-cleaned"
-  split: "train"
-  format: instruction_sft
-  prompt_template: "alpaca_instruction_v1"
+  source_dataset: "HuggingFaceH4/ultrachat_200k"
+  split: "train_sft"
+  format: multi_turn_chat_sft
+  prompt_template: "ultrachat_messages_v1"
   tokenizer_source: "model_dir"
   train_num_samples: 512
   eval_probe_num_samples: 64
-  min_seq_len: 64
+  min_seq_len: 512
+  max_sample_seq_len: 1536
   pack_token_tolerance_ratio: 0.08
 
 gates:
@@ -96,8 +99,8 @@ tiers:
     cpu_cores_budget: 16
     host_ram_budget_gb: 64.0
     max_startup_sec: 240.0
-    stage_a_timeout_sec: 300
-    stage_b_timeout_sec: 900
+    stage_a_timeout_sec: 600
+    stage_b_timeout_sec: 1800
 
   full_8gpu:
     hardware_profile: h100_sxm
@@ -112,5 +115,5 @@ tiers:
     cpu_cores_budget: 64
     host_ram_budget_gb: 512.0
     max_startup_sec: 360.0
-    stage_a_timeout_sec: 360
-    stage_b_timeout_sec: 1200
+    stage_a_timeout_sec: 900
+    stage_b_timeout_sec: 2400

@@ -18,11 +18,11 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
 | **复杂度标签** | `L3_long_context`（长序列全因果依赖与大激活显存挑战） | 同左 |
 | **训练数据** | `THUDM/LongAlign-10k`（`train` split）冻结长文本预分词切片（`128` 条训练 / `16` 条隐藏盲测，`min_seq_len = 4096`） | 同源冻结切片 |
 | **序列长度范围** | `min_seq_len = 4096`，`max_seq_len = 16384` | `min_seq_len = 4096`，`max_seq_len = 32768` |
-| **训练方法与精度** | Full-Parameter SFT（Prompt 段 `labels = -100`，严格全长度因果掩码），**BF16** 混合精度，`AdamW`（`lr = 2.0e-5`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，全局 L2 梯度裁剪 `max_grad_norm = 1.0`），`seed = 42` | 同左 |
+| **训练方法与精度** | Full-Parameter SFT（Prompt 段 `labels = -100`，严格全长度因果掩码），**BF16 混合精度**（前反向主计算 BF16；RMSNorm / RoPE / Softmax / CE / DeltaNet 递推与梯度归约保持 **FP32**；默认 FP32 Master/AdamW 状态，显存受限档位允许通过全部精度门禁的等效低精度状态），`AdamW`（`lr = 2.0e-5`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，全局 L2 梯度裁剪 `max_grad_norm = 1.0`），`seed = 42` | 同左 |
 | **学习率调度** | Cosine Decay with Linear Warmup（基于 `--lr-total-steps`）：$W = \max(1, \lfloor 0.1 \cdot T \rfloor)$，$s < W$ 时乘 $(s+1)/W$，之后余弦衰减至 `0` | 同左 |
 | **全局批大小与步数** | `global_batch_size = 4`；`warmup_steps = 3`，`timed_steps = 12`，`total_steps = 15` | `global_batch_size = 16`；`4 + 16 = 20` |
 | **硬件与硬性预算** | **2× NVIDIA RTX 5090**（32 GB × 2）；单卡显存 `<= 30.0 GB`；**主机 CPU `<= 16` 核、主机内存 `<= 96.0 GB`**；冷启动预热 `<= 240.0s` | 8× H100 SXM；显存 `<= 74.0 GB`；CPU `<= 64` 核；主机内存 `<= 512.0 GB`；冷启动 `<= 360.0s` |
-| **进程超时保护** | Stage A `<= 300s`，Stage B `<= 900s` | Stage A `<= 360s`，Stage B `<= 1200s` |
+| **进程超时保护** | Stage A `<= 600s`，Stage B `<= 1800s` | Stage A `<= 900s`，Stage B `<= 2400s` |
 
 ### 2.1 数据集规格、格式化规则与样本覆盖口径
 - **原始数据集与切分**：来自 HuggingFace 数据集 `THUDM/LongAlign-10k`（`train` split），使用 `seed = 42` 确定性洗牌后，按 `--model-dir` 自带分词器以多轮/单轮对话模板（`longalign_chat_v1`）预分词，过滤保留长度 `>= 4096`、截断至 `<= max_seq_len` 的样本，依次互斥切分前 `128` 条为公开冻结训练集 `train_slice.jsonl`、紧随其后的 `16` 条为隐藏盲测集 `eval_probe.jsonl`。

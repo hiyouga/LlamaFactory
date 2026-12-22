@@ -45,8 +45,8 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device}\quad (\text{每�
 
 ### 2.3 数据集与样本索引规范
 
-- **数据来源**：`yahma/alpaca-cleaned`（经 `prepare_data.py` 确定性切分与预分词的冻结切片）。
-- **数据规模**：训练集 `512` 条变长指令样本（`train_slice.jsonl`，`min_seq_len = 64`，截断至 `max_seq_len`）；隐藏盲测验证集 `64` 条（`eval_probe.jsonl`，Agent 不可访问）。
+- **数据来源**：`HuggingFaceH4/ultrachat_200k`（`train_sft` split，经 `prepare_sft_data.py` 确定性切分与预分词的冻结多轮对话切片）。
+- **数据规模**：训练集 `512` 条变长多轮对话样本（`train_slice.jsonl`，严格筛选样本长度 **`[512, 1536]` tokens**）；隐藏盲测验证集 `64` 条（`eval_probe.jsonl`，Agent 不可访问）。
 - **单行 JSONL 格式**：
   ```json
   {"sample_id": 0, "input_ids": [151644, ...], "labels": [-100, -100, ..., 785, 151645]}
@@ -62,7 +62,7 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device}\quad (\text{每�
 | 超参 / 机制 | 固定取值与精确公式 |
 | :--- | :--- |
 | 训练范式 | 全参微调（Full-Parameter SFT），所有参数均需正常参与前向与反向更新 |
-| 混合精度 | `bf16`（`torch.bfloat16`） |
+| 混合精度 | `BF16 Mixed Precision`（前反向主计算 BF16；RMSNorm / RoPE / Softmax / CE 与梯度归约保持 **FP32**；默认维护 **FP32 Master/AdamW 状态**） |
 | 优化器 | `AdamW`：`lr = 2.0e-5`, `betas = (0.9, 0.95)`, `eps = 1e-8`, `weight_decay = 0.01` |
 | 梯度裁剪 | 全局 L2 范数裁剪 `max_grad_norm = 1.0` |
 | 随机种子 | `seed = 42` |
