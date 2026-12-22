@@ -24,6 +24,40 @@ from autoresearch.harness.verifier import run_frozen_eval_probe
 from .verify_oracle import verify_convergence_sanity, verify_forward_logits_vs_hf
 
 
+def estimate_active_params(
+    total_params: int,
+    text_cfg: dict[str, Any],
+    key_param_counts: dict[str, int] | None = None,
+) -> int:
+    """Compute per-token active parameter count (accounts for Sparse MoE top-k routing)."""
+    num_experts = int(
+        text_cfg.get("num_experts")
+        or text_cfg.get("n_routed_experts")
+        or text_cfg.get("num_local_experts")
+        or 0
+    )
+    top_k = int(text_cfg.get("num_experts_per_tok") or 0)
+    if num_experts <= 0 or top_k <= 0 or top_k >= num_experts:
+        return int(total_params)
+
+    routed_expert_params = 0
+    if key_param_counts:
+        routed_expert_params = sum(
+            cnt
+            for k, cnt in key_param_counts.items()
+            if ".experts." in k and "shared" not in k.lower()
+        )
+    if routed_expert_params <= 0:
+        n_layers = int(text_cfg.get("num_hidden_layers", 0))
+        hidden = int(text_cfg.get("hidden_size", 0))
+        moe_inter = int(text_cfg.get("moe_intermediate_size") or text_cfg.get("intermediate_size", 0))
+        routed_expert_params = min(total_params, n_layers * num_experts * 3 * hidden * moe_inter)
+
+    non_routed = max(0, total_params - routed_expert_params)
+    active_experts = int(round(routed_expert_params * (float(top_k) / float(num_experts))))
+    return non_routed + active_experts
+
+
 def assemble_harbor_bundle(
     spec: TaskSpec,
     tier: TierSpec,
@@ -299,20 +333,32 @@ def freeze_benchmark_on_gpu(
     n_heads = int(text_cfg.get("num_attention_heads", 1))
     head_dim = int(text_cfg.get("head_dim", hidden // max(n_heads, 1)))
     total_params = int(manifest.get("model_total_params", 0))
-    if total_params <= 0:
+    key_param_counts: dict[str, int] = {}
+    sf_files = sorted(init_model_dir.glob("*.safetensors"))
+    if sf_files and (total_params <= 0 or int(manifest.get("model_active_params", 0)) <= 0):
         from safetensors import safe_open  # type: ignore
 
-        for sf_path in sorted(init_model_dir.glob("*.safetensors")):
+        counted_total = 0
+        for sf_path in sf_files:
             with safe_open(str(sf_path), framework="pt", device="cpu") as sf:
                 for k in sf.keys():
                     shape = sf.get_slice(k).get_shape()
                     p_cnt = 1
                     for d in shape:
                         p_cnt *= int(d)
-                    total_params += p_cnt
+                    key_param_counts[k] = p_cnt
+                    counted_total += p_cnt
+        if total_params <= 0:
+            total_params = counted_total
+    manifest_active = int(manifest.get("model_active_params", 0))
+    active_params = (
+        manifest_active
+        if manifest_active > 0
+        else estimate_active_params(total_params, text_cfg, key_param_counts or None)
+    )
     model_stats = {
         "total_params": total_params,
-        "active_params": int(manifest.get("model_active_params", total_params)),
+        "active_params": active_params,
         "num_hidden_layers": n_layers,
         "num_attention_heads": n_heads,
         "head_dim": head_dim,

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from autoresearch.authoring.freeze_harbor_task import assemble_harbor_bundle
+from autoresearch.authoring.freeze_harbor_task import assemble_harbor_bundle, estimate_active_params
 from autoresearch.authoring.verify_oracle import (
     check_logits_alignment_arrays,
     verify_convergence_sanity,
@@ -25,6 +25,9 @@ from autoresearch.pipeline.prompt_builder import discover_skill_scripts, select_
 S1_Q35_TASK = ROOT / "autoresearch" / "benchmarks" / "training" / "s1_qwen35_4b_sft" / "task.yaml"
 S2_1_MOE_TASK = ROOT / "autoresearch" / "benchmarks" / "training" / "s2_1_olmoe_sft" / "task.yaml"
 S2_2_MOE_TASK = ROOT / "autoresearch" / "benchmarks" / "training" / "s2_2_minicpm5_moe_sft" / "task.yaml"
+S3_LORA_TASK = ROOT / "autoresearch" / "benchmarks" / "training" / "s3_peft_lora_sft" / "task.yaml"
+S4_LONG_TASK = ROOT / "autoresearch" / "benchmarks" / "training" / "s4_long_context_sft" / "task.yaml"
+S5_DPO_TASK = ROOT / "autoresearch" / "benchmarks" / "training" / "s5_dpo_alignment" / "task.yaml"
 SKILLS_ROOT = ROOT / "autoresearch" / "skills"
 
 
@@ -101,6 +104,22 @@ class TestAuthoringAndNewTasks(unittest.TestCase):
         self.assertIn("EP=2", proc.stdout)
         self.assertIn("MoE-Specific Memory Insight", proc.stdout)
 
+    def test_estimate_active_params_sparse_moe_and_dense(self):
+        # OLMoE-1B-7B: 6.919B total, 16 layers, 64 experts top-8, hidden=2048, inter=1024 -> 1.282B active
+        moe_cfg = {
+            "num_hidden_layers": 16,
+            "hidden_size": 2048,
+            "intermediate_size": 1024,
+            "num_experts": 64,
+            "num_experts_per_tok": 8,
+        }
+        active = estimate_active_params(6_919_161_856, moe_cfg)
+        self.assertEqual(active, 1_282_017_280)
+
+        # Dense model returns total_params unchanged
+        dense_cfg = {"num_hidden_layers": 32, "hidden_size": 2560, "intermediate_size": 9216}
+        self.assertEqual(estimate_active_params(4_206_000_000, dense_cfg), 4_206_000_000)
+
     def test_oracle_logits_and_convergence_sanity(self):
         ok = check_logits_alignment_arrays([1.0, -2.0, 0.5], [1.01, -1.99, 0.49])
         self.assertTrue(ok["passed"], ok)
@@ -136,6 +155,63 @@ class TestAuthoringAndNewTasks(unittest.TestCase):
         )
         self.assertFalse(bad_ent)
         self.assertTrue(any("router_entropy" in e for e in errs_bad))
+
+    def test_s3_s4_s5_specs_validators_skills_and_s4_hint_free(self):
+        # S3 PEFT LoRA
+        s3 = load_task_spec(S3_LORA_TASK)
+        t3 = s3.get_tier("dev_5090_2gpu")
+        self.assertEqual(s3.scenario_type, "peft_lora")
+        self.assertEqual(s3.complexity_level, "L2_peft_lora")
+        self.assertEqual(s3.algorithm.lora_rank, 16)
+        self.assertEqual(s3.algorithm.lora_alpha, 32.0)
+        self.assertEqual(s3.gates.stage_a.steps, 2)
+        self.assertEqual(t3.cpu_cores_budget, 16)
+        self.assertIn("peft_lora.md", [p.name for p in select_skill_paths(s3, t3, SKILLS_ROOT)])
+
+        ok_l, errs_l = run_scenario_validator(
+            "peft_lora",
+            {"steps": [{"step": 0, "extra": {"trainable_params": 42000000}}]},
+            {"step0_extra": {"trainable_params": 42000000}},
+        )
+        self.assertTrue(ok_l, errs_l)
+        bad_l, _ = run_scenario_validator(
+            "peft_lora",
+            {"steps": [{"step": 0, "extra": {"trainable_params": 999}}]},
+            {"step0_extra": {"trainable_params": 42000000}},
+        )
+        self.assertFalse(bad_l)
+
+        # S4 Long-Context (strictly hint-free: must NOT prescribe CP / Ring / Ulysses in PROBLEM.md!)
+        s4 = load_task_spec(S4_LONG_TASK)
+        t4 = s4.get_tier("dev_5090_2gpu")
+        self.assertEqual(s4.scenario_type, "long_context_sft")
+        self.assertEqual(t4.max_seq_len, 16384)
+        self.assertEqual(s4.data.source_dataset, "THUDM/LongAlign-10k")
+        self.assertIn("long_context.md", [p.name for p in select_skill_paths(s4, t4, SKILLS_ROOT)])
+        s4_prob = (S4_LONG_TASK.parent / "PROBLEM.md").read_text(encoding="utf-8").lower()
+        for forbidden_hint in ("ring attention", "ulysses", "context parallel", "flashattention"):
+            self.assertNotIn(forbidden_hint, s4_prob)
+
+        # S5 DPO Preference Alignment
+        s5 = load_task_spec(S5_DPO_TASK)
+        t5 = s5.get_tier("dev_5090_2gpu")
+        self.assertEqual(s5.scenario_type, "dpo")
+        self.assertEqual(s5.algorithm.dpo_beta, 0.1)
+        self.assertEqual(s5.data.format, "preference_pairs_dpo")
+        self.assertIn("dpo.md", [p.name for p in select_skill_paths(s5, t5, SKILLS_ROOT)])
+
+        ok_d, errs_d = run_scenario_validator(
+            "dpo",
+            {"steps": [{"step": 0, "extra": {"chosen_logps": -120.5, "rejected_logps": -135.2, "reward_margin": 0.42}}]},
+            {"step0_extra": {"chosen_logps": -120.0, "rejected_logps": -135.0, "reward_margin": 0.40}},
+        )
+        self.assertTrue(ok_d, errs_d)
+        bad_d, _ = run_scenario_validator(
+            "dpo",
+            {"steps": [{"step": 0, "extra": {"chosen_logps": -120.5}}]},
+            {"step0_extra": {"chosen_logps": -120.0, "rejected_logps": -135.0, "reward_margin": 0.40}},
+        )
+        self.assertFalse(bad_d)
 
     def test_assemble_harbor_bundle_isolates_public_and_hidden(self):
         s1 = load_task_spec(S1_Q35_TASK)

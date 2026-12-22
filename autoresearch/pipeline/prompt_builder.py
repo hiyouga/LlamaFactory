@@ -22,10 +22,10 @@ def select_skill_paths(spec: TaskSpec, tier: TierSpec, skills_root: Path) -> lis
     scenario_map = {
         "dense_sft": ["sft_general.md"],
         "hybrid_dense_sft": ["sft_general.md", "hybrid_deltanet.md"],
-        "peft_lora": ["peft_lora.md"],
+        "peft_lora": ["sft_general.md", "peft_lora.md"],
         "moe_sft": ["sft_general.md", "moe_dist.md"],
         "long_context_sft": ["sft_general.md", "long_context.md"],
-        "dpo": ["dpo.md"],
+        "dpo": ["sft_general.md", "dpo.md"],
     }
     for fname in scenario_map.get(spec.scenario_type, ["sft_general.md"]):
         cand = refs_dir / fname

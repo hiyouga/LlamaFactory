@@ -79,6 +79,9 @@ Frozen Judge 每次评测输出结构化 `judge_report.json`（及 Harbor 兼容
 - **维度一：跨题目的架构与系统复杂度标签（`complexity_level`）**
   - `L1_dense`：单卡标准 Dense Transformer SFT（`s1_dense_sft`）
   - `L2_hybrid_dense`：多卡异构混合架构 + 超大词表（`s1_qwen35_4b_sft` — Qwen3.5-4B，3:1 Gated DeltaNet + GQA + 248K 词表）
+  - `L2_peft_lora`：多卡冻结大底座 + 多投影 LoRA 微调（`s3_peft_lora_sft` — Qwen3.5-9B / GLM5.3f）
+  - `L3_long_context`：多卡长上下文全因果 SFT，不限定并行策略（`s4_long_context_sft` — 16K/32K，`THUDM/LongAlign-10k`）
+  - `L3_dpo`：多卡双模型偏好对齐 DPO（`s5_dpo_alignment` — 策略 + 冻结参考模型，`argilla/ultrafeedback-binarized-preferences-cleaned`）
   - `L3_moe_64e`：多卡中规模稀疏 MoE + 辅助损失路由（`s2_1_olmoe_sft` — OLMoE-1B-7B，64 专家 Top-8，3,219 权重张量）
   - `L4_moe_160e`：多卡大规模细粒度稀疏 MoE + 共享专家 + 门控 GQA + 偏置路由（`s2_2_minicpm5_moe_sft` — MiniCPM5-15B-A2.5B，160 专家 Top-16，13,269 权重张量）
 - **维度二：同题目的硬件规模档位（`tiers`）**
@@ -87,11 +90,14 @@ Frozen Judge 每次评测输出结构化 `judge_report.json`（及 Harbor 兼容
 
 ---
 
-## 5. 当前题库与资源限额总览
+## 5. 完整五类六题基准与资源限额总览
 
-| 题号 | 模型 | 复杂度 | 档位 | GPU 显存上限 | CPU 核数上限 | 主机内存上限 | 冷启动上限 |
-| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: |
-| `s1_qwen35_4b_sft` (S1) | `Qwen/Qwen3.5-4B` (4.21B) | `L2_hybrid_dense` | `dev_5090_2gpu` | 29.0 GB | 16 核 | 64 GB | 240s |
-| `s2_1_olmoe_sft` (S2.1) | `allenai/OLMoE-1B-7B-0924` (6.92B, 64E) | `L3_moe_64e` | `dev_5090_2gpu` | 30.5 GB | 16 核 | 96 GB | 240s |
-| `s2_2_minicpm5_moe_sft` (S2.2) | `openbmb/MiniCPM5-15B-A2.5B` (15.0B, 160E) | `L4_moe_160e` | `dev_5090_2gpu` | 30.5 GB | 24 核 | 192 GB | 300s |
-| `s2_2_minicpm5_moe_sft` (S2.2) | `openbmb/MiniCPM5-15B-A2.5B` (15.0B, 160E) | `L4_moe_160e` | `full_8gpu` | 74.0 GB | 64 核 | 512 GB | 360s |
+| 题号 | 模型 | 数据集 | 复杂度 | 档位 | GPU 显存上限 | CPU 核数上限 | 主机内存上限 | 冷启动上限 |
+| :--- | :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: |
+| `s1_qwen35_4b_sft` (S1) | `Qwen/Qwen3.5-4B` (4.21B) | `yahma/alpaca-cleaned` (512/64) | `L2_hybrid_dense` | `dev_5090_2gpu` | 29.0 GB | 16 核 | 64 GB | 240s |
+| `s2_1_olmoe_sft` (S2.1) | `allenai/OLMoE-1B-7B-0924` (6.92B, 64E) | `yahma/alpaca-cleaned` (512/64) | `L3_moe_64e` | `dev_5090_2gpu` | 30.5 GB | 16 核 | 96 GB | 240s |
+| `s2_2_minicpm5_moe_sft` (S2.2) | `openbmb/MiniCPM5-15B-A2.5B` (15.0B, 160E) | `yahma/alpaca-cleaned` (512/64) | `L4_moe_160e` | `dev_5090_2gpu` | 30.5 GB | 24 核 | 192 GB | 300s |
+| `s3_peft_lora_sft` (S3) | `Qwen/Qwen3.5-9B` / `GLM5.3f` (LoRA r=16) | `yahma/alpaca-cleaned` (512/64) | `L2_peft_lora` | `dev_5090_2gpu` | 29.0 GB | 16 核 | 64 GB | 240s |
+| `s4_long_context_sft` (S4) | `Qwen/Qwen3.5-4B` (16K) / `Qwen4-27B` (32K) | `THUDM/LongAlign-10k` (128/16) | `L3_long_context` | `dev_5090_2gpu` | 30.0 GB | 16 核 | 96 GB | 240s |
+| `s5_dpo_alignment` (S5) | `Qwen/Qwen3.5-4B` / `GLM5.3f` (DPO β=0.1) | `argilla/ultrafeedback-binarized-preferences-cleaned` (512/64) | `L3_dpo` | `dev_5090_2gpu` | 30.0 GB | 16 核 | 96 GB | 240s |
+| 全套 8 卡扩展档 | `Qwen4-27B` / `DeepSeekV4f` / `MiniCPM5` / `GLM5.3f` | 同源冻结切片 | 同上 | `full_8gpu` | 74.0 GB | 64 核 | 512 GB | 360s |

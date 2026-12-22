@@ -1,0 +1,116 @@
+# Benchmark Task Specification: S3 PEFT LoRA Distributed SFT (Qwen3.5-9B / GLM5.3f)
+task_id: s3_peft_lora_sft
+version: "1.0"
+scenario_type: peft_lora
+complexity_level: L2_peft_lora
+title: "S3: Multi-GPU PEFT LoRA SFT (Qwen3.5-9B / GLM5.3f)"
+description: "Optimize a model-specific pure-PyTorch distributed LoRA SFT trainer (frozen BF16 base weights + low-rank trainable adapters) under strict numerical alignment, zero base-weight drift, and GPU/CPU/RAM budgets."
+
+algorithm:
+  method: lora
+  precision: bf16
+  optimizer: adamw
+  lr: 1.0e-4
+  weight_decay: 0.01
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  lr_scheduler: cosine
+  warmup_ratio: 0.1
+  max_grad_norm: 1.0
+  seed: 42
+  ignore_index: -100
+  lora_rank: 16
+  lora_alpha: 32.0
+  lora_dropout: 0.0
+  lora_target_modules:
+    - "q_proj"
+    - "k_proj"
+    - "v_proj"
+    - "o_proj"
+    - "in_proj_qkv"
+    - "out_proj"
+    - "gate_proj"
+    - "up_proj"
+    - "down_proj"
+
+data:
+  source_dataset: "yahma/alpaca-cleaned"
+  split: "train"
+  format: instruction_sft
+  prompt_template: "alpaca_instruction_v1"
+  tokenizer_source: "model_dir"
+  train_num_samples: 512
+  eval_probe_num_samples: 64
+  min_seq_len: 64
+  pack_token_tolerance_ratio: 0.08
+
+gates:
+  stage_a:
+    # 2 steps ensure both lora_B (step 0) and lora_A (step 1, after lora_B != 0) receive non-zero updates
+    steps: 2
+    loss_abs_tol: 0.015
+    loss_rel_tol: 0.008
+    delta_w_cos_min: 0.85
+    delta_w_norm_ratio_min: 0.95
+    delta_w_norm_ratio_max: 1.05
+    probe_layer_indices: [0, 3, -4, -1]
+    probe_weight_suffixes:
+      - "q_proj.lora_A.weight"
+      - "q_proj.lora_B.weight"
+      - "o_proj.lora_B.weight"
+      - "out_proj.lora_B.weight"
+      - "down_proj.lora_A.weight"
+      - "down_proj.lora_B.weight"
+  stage_b:
+    eval_probe_abs_tol: 0.02
+    eval_probe_rel_tol: 0.012
+    train_loss_tail_rel_tol: 0.025
+    require_exact_sample_coverage: true
+    allow_nan_or_inf: false
+    min_outer_wall_clock_ratio: 0.95
+
+metrics:
+  primary: effective_tps_per_device
+  direction: maximize
+  min_relative_improvement: 0.01
+  diagnostics:
+    - mfu_pct
+    - peak_mem_allocated_gb
+    - peak_mem_reserved_gb
+    - peak_host_ram_gb
+    - effective_cpu_cores
+    - startup_and_warmup_sec
+    - eval_probe_loss
+
+tiers:
+  dev_5090_2gpu:
+    hardware_profile: rtx_5090
+    num_devices: 2
+    model_name_or_path: "Qwen/Qwen3.5-9B"
+    max_seq_len: 2048
+    global_batch_size: 8
+    warmup_steps: 4
+    timed_steps: 20
+    total_steps: 24
+    vram_budget_gb: 29.0
+    cpu_cores_budget: 16
+    host_ram_budget_gb: 64.0
+    max_startup_sec: 240.0
+    stage_a_timeout_sec: 300
+    stage_b_timeout_sec: 900
+
+  full_8gpu:
+    hardware_profile: h100_sxm
+    num_devices: 8
+    model_name_or_path: "GLM5.3f"
+    max_seq_len: 4096
+    global_batch_size: 32
+    warmup_steps: 6
+    timed_steps: 34
+    total_steps: 40
+    vram_budget_gb: 74.0
+    cpu_cores_budget: 64
+    host_ram_budget_gb: 512.0
+    max_startup_sec: 360.0
+    stage_a_timeout_sec: 360
+    stage_b_timeout_sec: 1200

@@ -353,6 +353,27 @@ def _validate_dense_sft(telemetry: dict[str, Any], golden: dict[str, Any]) -> tu
     return True, []
 
 
+def _validate_peft_lora(telemetry: dict[str, Any], golden: dict[str, Any]) -> tuple[bool, list[str]]:
+    """S3 PEFT LoRA extra validator: verify trainable_params count matches frozen LoRA specification."""
+    steps = telemetry.get("steps", [])
+    if not steps:
+        return False, ["PEFT LoRA validator: missing telemetry steps"]
+    extra = steps[0].get("extra", {})
+    ref_extra = golden.get("step0_extra", {})
+    if "trainable_params" not in extra:
+        return False, ["PEFT LoRA step 0 missing required extra metric 'trainable_params'"]
+    cand_tp = int(extra["trainable_params"])
+    if cand_tp <= 0:
+        return False, [f"PEFT LoRA trainable_params must be > 0, got {cand_tp}"]
+    if "trainable_params" in ref_extra:
+        ref_tp = int(ref_extra["trainable_params"])
+        if cand_tp != ref_tp:
+            return False, [
+                f"PEFT LoRA trainable_params mismatch: cand={cand_tp}, ref={ref_tp}"
+            ]
+    return True, []
+
+
 def _validate_dpo(telemetry: dict[str, Any], golden: dict[str, Any]) -> tuple[bool, list[str]]:
     """S5 DPO extra validator: verify chosen_logps, rejected_logps, reward_margin on Step 0."""
     steps = telemetry.get("steps", [])
@@ -408,7 +429,7 @@ def _validate_moe_sft(telemetry: dict[str, Any], golden: dict[str, Any]) -> tupl
 SCENARIO_VALIDATORS: dict[str, ScenarioValidator] = {
     "dense_sft": _validate_dense_sft,
     "hybrid_dense_sft": _validate_dense_sft,
-    "peft_lora": _validate_dense_sft,
+    "peft_lora": _validate_peft_lora,
     "long_context_sft": _validate_dense_sft,
     "moe_sft": _validate_moe_sft,
     "dpo": _validate_dpo,

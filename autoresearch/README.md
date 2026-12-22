@@ -74,7 +74,8 @@ autoresearch/
 │   ├── s1_qwen35_4b_v4_opt/            # S1 新版框架 Codex (gpt-6.3-astra xhigh, 2h) 终版产物（9.38×, 40.71% MFU, 11 文件）
 │   ├── s1_qwen35_4b_codex_opt/         # S1 旧版框架 Codex (high, 3 轮) 产物（1.32×）
 │   ├── s1_qwen35_4b_opt/               # S1 人工验题参考解（Chunked 248K CE + FSDP2 prefetch，1.78×）
-│   └── s2_olmoe_codex_opt/             # S2 Codex (high) 闭环验证产物（KEEP + DISCARD 回滚实证）
+│   ├── s2_olmoe_v4_opt/                # S2 新版框架 Codex (gpt-6.3-astra xhigh, 8h) 终版产物（13,046 tok/s/GPU, 48.45% 真实激活 MFU, 13 文件）
+│   └── s2_olmoe_codex_opt/             # S2 旧版框架 Codex (high) 闭环验证产物（KEEP + DISCARD 回滚实证）
 ├── docs/
 │   └── PROJECT_INTRO.md                # 项目架构、评测机制与实机实验介绍文档
 └── tests/
@@ -95,8 +96,11 @@ autoresearch/
 | **S1 Hybrid Dense** | `Qwen/Qwen3.5-4B` (4.21B) | Stage 2 **旧版框架 Codex (`high`, 3 轮)** | 470.32 | 1.3228× | 5.74% | 26.81 | 1.142821 | 3/3 连续 `KEEP`（后 12 层去 reshard + 前 12 层微批复用 + 动态合并 microbatch） |
 | **S1 Hybrid Dense** | `Qwen/Qwen3.5-4B` (4.21B) | 人工验题参考解 (`artifacts/s1_qwen35_4b_opt`) | 631.83 | 1.7771× | 7.72% | **22.83** | 1.142676 | 248K Vocab Chunked Linear CE + FSDP2 prefetch + `mbs=4` |
 | **S1 Hybrid Dense** | `Qwen/Qwen3.5-4B` (4.21B) | Stage 2 **新版框架 Codex v4 (`xhigh`, 2h, 8/8 KEEP)** | **3333.78** | **9.3767×** | **40.71%** | 26.36 | 1.142892 | 自主演化出 2-Stage Pipeline + 7 个专用算子/调度模块（SM120 融合核、Packed GQA、248K 融合 CE），10/10 门禁全过 |
-| **S2 Sparse MoE** | `OLMoE-1B-7B-0924` (6.92B, 64E Top-8) | Stage 1 `trivial_v0` 冻结基线 | 37.17 | 1.000× | 0.74% | 7.88 | 1.136526 | Gate 1 `cos=0.999905`；收敛 `-0.1121`；`aux_loss=8.1180` |
-| **S2 Sparse MoE** | `OLMoE-1B-7B-0924` (6.92B, 64E Top-8) | Stage 2 **Codex (`gpt-6.3-astra high`) 自主闭环** | **37.88** | **1.0192×** | 0.75% | 19.73 | 1.137232 | Iter 1 `KEEP`（保留 gathered 权重）；Iter 2 `DISCARD` 并验证 Git 自动回滚与预算优雅终止 |
+| **S2 Sparse MoE** | `OLMoE-1B-7B-0924` (6.92B / 1.28B 激活, 64E Top-8) | Stage 1 `trivial_v0` 冻结基线 | 37.17 | 1.000× | 0.14%* | 7.88 | 1.136526 | Gate 1 `cos=0.999905`；收敛 `-0.1121`；`aux_loss=8.1180`（CPU Offload 基线） |
+| **S2 Sparse MoE** | `OLMoE-1B-7B-0924` (6.92B / 1.28B 激活) | Stage 2 **旧版框架 Codex (`high`, 45m)** | 37.88 | 1.0192× | 0.14%* | 19.73 | 1.137232 | Iter 1 `KEEP`；Iter 2 `DISCARD` 验证 Git 回滚与预算退出 |
+| **S2 Sparse MoE** | `OLMoE-1B-7B-0924` (6.92B / 1.28B 激活) | Stage 2 **新版框架 Codex v4 (`xhigh`, 8h, 32 轮 / 18 KEEP)** | **13046.33** | **350.99×** | **48.45%*** | 28.04 | 1.136837 | 自主演化出 13 文件（5–8–3 折叠流水线、Triton Grouped GEMM、位级无损 3 字节 BF16 AdamW 压缩），10/10 门禁全过 |
+
+*\*注：S2 MFU 已按 OLMoE-1B-7B 真实激活参数 `1.282B`（64 选 8 专家）校准。*
 
 ---
 

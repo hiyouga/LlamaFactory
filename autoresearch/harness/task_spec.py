@@ -131,6 +131,14 @@ class AlgorithmSpec:
     max_grad_norm: float
     seed: int
     ignore_index: int = -100
+    # Optional S3 PEFT LoRA hyperparameters
+    lora_rank: int | None = None
+    lora_alpha: float | None = None
+    lora_dropout: float = 0.0
+    lora_target_modules: tuple[str, ...] = ()
+    # Optional S5 DPO hyperparameters
+    dpo_beta: float | None = None
+    dpo_loss_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -248,6 +256,12 @@ def load_task_spec(path: str | Path) -> TaskSpec:
         max_grad_norm=float(alg_raw["max_grad_norm"]),
         seed=int(alg_raw["seed"]),
         ignore_index=int(alg_raw.get("ignore_index", -100)),
+        lora_rank=int(alg_raw["lora_rank"]) if alg_raw.get("lora_rank") is not None else None,
+        lora_alpha=float(alg_raw["lora_alpha"]) if alg_raw.get("lora_alpha") is not None else None,
+        lora_dropout=float(alg_raw.get("lora_dropout", 0.0)),
+        lora_target_modules=tuple(str(x) for x in alg_raw.get("lora_target_modules", [])),
+        dpo_beta=float(alg_raw["dpo_beta"]) if alg_raw.get("dpo_beta") is not None else None,
+        dpo_loss_type=str(alg_raw["dpo_loss_type"]) if alg_raw.get("dpo_loss_type") is not None else None,
     )
 
     data_raw = raw["data"]
