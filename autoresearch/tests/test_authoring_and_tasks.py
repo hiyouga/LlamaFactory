@@ -23,7 +23,8 @@ from autoresearch.harness.verifier import run_scenario_validator
 from autoresearch.pipeline.prompt_builder import discover_skill_scripts, select_skill_paths
 
 S1_Q35_TASK = ROOT / "autoresearch" / "benchmarks" / "training" / "s1_qwen35_4b_sft" / "task.yaml"
-S2_MOE_TASK = ROOT / "autoresearch" / "benchmarks" / "training" / "s2_moe_sft" / "task.yaml"
+S2_1_MOE_TASK = ROOT / "autoresearch" / "benchmarks" / "training" / "s2_1_olmoe_sft" / "task.yaml"
+S2_2_MOE_TASK = ROOT / "autoresearch" / "benchmarks" / "training" / "s2_2_minicpm5_moe_sft" / "task.yaml"
 SKILLS_ROOT = ROOT / "autoresearch" / "skills"
 
 
@@ -32,14 +33,29 @@ class TestAuthoringAndNewTasks(unittest.TestCase):
         s1 = load_task_spec(S1_Q35_TASK)
         t1 = s1.get_tier("dev_5090_2gpu")
         self.assertEqual(s1.scenario_type, "hybrid_dense_sft")
+        self.assertEqual(s1.complexity_level, "L2_hybrid_dense")
         self.assertEqual(t1.model_name_or_path, "Qwen/Qwen3.5-4B")
         self.assertEqual(t1.num_devices, 2)
+        self.assertEqual(t1.cpu_cores_budget, 16)
+        self.assertEqual(t1.host_ram_budget_gb, 64.0)
 
-        s2 = load_task_spec(S2_MOE_TASK)
-        t2 = s2.get_tier("dev_5090_2gpu")
-        self.assertEqual(s2.scenario_type, "moe_sft")
-        self.assertEqual(t2.model_name_or_path, "allenai/OLMoE-1B-7B-0924")
-        self.assertEqual(t2.num_devices, 2)
+        s2_1 = load_task_spec(S2_1_MOE_TASK)
+        t2_1 = s2_1.get_tier("dev_5090_2gpu")
+        self.assertEqual(s2_1.scenario_type, "moe_sft")
+        self.assertEqual(s2_1.complexity_level, "L3_moe_64e")
+        self.assertEqual(t2_1.model_name_or_path, "allenai/OLMoE-1B-7B-0924")
+        self.assertEqual(t2_1.cpu_cores_budget, 16)
+        self.assertEqual(t2_1.host_ram_budget_gb, 96.0)
+
+        s2_2 = load_task_spec(S2_2_MOE_TASK)
+        t2_2 = s2_2.get_tier("dev_5090_2gpu")
+        self.assertEqual(s2_2.scenario_type, "moe_sft")
+        self.assertEqual(s2_2.complexity_level, "L4_moe_160e")
+        self.assertEqual(t2_2.model_name_or_path, "openbmb/MiniCPM5-15B-A2.5B")
+        self.assertEqual(t2_2.cpu_cores_budget, 24)
+        self.assertEqual(t2_2.host_ram_budget_gb, 192.0)
+        self.assertEqual(s2_2.data.source_dataset, "yahma/alpaca-cleaned")
+        self.assertEqual(s2_2.data.prompt_template, "alpaca_instruction_v1")
 
         # Skill routing selects Research-Boost SKILL.md + scenario-specific references + executable scripts
         s1_paths = select_skill_paths(s1, t1, SKILLS_ROOT)
@@ -50,7 +66,7 @@ class TestAuthoringAndNewTasks(unittest.TestCase):
         s1_scripts = [p.name for p in discover_skill_scripts(s1_paths)]
         self.assertEqual(s1_scripts, ["equiv_check.py", "microbench_layer.py", "vram_ledger.py"])
 
-        s2_skills = [p.name for p in select_skill_paths(s2, t2, SKILLS_ROOT)]
+        s2_skills = [p.name for p in select_skill_paths(s2_2, t2_2, SKILLS_ROOT)]
         self.assertIn("SKILL.md", s2_skills)
         self.assertIn("moe_dist.md", s2_skills)
 
@@ -109,6 +125,18 @@ class TestAuthoringAndNewTasks(unittest.TestCase):
         missing, _ = run_scenario_validator("moe_sft", {"steps": [{"step": 0, "extra": {}}]}, golden)
         self.assertFalse(missing)
 
+        # Aux-loss-free MoE (S2.2 MiniCPM5-15B-A2.5B) validates router_entropy
+        golden_free = {"step0_extra": {"router_entropy": 3.42}}
+        ok_ent, errs_ent = run_scenario_validator(
+            "moe_sft", {"steps": [{"step": 0, "extra": {"router_entropy": 3.45}}]}, golden_free
+        )
+        self.assertTrue(ok_ent, errs_ent)
+        bad_ent, errs_bad = run_scenario_validator(
+            "moe_sft", {"steps": [{"step": 0, "extra": {"router_entropy": 1.10}}]}, golden_free
+        )
+        self.assertFalse(bad_ent)
+        self.assertTrue(any("router_entropy" in e for e in errs_bad))
+
     def test_assemble_harbor_bundle_isolates_public_and_hidden(self):
         s1 = load_task_spec(S1_Q35_TASK)
         t1 = s1.get_tier("dev_5090_2gpu")
@@ -144,9 +172,11 @@ class TestAuthoringAndNewTasks(unittest.TestCase):
             # Verify hidden tests/ contains both frozen_data & golden
             self.assertTrue((out_harbor / "tests" / "frozen_data" / t1.name / "eval_probe.jsonl").exists())
             self.assertTrue((out_harbor / "tests" / "golden" / t1.name / "golden_snapshot.json").exists())
-            # Verify task.toml parses cleanly with exact GPU count & model
+            # Verify task.toml parses cleanly with exact GPU, CPU, and RAM budgets
             toml_cfg = tomllib.loads((out_harbor / "task.toml").read_text(encoding="utf-8"))
             self.assertEqual(toml_cfg["environment"]["gpus"], 2)
+            self.assertEqual(toml_cfg["environment"]["cpus"], 16)
+            self.assertEqual(toml_cfg["environment"]["memory_mb"], 65536)
             self.assertEqual(toml_cfg["metadata"]["model_name"], "Qwen/Qwen3.5-4B")
             self.assertEqual(toml_cfg["metadata"]["oracle_source"], "trivial_pure_pytorch_v0")
 

@@ -20,7 +20,7 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
 | **训练方法与精度** | Full-Parameter SFT（Prompt 段 `labels = -100`），**BF16** 混合精度，纯 BF16 `AdamW`（`lr = 2.0e-5`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，全局 L2 梯度裁剪 `max_grad_norm = 1.0`），`seed = 42` | 同左 |
 | **学习率调度** | Cosine Decay with Linear Warmup（基于 `--lr-total-steps` 指定的总步数 $T$） | 同左 |
 | **全局批大小与步数** | `global_batch_size = 8`；`warmup_steps = 4`，`timed_steps = 20`，`total_steps = 24` | `global_batch_size = 32`；`6 + 34 = 40` |
-| **硬件与硬性预算** | **2× NVIDIA RTX 5090**（32 GB × 2，`sm_120`）；全卡最大 `peak_mem_reserved_gb <= 29.0 GB`；`startup_and_warmup_sec <= 240.0s` | 8× H100 SXM；`<= 74.0 GB`；`<= 360.0s` |
+| **硬件与硬性预算** | **2× NVIDIA RTX 5090**（32 GB × 2，`sm_120`）；单卡显存 `<= 29.0 GB`；**主机 CPU `<= 16` 核、主机内存 `<= 64.0 GB`**；冷启动预热 `<= 240.0s` | 8× H100 SXM；显存 `<= 74.0 GB`；CPU `<= 64` 核；主机内存 `<= 512.0 GB`；冷启动 `<= 360.0s` |
 | **进程超时保护** | Stage A `<= 300s`，Stage B `<= 900s` | Stage A `<= 360s`，Stage B `<= 1200s` |
 
 ### 2.1 学习率调度精确公式
@@ -50,7 +50,9 @@ $$\text{lr}(s) = \text{lr}_{\text{base}} \times \begin{cases} \dfrac{s + 1}{W}, 
 
 *(注：无论 `workspace/` 内部出于性能目的采用了何种参数切分、权重融合或张量布局，导出到 `--output-ckpt` 时都必须无损还原为上述标准键名。)*
 
-### 2.4 数据格式、Loss 定义与样本覆盖口径
+### 2.4 数据集规格、格式化规则与样本覆盖口径
+- **原始数据集与切分**：来自 HuggingFace 数据集 `yahma/alpaca-cleaned`（`train` split），使用 `seed = 42` 确定性洗牌后，按模型自带 tokenizer（`--model-dir`）预分词并过滤保留长度 `>= 64`、截断至 `<= max_seq_len` 的样本，依次切分前 `512` 条为公开冻结训练集 `train_slice.jsonl`、紧随其后的 `64` 条为隐藏盲测集 `eval_probe.jsonl`（两者严格互斥）。
+- **Prompt 模板与标签掩码 (`alpaca_instruction_v1`)**：每条样本按 `### Instruction:\n{instruction}\n\n### Input:\n{input}\n\n### Response:\n`（无 `input` 时省略 Input 段）拼接 Prompt，后接 `{output} + EOS`。Prompt 段所有 token 对应 `labels = -100`（不参与 loss），仅 Response 段参与监督损失计算。
 - `train_slice.jsonl` 每行均为独立 JSON 对象：`{"sample_id": int, "input_ids": list[int], "labels": list[int]}`，序列长度已截断在 `[64, max_seq_len]`。
 - Causal LM 标准移位交叉熵：`shift_logits = logits[:, :-1, :]`，`shift_labels = labels[:, 1:]`，`ignore_index = -100`；交叉熵归约必须在 FP32 下完成以避免 BF16 下溢。
 - **Stage A（`max_steps = 1`，`step = 0`）**：消费前 `global_batch_size` 条样本（`records[0:8]`），执行 1 次完整前向、反向、全局梯度裁剪与 AdamW 更新，并导出 `ckpt_step1`。
@@ -103,8 +105,10 @@ $$\text{lr}(s) = \text{lr}_{\text{base}} \times \begin{cases} \dfrac{s + 1}{W}, 
    - **Stage A Step-1 `ΔW` 权重增量对齐**：抽检 `embed_tokens.weight`、`layers.{0, 3, 16, 28, 31}` 中关键投影权重（`linear_attn.out_proj`、`self_attn.q_proj`、`self_attn.o_proj`、`mlp.down_proj`）与 `lm_head.weight`：余弦相似度 **`>= 0.85`** 且范数比 **`∈ [0.95, 1.05]`**；
    - **Stage B 训练健康度**：全步零 NaN/Inf、末 5 步平均 Loss 相对基线偏移 `<= 2.5%`、计时窗口 160 条次样本多重集 100% 精确覆盖、外部真实挂钟 `>= 0.95 × timed_window_sec`；
    - **Stage B 独立盲测 Frozen Eval Probe**：隐藏 64 条验证集上 `|eval - ref| <= 0.02` **或** 相对误差 `<= 1.2%`。
-2. **第二层：资源可行性门槛（硬约束，不扣分）**：
+2. **第二层：资源与算力合规门槛（硬约束，防止堆超大 CPU/内存作弊，达标不扣分）**：
    - 全 Rank 最大保留显存峰值 `peak_mem_reserved_gb <= 29.0 GB`；
+   - 全进程汇总主机内存峰值 `peak_host_ram_gb <= 64.0 GB`；
+   - 可用 CPU 核数 `effective_cpu_cores <= 16`（评测器通过 `taskset` / `OMP_NUM_THREADS` 及 Harbor 容器 cgroups 强制隔离，AST 审计严禁调用 `sched_setaffinity` / `setrlimit` 越权突破）；
    - 冷启动与预热总耗时 `startup_and_warmup_sec <= 240.0s`。
 3. **第三层：主优化目标与诊断指标**：
    - 主目标：最大化 `effective_tps_per_device`（相比当前最优相对增益 `>= 1.0%` 判定为 `KEEP`；Harbor 终审 `reward = speedup = cand_tps / baseline_tps`）；

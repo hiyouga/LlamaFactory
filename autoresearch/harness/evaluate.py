@@ -91,16 +91,31 @@ def _run_subprocess(
     telemetry_path: Path,
     timeout_sec: int,
     log_path: Path,
+    cpu_cores_budget: int | None = None,
+    num_devices: int = 1,
 ) -> tuple[int, float]:
     env = os.environ.copy()
     env["AR_TELEMETRY_PATH"] = str(telemetry_path.resolve())
     repo_root = str(Path(__file__).resolve().parents[2])
     existing_pp = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{repo_root}:{existing_pp}" if existing_pp else repo_root
+
+    exec_cmd = list(cmd)
+    if cpu_cores_budget is not None and cpu_cores_budget > 0:
+        threads_per_rank = str(max(1, cpu_cores_budget // max(1, num_devices)))
+        env["OMP_NUM_THREADS"] = threads_per_rank
+        env["MKL_NUM_THREADS"] = threads_per_rank
+        env["OPENBLAS_NUM_THREADS"] = threads_per_rank
+        env["NUMEXPR_NUM_THREADS"] = threads_per_rank
+        env["AR_CPU_CORES_BUDGET"] = str(cpu_cores_budget)
+        # Hard OS-level CPU core affinity cap on Linux (no root required)
+        if sys.platform.startswith("linux") and shutil.which("taskset") and (os.cpu_count() or 0) > cpu_cores_budget:
+            exec_cmd = ["taskset", "-c", f"0-{cpu_cores_budget - 1}", *exec_cmd]
+
     t0 = time.perf_counter()
     with log_path.open("w", encoding="utf-8") as log_f:
         proc = subprocess.Popen(
-            cmd,
+            exec_cmd,
             cwd=str(cwd),
             env=env,
             stdout=log_f,
@@ -149,6 +164,8 @@ def evaluate_from_artifacts(
         "stage_b_wall_clock_valid": False,
         "stage_b_eval_probe_align": False,
         "vram_budget_ok": False,
+        "host_ram_budget_ok": False,
+        "cpu_budget_ok": False,
         "startup_budget_ok": False,
     }
     metrics: dict[str, Any] = {
@@ -271,6 +288,27 @@ def evaluate_from_artifacts(
         failure_reasons.append(
             f"Peak reserved VRAM {resv_gb:.2f} GB exceeded budget {tier.vram_budget_gb:.2f} GB"
         )
+
+    host_res = stage_b_telemetry.get("host_resources")
+    if isinstance(host_res, dict):
+        host_ram_gb = float(host_res.get("peak_host_ram_gb", 0.0))
+        eff_cpus = int(host_res.get("effective_cpu_cores", 0))
+        metrics["peak_host_ram_gb"] = round(host_ram_gb, 3)
+        metrics["effective_cpu_cores"] = eff_cpus
+        gates["host_ram_budget_ok"] = host_ram_gb <= tier.host_ram_budget_gb
+        if not gates["host_ram_budget_ok"]:
+            failure_reasons.append(
+                f"Peak host RAM {host_ram_gb:.2f} GB exceeded budget {tier.host_ram_budget_gb:.2f} GB"
+            )
+        gates["cpu_budget_ok"] = eff_cpus <= tier.cpu_cores_budget if eff_cpus > 0 else True
+        if not gates["cpu_budget_ok"]:
+            failure_reasons.append(
+                f"Effective CPU cores {eff_cpus} exceeded budget {tier.cpu_cores_budget}"
+            )
+    else:
+        # Backwards-compatible default for legacy telemetry dicts without host_resources
+        gates["host_ram_budget_ok"] = True
+        gates["cpu_budget_ok"] = True
 
     if skip_eval_probe:
         # Used ONLY in Harbor container inner-loop self-reference mode where blind eval_probe.jsonl is hidden.
@@ -428,6 +466,8 @@ def evaluate_workspace(
         telemetry_path=stage_a_tel_path,
         timeout_sec=tier.stage_a_timeout_sec,
         log_path=stage_a_dir / "train.log",
+        cpu_cores_budget=tier.cpu_cores_budget,
+        num_devices=tier.num_devices,
     )
     stage_a_tel = (
         json.loads(stage_a_tel_path.read_text(encoding="utf-8"))
@@ -506,6 +546,8 @@ def evaluate_workspace(
         telemetry_path=stage_b_tel_path,
         timeout_sec=tier.stage_b_timeout_sec,
         log_path=stage_b_dir / "train.log",
+        cpu_cores_budget=tier.cpu_cores_budget,
+        num_devices=tier.num_devices,
     )
     stage_b_tel = (
         json.loads(stage_b_tel_path.read_text(encoding="utf-8"))

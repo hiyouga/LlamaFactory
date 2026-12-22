@@ -141,6 +141,9 @@ class DataSpec:
     eval_probe_num_samples: int
     min_seq_len: int = 32
     pack_token_tolerance_ratio: float = 0.08
+    split: str = "train"
+    prompt_template: str = "alpaca_instruction_v1"
+    tokenizer_source: str = "model_dir"
 
 
 @dataclass(frozen=True)
@@ -200,6 +203,8 @@ class TierSpec:
     max_startup_sec: float
     stage_a_timeout_sec: int = 180
     stage_b_timeout_sec: int = 600
+    cpu_cores_budget: int = 16
+    host_ram_budget_gb: float = 128.0
 
 
 @dataclass(frozen=True)
@@ -214,6 +219,7 @@ class TaskSpec:
     gates: GatesSpec
     metrics: MetricsSpec
     tiers: dict[str, TierSpec] = field(default_factory=dict)
+    complexity_level: str = ""
     source_path: Path | None = None
 
     def get_tier(self, tier_name: str) -> TierSpec:
@@ -252,6 +258,9 @@ def load_task_spec(path: str | Path) -> TaskSpec:
         eval_probe_num_samples=int(data_raw["eval_probe_num_samples"]),
         min_seq_len=int(data_raw.get("min_seq_len", 32)),
         pack_token_tolerance_ratio=float(data_raw.get("pack_token_tolerance_ratio", 0.08)),
+        split=str(data_raw.get("split", "train")),
+        prompt_template=str(data_raw.get("prompt_template", "alpaca_instruction_v1")),
+        tokenizer_source=str(data_raw.get("tokenizer_source", "model_dir")),
     )
 
     ga_raw = raw["gates"]["stage_a"]
@@ -319,6 +328,8 @@ def load_task_spec(path: str | Path) -> TaskSpec:
             max_startup_sec=float(t_raw["max_startup_sec"]),
             stage_a_timeout_sec=int(t_raw.get("stage_a_timeout_sec", 180)),
             stage_b_timeout_sec=int(t_raw.get("stage_b_timeout_sec", 600)),
+            cpu_cores_budget=int(t_raw.get("cpu_cores_budget", max(8, int(t_raw["num_devices"]) * 8))),
+            host_ram_budget_gb=float(t_raw.get("host_ram_budget_gb", max(64.0, float(t_raw["num_devices"]) * 64.0))),
         )
 
     return TaskSpec(
@@ -332,5 +343,6 @@ def load_task_spec(path: str | Path) -> TaskSpec:
         gates=GatesSpec(stage_a=stage_a, stage_b=stage_b),
         metrics=metrics,
         tiers=tiers,
+        complexity_level=str(raw.get("complexity_level", "")),
         source_path=p,
     )

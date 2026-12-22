@@ -373,25 +373,36 @@ def _validate_dpo(telemetry: dict[str, Any], golden: dict[str, Any]) -> tuple[bo
 
 
 def _validate_moe_sft(telemetry: dict[str, Any], golden: dict[str, Any]) -> tuple[bool, list[str]]:
-    """S2/S3 MoE extra validator: verify router aux_loss is reported and aligned with golden."""
+    """S2.1/S2.2 MoE extra validator: verify router aux_loss (or router_entropy for aux-loss-free MoE)."""
     steps = telemetry.get("steps", [])
     if not steps:
         return False, ["MoE validator: missing telemetry steps"]
     extra = steps[0].get("extra", {})
-    if "aux_loss" not in extra:
-        return False, ["MoE step 0 missing required extra metric 'aux_loss'"]
-    cand_aux = float(extra["aux_loss"])
-    if math.isnan(cand_aux) or math.isinf(cand_aux):
-        return False, [f"MoE step 0 aux_loss is non-finite: {cand_aux}"]
     ref_extra = golden.get("step0_extra", {})
-    if "aux_loss" in ref_extra:
-        ref_aux = float(ref_extra["aux_loss"])
-        rel = abs(cand_aux - ref_aux) / max(abs(ref_aux), 1e-6)
-        if rel > 0.05 and abs(cand_aux - ref_aux) > 0.01:
-            return False, [
-                f"MoE step 0 aux_loss mismatch: cand={cand_aux:.5f}, ref={ref_aux:.5f}, rel_diff={rel:.4f}"
-            ]
-    return True, []
+
+    # Determine required routing diagnostics: aux-loss-free MoE (e.g., MiniCPM5 / DeepSeek-V3) uses router_entropy
+    if "router_entropy" in ref_extra and "aux_loss" not in ref_extra:
+        check_keys = ("router_entropy",)
+    else:
+        check_keys = ("aux_loss",)
+
+    errors: list[str] = []
+    for key in check_keys:
+        if key not in extra:
+            errors.append(f"MoE step 0 missing required extra metric '{key}'")
+            continue
+        cand_v = float(extra[key])
+        if math.isnan(cand_v) or math.isinf(cand_v):
+            errors.append(f"MoE step 0 {key} is non-finite: {cand_v}")
+            continue
+        if key in ref_extra:
+            ref_v = float(ref_extra[key])
+            rel = abs(cand_v - ref_v) / max(abs(ref_v), 1e-6)
+            if rel > 0.05 and abs(cand_v - ref_v) > 0.01:
+                errors.append(
+                    f"MoE step 0 {key} mismatch: cand={cand_v:.5f}, ref={ref_v:.5f}, rel_diff={rel:.4f}"
+                )
+    return len(errors) == 0, errors
 
 
 SCENARIO_VALIDATORS: dict[str, ScenarioValidator] = {

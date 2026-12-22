@@ -1,8 +1,9 @@
 # Benchmark Task Specification: S1 Hybrid Dense Full SFT (Qwen3.5-4B on 2x RTX 5090)
 task_id: s1_qwen35_4b_sft
-version: "1.0"
+version: "1.1"
 scenario_type: hybrid_dense_sft
-title: "Multi-GPU Hybrid Dense Full SFT (Qwen3.5-4B Gated DeltaNet + Full Attention)"
+complexity_level: L2_hybrid_dense
+title: "S1: Multi-GPU Hybrid Dense Full SFT (Qwen3.5-4B Gated DeltaNet + Full Attention)"
 description: "Optimize a model-specific pure-PyTorch Full-SFT trainer for the 3:1 Gated DeltaNet + Gated Full Attention hybrid architecture (Qwen3.5-4B) on 2x RTX 5090."
 
 algorithm:
@@ -21,7 +22,10 @@ algorithm:
 
 data:
   source_dataset: "yahma/alpaca-cleaned"
+  split: "train"
   format: instruction_sft
+  prompt_template: "alpaca_instruction_v1"
+  tokenizer_source: "model_dir"
   train_num_samples: 512
   eval_probe_num_samples: 64
   min_seq_len: 64
@@ -62,6 +66,8 @@ metrics:
     - mfu_pct
     - peak_mem_allocated_gb
     - peak_mem_reserved_gb
+    - peak_host_ram_gb
+    - effective_cpu_cores
     - startup_and_warmup_sec
     - eval_probe_loss
 
@@ -76,6 +82,8 @@ tiers:
     timed_steps: 20
     total_steps: 24
     vram_budget_gb: 29.0
+    cpu_cores_budget: 16
+    host_ram_budget_gb: 64.0
     max_startup_sec: 240.0
     stage_a_timeout_sec: 300
     stage_b_timeout_sec: 900
@@ -90,6 +98,8 @@ tiers:
     timed_steps: 34
     total_steps: 40
     vram_budget_gb: 74.0
+    cpu_cores_budget: 64
+    host_ram_budget_gb: 512.0
     max_startup_sec: 360.0
     stage_a_timeout_sec: 360
     stage_b_timeout_sec: 1200

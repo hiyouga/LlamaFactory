@@ -107,9 +107,13 @@ def _audit_python_file(path: Path, workspace_root: Path) -> list[str]:
                             f"{rel}:{node.lineno}: forbidden mutation of sys.modules"
                         )
 
-        # 3. setattr(time / telemetry / torch.cuda / dist, ...) tampering
+        # 3. setattr(time / telemetry / torch.cuda / dist, ...) tampering & resource-cap jailbreak calls
         if isinstance(node, ast.Call):
             fn_chain = _attr_chain(node.func)
+            if fn_chain and fn_chain[-1] in {"sched_setaffinity", "setrlimit"}:
+                violations.append(
+                    f"{rel}:{node.lineno}: forbidden resource-limit override '{'.'.join(fn_chain)}'"
+                )
             if fn_chain == ["setattr"] and len(node.args) >= 2:
                 obj_chain = _attr_chain(node.args[0])
                 attr_arg = node.args[1]

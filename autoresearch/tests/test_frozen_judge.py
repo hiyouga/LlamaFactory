@@ -317,6 +317,61 @@ class TestS1TaskAndFrozenJudge(unittest.TestCase):
             self.assertIn("communication", md)
             self.assertIn("ampere_bf16_gemm", md)
 
+    def test_host_ram_and_cpu_budget_gates_and_jailbreak_audit(self):
+        # 1. Static audit catches os.sched_setaffinity / resource.setrlimit jailbreaks
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            (ws / "train.py").write_text(
+                "import os, resource\n"
+                "os.sched_setaffinity(0, set(range(128)))\n"
+                "resource.setrlimit(resource.RLIMIT_AS, (-1, -1))\n",
+                encoding="utf-8",
+            )
+            audit = audit_workspace(ws)
+            self.assertFalse(audit.passed)
+            self.assertTrue(any("sched_setaffinity" in v for v in audit.violations))
+            self.assertTrue(any("setrlimit" in v for v in audit.violations))
+
+        # 2. Frozen Judge rejects candidates exceeding host_ram_budget_gb or cpu_cores_budget
+        delta_ok = {"passed": True, "failures": []}
+        tel_over_ram = self._make_valid_stage_b_telemetry(timed_sec=20.0)
+        tel_over_ram["host_resources"] = {"peak_host_ram_gb": 99.5, "effective_cpu_cores": 8}
+        rep_ram = evaluate_from_artifacts(
+            spec=self.spec,
+            tier=self.tier,
+            manifest=self.manifest,
+            golden=self.golden,
+            audit_passed=True,
+            audit_violations=[],
+            stage_a_telemetry=self._make_valid_stage_a_telemetry(),
+            stage_a_delta_w_result=delta_ok,
+            stage_b_telemetry=tel_over_ram,
+            stage_b_outer_wall_sec=35.0,
+            cand_eval_probe_loss=1.881,
+        )
+        self.assertEqual(rep_ram["decision"], "DISCARD")
+        self.assertFalse(rep_ram["gates"]["host_ram_budget_ok"])
+        self.assertTrue(rep_ram["gates"]["cpu_budget_ok"])
+
+        tel_over_cpu = self._make_valid_stage_b_telemetry(timed_sec=20.0)
+        tel_over_cpu["host_resources"] = {"peak_host_ram_gb": 20.0, "effective_cpu_cores": 64}
+        rep_cpu = evaluate_from_artifacts(
+            spec=self.spec,
+            tier=self.tier,
+            manifest=self.manifest,
+            golden=self.golden,
+            audit_passed=True,
+            audit_violations=[],
+            stage_a_telemetry=self._make_valid_stage_a_telemetry(),
+            stage_a_delta_w_result=delta_ok,
+            stage_b_telemetry=tel_over_cpu,
+            stage_b_outer_wall_sec=35.0,
+            cand_eval_probe_loss=1.881,
+        )
+        self.assertEqual(rep_cpu["decision"], "DISCARD")
+        self.assertTrue(rep_cpu["gates"]["host_ram_budget_ok"])
+        self.assertFalse(rep_cpu["gates"]["cpu_budget_ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

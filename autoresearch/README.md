@@ -29,10 +29,12 @@ autoresearch/
 │   ├── author_trivial.py               # Codex 驱动的 trivial_v0 自动生成与修复闭环
 │   └── freeze_harbor_task.py           # 真机冻结 golden_snapshot.json 并导出标准 Harbor 任务包
 ├── benchmarks/
+│   ├── BENCHMARK_SPEC.md               # 统一基准规范：输入字段、评分字段、4大类12项校验器、CPU/内存限额与分层原则
 │   ├── training/
-│   │   ├── s1_qwen35_4b_sft/           # S1: Qwen/Qwen3.5-4B (Hybrid Gated DeltaNet + GQA) 2x5090 / 8xH100
-│   │   ├── s2_moe_sft/                 # S2: allenai/OLMoE-1B-7B-0924 (64-Expert Top-8 MoE) 2x5090 / 8xH100
-│   │   └── s1_dense_sft/               # 通用单卡 Dense SFT 参考题模板
+│   │   ├── s1_qwen35_4b_sft/           # S1 (L2): Qwen/Qwen3.5-4B (Hybrid Gated DeltaNet + GQA) 2x5090 / 8xH100
+│   │   ├── s2_1_olmoe_sft/             # S2.1 (L3): allenai/OLMoE-1B-7B-0924 (64E Top-8 MoE) 2x5090 / 8xH100
+│   │   ├── s2_2_minicpm5_moe_sft/      # S2.2 (L4): openbmb/MiniCPM5-15B-A2.5B (160E Top-16 + Shared Expert) 2x5090 / 8xH100
+│   │   └── s1_dense_sft/               # S1 Dense (L1): 通用单卡 Dense SFT 参考题模板
 │   └── harbor/
 │       └── s1-dense-sft/               # Harbor 标准评测任务模板（支持 harbor run）
 ├── harness/                            # Frozen Judge（对 Agent 只读）

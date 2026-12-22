@@ -1,9 +1,10 @@
-# Benchmark Task Specification: S2 Distributed MoE SFT (2x RTX 5090 & 8x H100)
-task_id: s2_moe_sft
-version: "1.0"
+# Benchmark Task Specification: S2.1 Sparse MoE Distributed SFT (OLMoE-1B-7B)
+task_id: s2_1_olmoe_sft
+version: "1.1"
 scenario_type: moe_sft
-title: "Multi-GPU Sparse MoE Distributed SFT (OLMoE-1B-7B / DeepSeek-V2-Lite / DeepSeekV4f)"
-description: "Optimize a model-specific pure-PyTorch distributed MoE training framework (expert routing, grouped GEMM, EP/FSDP2 communication overlap) on 2x RTX 5090."
+complexity_level: L3_moe_64e
+title: "S2.1: Multi-GPU Sparse MoE Distributed SFT (OLMoE-1B-7B, 64 Experts Top-8)"
+description: "Optimize a model-specific pure-PyTorch distributed Sparse MoE Full-SFT trainer for OLMoE-1B-7B (64 routed experts Top-8, QK-Norm, auxiliary load-balancing loss) under strict VRAM, CPU, and Host RAM budgets."
 
 algorithm:
   method: full_sft
@@ -21,7 +22,10 @@ algorithm:
 
 data:
   source_dataset: "yahma/alpaca-cleaned"
+  split: "train"
   format: instruction_sft
+  prompt_template: "alpaca_instruction_v1"
+  tokenizer_source: "model_dir"
   train_num_samples: 512
   eval_probe_num_samples: 64
   min_seq_len: 64
@@ -59,6 +63,8 @@ metrics:
     - mfu_pct
     - peak_mem_allocated_gb
     - peak_mem_reserved_gb
+    - peak_host_ram_gb
+    - effective_cpu_cores
     - startup_and_warmup_sec
     - eval_probe_loss
 
@@ -73,20 +79,8 @@ tiers:
     timed_steps: 20
     total_steps: 24
     vram_budget_gb: 30.5
-    max_startup_sec: 240.0
-    stage_a_timeout_sec: 300
-    stage_b_timeout_sec: 900
-
-  dev_5090_2gpu_deepseek:
-    hardware_profile: rtx_5090
-    num_devices: 2
-    model_name_or_path: "deepseek-ai/DeepSeek-V2-Lite"
-    max_seq_len: 2048
-    global_batch_size: 8
-    warmup_steps: 4
-    timed_steps: 20
-    total_steps: 24
-    vram_budget_gb: 30.5
+    cpu_cores_budget: 16
+    host_ram_budget_gb: 96.0
     max_startup_sec: 240.0
     stage_a_timeout_sec: 300
     stage_b_timeout_sec: 900
@@ -101,6 +95,8 @@ tiers:
     timed_steps: 34
     total_steps: 40
     vram_budget_gb: 74.0
+    cpu_cores_budget: 64
+    host_ram_budget_gb: 512.0
     max_startup_sec: 360.0
     stage_a_timeout_sec: 360
     stage_b_timeout_sec: 1200

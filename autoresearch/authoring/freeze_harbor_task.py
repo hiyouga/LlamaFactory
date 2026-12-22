@@ -91,6 +91,9 @@ def assemble_harbor_bundle(
         f'total_steps = {tier.total_steps}\n'
         f'warmup_steps = {tier.warmup_steps}\n'
         f'vram_budget_gb = {tier.vram_budget_gb}\n'
+        f'cpu_cores_budget = {tier.cpu_cores_budget}\n'
+        f'host_ram_budget_gb = {tier.host_ram_budget_gb}\n'
+        f'complexity_level = "{spec.complexity_level or "unspecified"}"\n'
         f'oracle_source = "trivial_pure_pytorch_v0"\n\n'
         f'[verifier]\n'
         f'timeout_sec = 900.0\n\n'
@@ -98,8 +101,8 @@ def assemble_harbor_bundle(
         f'timeout_sec = 3600.0\n\n'
         f'[environment]\n'
         f'build_timeout_sec = 600.0\n'
-        f'cpus = {max(8, tier.num_devices * 4)}\n'
-        f'memory_mb = {max(49152, tier.num_devices * 32768)}\n'
+        f'cpus = {tier.cpu_cores_budget}\n'
+        f'memory_mb = {int(tier.host_ram_budget_gb * 1024)}\n'
         f'storage_mb = 65536\n'
         f'gpus = {tier.num_devices}\n'
         f'gpu_types = {gpu_types}\n'
@@ -136,10 +139,13 @@ def assemble_harbor_bundle(
     compose = (
         f"services:\n"
         f"  main:\n"
+        f"    cpus: {tier.cpu_cores_budget}\n"
+        f"    mem_limit: \"{int(tier.host_ram_budget_gb)}g\"\n"
         f"    shm_size: \"32gb\"\n"
         f"    ipc: host\n"
         f"    environment:\n"
         f"      - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True\n"
+        f"      - OMP_NUM_THREADS={max(1, tier.cpu_cores_budget // max(1, tier.num_devices))}\n"
         f"    volumes:\n"
         f"      - ${{HOST_MODEL_DIR:-/mnt/models}}:/mnt/models:ro\n"
         f"      - ./public_train/{tier.name}:/mnt/frozen_train:ro\n"

@@ -8,11 +8,30 @@ from __future__ import annotations
 
 import json
 import os
+import resource
+import sys
 import time
 from pathlib import Path
 from typing import Any
 
 from .device_utils import DeviceBackend
+
+
+def _self_peak_rss_gb() -> float:
+    rss = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    # macOS reports bytes; Linux reports kilobytes
+    if sys.platform == "darwin":
+        return rss / (1024.0 ** 3)
+    return rss / (1024.0 ** 2)
+
+
+def _effective_cpu_cores() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            return len(os.sched_getaffinity(0))
+        except OSError:
+            pass
+    return int(os.cpu_count() or 1)
 
 
 class BenchTelemetry:
@@ -108,6 +127,23 @@ class BenchTelemetry:
         """Must be called BEFORE final checkpoint export so disk I/O is excluded from throughput."""
         self._barrier_sync()
         peak_mem = self.backend.peak_memory_gb()
+        local_rss_gb = _self_peak_rss_gb()
+        local_cpus = _effective_cpu_cores()
+        torch_threads = int(self.backend.torch.get_num_threads()) if self.backend.torch is not None else local_cpus
+
+        total_host_ram_gb = local_rss_gb
+        max_cpu_cores = local_cpus
+        if self.world_size > 1 and self.backend.torch is not None and self.backend.torch.distributed.is_initialized():
+            dist = self.backend.torch.distributed
+            all_host: list[dict[str, float] | None] = [None] * self.world_size
+            dist.all_gather_object(
+                all_host,
+                {"rss_gb": local_rss_gb, "cpus": float(local_cpus), "threads": float(torch_threads)},
+            )
+            if self.rank == 0:
+                total_host_ram_gb = sum(float(x["rss_gb"]) for x in all_host if x)
+                max_cpu_cores = int(max(float(x["cpus"]) for x in all_host if x))
+
         if self.rank == 0:
             self.out_path.parent.mkdir(parents=True, exist_ok=True)
             timed_sec = (
@@ -125,6 +161,11 @@ class BenchTelemetry:
                 "startup_and_warmup_sec": startup_sec,
                 "timed_window_sec": timed_sec,
                 "peak_memory": peak_mem,
+                "host_resources": {
+                    "peak_host_ram_gb": round(total_host_ram_gb, 3),
+                    "effective_cpu_cores": int(max_cpu_cores),
+                    "torch_num_threads_per_rank": int(torch_threads),
+                },
                 "steps": self._records,
             }
             self.out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")

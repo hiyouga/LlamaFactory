@@ -130,7 +130,9 @@ def render_state_summary(
         f"- **Tier**: `{tier.name}` | Hardware: `{tier.hardware_profile}` × {tier.num_devices} device(s)",
         f"- **Model**: `{tier.model_name_or_path}` | `max_seq_len={tier.max_seq_len}` | `global_batch_size={tier.global_batch_size}` (fixed; `micro_batch_size` / `grad_accum` / VRAM usage up to budget are free to optimize)",
         f"- **Primary Metric**: `{primary_key}` ({spec.metrics.direction}, min gain >= {spec.metrics.min_relative_improvement*100:.1f}%)",
-        f"- **Hard Budgets**: `peak_mem_reserved_gb <= {tier.vram_budget_gb} GB`, `startup_and_warmup_sec <= {tier.max_startup_sec}s`",
+        f"- **Hard Budgets**: `peak_mem_reserved_gb <= {tier.vram_budget_gb} GB`, "
+        f"`peak_host_ram_gb <= {tier.host_ram_budget_gb} GB`, `cpu_cores <= {tier.cpu_cores_budget}`, "
+        f"`startup_and_warmup_sec <= {tier.max_startup_sec}s`",
         f"- **Writable Directory ONLY**: `{workspace_rel}`",
         f"- **Current Best Commit**: `{best_commit[:10]}`",
         "",
