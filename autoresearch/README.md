@@ -1,4 +1,9 @@
-# LLaMA-Factory AutoResearch (Training Benchmark & Frozen Judge)
+# LLaMA-Factory AutoResearch
+
+- [推理 Benchmark](benchmarks/inference/README.md) · [I1 多轮行情](benchmarks/inference/i1_qwen4_stock/PROBLEM.md) · [I3 长上下文](benchmarks/inference/i3_long_context/PROBLEM.md)
+- [推理契约](contracts/inference_contract.md) · [部署与 Codex 改码](benchmarks/inference/i1_qwen4_stock/runtime/README.md)
+
+## Training Benchmark & Frozen Judge
 
 本目录为 **LLaMA-Factory AutoResearch Pipeline** 的训练侧核心框架与基准题库，可直接作为子目录放入 `LLaMA-Factory/autoresearch/`。
 

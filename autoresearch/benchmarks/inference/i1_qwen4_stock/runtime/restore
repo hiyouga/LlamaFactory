@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Recreate missing venvs from the two lockfiles. Existing venvs are only checked.
+set -euo pipefail
+umask 077
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+root=$(python3 -B "$here/storage.py")
+cd "$root"
+mkdir -p envs
+for lock in i1.lock tools.lock; do
+    if [[ -e "envs/$lock" ]]; then
+        cmp "$here/../locks/$lock" "envs/$lock"
+    else
+        cp -n "$here/../locks/$lock" "envs/$lock"
+    fi
+done
+image='python@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b'
+[[ -s envs/i1.lock && -s envs/tools.lock ]] || { echo 'Missing envs/*.lock' >&2; exit 1; }
+mkdir -p cache/{py-home,pip,uv,huggingface,torch,xdg,triton,cuda,extensions} tmp src models datasets runs logs
+network=none
+if [[ ! -e envs/i1 || ! -e envs/tools ]]; then network=bridge; fi
+docker run --rm --pull=never --network="$network" --read-only --user "$(id -u):$(id -g)" \
+  --cap-drop=ALL --security-opt=no-new-privileges --cpus=3 --memory=6g --memory-swap=6g \
+  --mount "type=bind,src=$root/envs,dst=/rsi/envs" --mount "type=bind,src=$root/cache,dst=/rsi/cache" \
+  --mount "type=bind,src=$root/tmp,dst=/tmp" -e HOME=/rsi/cache/py-home -e TMPDIR=/tmp \
+  -e UV_PYTHON_DOWNLOADS=never -e UV_CACHE_DIR=/rsi/cache/uv -e UV_LINK_MODE=hardlink \
+  -e UV_CONCURRENT_DOWNLOADS=4 -e UV_HTTP_TIMEOUT=90 -e PIP_DISABLE_PIP_VERSION_CHECK=1 \
+  -e PYTHONDONTWRITEBYTECODE=1 -w /rsi "$image" bash -ec '
+    set -o pipefail
+    umask 077
+    for name in i1 tools; do
+        d=/rsi/envs/$name
+        if [[ ! -e $d ]]; then
+            python -m venv "$d"
+            if [[ $name == i1 ]]; then
+                "$d/bin/python" -m pip install --no-cache-dir --only-binary=:all: uv==0.14.0
+            fi
+            /rsi/envs/i1/bin/uv pip install --python "$d/bin/python" --only-binary :all: -r "$d.lock"
+        fi
+        /rsi/envs/i1/bin/uv pip check --python "$d/bin/python"
+        "$d/bin/python" -m pip freeze --all | python -c "import sys, pathlib
+expected = set(pathlib.Path(sys.argv[1]).read_text().splitlines())
+found = set(sys.stdin.read().splitlines())
+if found != expected:
+    sys.exit(f\"Lock mismatch: {sorted(found ^ expected)}\")
+print(sys.argv[1], len(found), \"versions verified\")" "$d.lock"
+    done
+  '

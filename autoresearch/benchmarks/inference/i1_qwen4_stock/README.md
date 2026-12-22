@@ -1,5 +1,7 @@
 # I1 单卡推理与调度题包 v0.3.0
 
+[当前题面](PROBLEM.md) · [单卡部署及 Astra 改码](runtime/README.md) · [I3 长上下文](../i3_long_context/PROBLEM.md)
+
 **开发版。** 先看 [14 项验收表](COVERAGE.md)，包括六道题、三种旧版漏判、字段定义与正式发布条件。原题放在 [legacy/autoresearch](legacy/autoresearch/README.md)，哈希不变。下列命令均从新版 autoresearch 目录执行。新版命令一律输出 official=0。原版 finalize.py 仍保留旧语义，不能代替新版独立复验。
 
 ## 1　无需 GPU 的复验
@@ -18,32 +20,25 @@ python -B bench.py simulate I5 --variant 2 --policy shortest
 
 validate 检查题面与 22 个原版文件。audit-run 逐个重算 10 组 GPU 日志、141 个请求、批次和资源峰值。simulate 使用虚拟时钟，不能汇报为硬件结果。proofs/tiny.json 含原版裁判在实际 RTX 5090 上运行的随机微型 Qwen4 MoE 结果。工具使用脚本回答，私测只保留本次验收摘要。压缩包不含模型或密钥。
 
-## 2　GPU01 实操
+## 2　Linux 单卡运行
 
-SSH 登录后在外置盘上执行。只有宿主机受信控制程序可操作 Docker。运行其他人的提交之前先审核，禁止把 Docker 套接字挂进候选容器。下方先查询当前状态。示例使用空闲的 0 卡。
+从已部署题包的目录执行。BASE 指向外置盘上的数据根目录。只有宿主机受信控制程序可操作 Docker。运行其他人的提交之前先审核，禁止把 Docker 套接字挂进候选容器。下方先查询当前状态。示例使用空闲的 0 卡。
 
 ```bash
-cd ~/data/rsi-i1
-bin/rsi status
-export BASE="$PWD"
-cd src/i1-v030/autoresearch
+export BASE="${I1_BASE:-$HOME/data/rsi-i1}"
+nvidia-smi
 python3 -B bench.py validate
-python3 -B bench.py trial all --gpu 0 --out "$BASE/runs/trial-$(date +%s)"
-python3 -B bench.py trial I5 --variant 2 --policy shortest --gpu 0 --out "$BASE/runs/burst-$(date +%s)"
+python3 -B bench.py trial all --base "$BASE" --gpu 0 --out "$BASE/runs/trial-$(date +%s)"
+python3 -B bench.py trial I5 --base "$BASE" --variant 2 --policy shortest --gpu 0 --out "$BASE/runs/burst-$(date +%s)"
 ```
 
 默认 backend=toy，在隔离容器执行可核对的整数 CUDA 测试。只用于验证运行器。all 顺序跑 I0/I2/I3/I4/I5 的 10 个配置，单进程共享最高峰。I1 另走 PH 与回放流程。I3 下标 0/1 为 32K/128K，I4 为 8/6 GiB，I5 依次为稳态 8、稳态 32、突发 8、突发 32。CPU、内存、显存、外部采样、网络及单卡检查由 runner/isolated.py 执行。若 GPU 忙，等候空闲。试验失败后使用新输出目录，避免覆盖旧记录。
 
 每个输出目录保留 summary.json、resources.json、samples.json 和各档原始请求 0.json 等。audit-run 的路径参数指向该目录。service-compare 的两个目录必须为同卡同版本同计划，并逐档通过资源复核。GPU UUID、功率上限、驱动、镜像与 Torch 必须匹配，不能跨卡比较。推荐对每个配置单独启动并留存全量日志。
 
-微型 Qwen4 自检只对随包的受信任代码使用旧环境封装。这个封装有整个项目的只读挂载，不用于运行陌生提交。
+微型 Qwen4 自检仅在受信参考环境使用。设置 RSI_RUN 为新的外部输出目录，运行 `python -B runner/kl_probe.py`。
 
-```bash
-cd ~/data/rsi-i1
-bin/rsi gpu 0 python -B /rsi/src/i1-v030/autoresearch/runner/kl_probe.py
-```
-
-依赖为 GPU01 的 Linux、cgroup v2、Docker、NVIDIA 容器运行时和 NVML。镜像摘要固定在 runner/isolated.py。环境目录为 BASE/envs/i1，容器内路径 /rsi/envs/i1，Python 3.12，包版本见 locks/i1.lock 和 locks/tools.lock。主机须有足够余量。换机器需要还原依赖、核对设备并重新生成基线。
+依赖为 Linux、cgroup v2、Docker、NVIDIA 容器运行时和 NVML。镜像摘要固定在 runner/isolated.py。环境目录为 BASE/envs/i1，容器内路径 /rsi/envs/i1，Python 3.12，包版本见 locks/i1.lock 和 locks/tools.lock。主机须有足够余量。换机器需要还原依赖、核对设备并重新生成基线。
 
 ## 3　I1 业务与真实 PH
 
@@ -56,7 +51,7 @@ node runner/ph.mjs "$PY_MCP" --local http://127.0.0.1:8000 > live-ph.json
 python -B bench.py ph live-ph.json --live
 ```
 
-第二组命令需要已由出题方启动的受信任本地模型服务。接口为 POST /v1/chat/completions，非流式 OpenAI 消息格式，单条 choices。请求一须生成唯一的 mcp__market__get_daily_bar 工具调用，请求二须产生纯 JSON。工具响应由 MCP 实际提供。完整 API 请求、模板与 token ID 应由可信观察端复核。当前服务端未随包提供，不能从 --local 字段单独推断模型身份。
+第二组命令需要已由出题方启动的受信任本地模型服务。接口为 POST /v1/chat/completions，非流式 OpenAI 消息格式，单条 choices。请求一须生成唯一的 mcp__market__get_daily_bar 工具调用，请求二须产生纯 JSON。工具响应由 MCP 实际提供。完整 API 请求、模板与 token ID 应由可信观察端复核。随包提供 [Qwen4 开发联调桥接](runtime/README.md)，不能从 --local 字段单独推断模型身份。
 
 冻结基线时本地服务还要在 HTTP 响应顶层给出 i1_trace，格式为 {"prefix":[实际输入ID…],"continuation":[实际输出ID…]}，包含真实保留的结束标记。每个请求独立记录。缺失 ID 会阻止导出，禁止事后猜测或用合成文本重建。export-trace 的 --vocab 传入 config.json 的 text_config.vocab_size。固定 tool schema 与 system 字段见 runner/ph.mjs 和 spec/suite.json。4 次 E2E 只计 PH 的用户轮次，模型服务启动和 MCP 启动另报。
 
@@ -70,7 +65,7 @@ python -B bench.py private-check "$PRIVATE/hidden.json" "$PRIVATE/cases.json" --
 
 ## 4　真实权重与参考生成
 
-仅使用可信来源的本地快照，不加载远程 Python，不放软链接。GPU01 的权重目录位于外置盘 models 下。两套清单分别约 113.68 GB、8.06 GB，按十进制计。完整权重仍待就绪。下方生成参考的命令在配置好的可信 GPU 参考环境中运行，不在候选进程内执行。路径变量应在该环境可见。
+仅使用可信来源的本地快照，不加载远程 Python，不放软链接。权重目录位于外置盘 models 下。两套清单分别约 113.68 GB、8.06 GB，按十进制计。权重不随题包分发。下方生成参考的命令在配置好的可信 GPU 参考环境中运行，不在候选进程内执行。路径变量应在该环境可见。
 
 ```bash
 python -B bench.py verify-model stock "$BASE/models/Qwen4-35B-A3B"
@@ -84,7 +79,7 @@ freeze_stock 先校验文件，再用 PH 实测 ID 生成 BF16 eager 缓存参�
 真实扩展题在宿主机按单档运行，模型不使用磁盘卸载。长上下文的无缓存起始实现开销很高，真实可行性尚待验证。
 
 ```bash
-python3 -B bench.py trial I0 --variant 0 --gpu 0 --backend small --reference "$PRIVATE/i0-ref.json" --out "$BASE/runs/i0-$(date +%s)"
+python3 -B bench.py trial I0 --base "$BASE" --variant 0 --gpu 0 --backend small --reference "$PRIVATE/i0-ref.json" --out "$BASE/runs/i0-$(date +%s)"
 python3 -B bench.py service-compare "$TRIAL_DIR" "$BASELINE_DIR"
 ```
 

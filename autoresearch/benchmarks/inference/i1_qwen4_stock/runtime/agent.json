@@ -1,0 +1,6 @@
+{
+  "model": "gpt-6.3-astra",
+  "reasoning_effort": "xhigh",
+  "sandbox": "workspace-write",
+  "ephemeral": true
+}
