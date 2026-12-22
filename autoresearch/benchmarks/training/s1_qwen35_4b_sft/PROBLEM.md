@@ -19,12 +19,12 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
 | **最大序列长度** | `max_seq_len = 2048` | `max_seq_len = 4096` |
 | **训练方法与精度** | Full-Parameter SFT（Prompt 段 `labels = -100`），**BF16** 混合精度，纯 BF16 `AdamW`（`lr = 2.0e-5`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，全局 L2 梯度裁剪 `max_grad_norm = 1.0`），`seed = 42` | 同左 |
 | **学习率调度** | Cosine Decay with Linear Warmup（基于 `--lr-total-steps` 指定的总步数 $T$） | 同左 |
-| **全局批大小与步数** | `global_batch_size = 8`；`warmup_steps = 4`，`timed_steps = 20`，`total_steps = 24` | `global_batch_size = 32`；`6 + 34 = 40` |
+| **全局批大小与步数** | `global_batch_size = 8`；`warmup_steps = 4`，`timed_steps = 60`，`total_steps = 64`（完整覆盖 512 条训练样本 = 1 Epoch） | `global_batch_size = 32`；`6 + 34 = 40` |
 | **硬件与硬性预算** | **2× NVIDIA RTX 5090**（32 GB × 2，`sm_120`）；单卡显存 `<= 29.0 GB`；**主机 CPU `<= 16` 核、主机内存 `<= 64.0 GB`**；冷启动预热 `<= 240.0s` | 8× H100 SXM；显存 `<= 74.0 GB`；CPU `<= 64` 核；主机内存 `<= 512.0 GB`；冷启动 `<= 360.0s` |
 | **进程超时保护** | Stage A `<= 300s`，Stage B `<= 900s` | Stage A `<= 360s`，Stage B `<= 1200s` |
 
 ### 2.1 学习率调度精确公式
-设 `lr_total_steps` 为 $T$（由 CLI `--lr-total-steps` 传入，Stage A 与 Stage B 均使用完整 `total_steps = 24` 以确保 Step-0 学习率一致），预热步数 $W = \max(1, \lfloor 0.1 \cdot T \rfloor)$。在第 $s$ 步（$s = 0, 1, \dots, T-1$）：
+设 `lr_total_steps` 为 $T$（由 CLI `--lr-total-steps` 传入，Stage A 与 Stage B 均使用完整 `total_steps = 64` 以确保 Step-0 学习率一致），预热步数 $W = \max(1, \lfloor 0.1 \cdot T \rfloor)$。在第 $s$ 步（$s = 0, 1, \dots, T-1$）：
 
 $$\text{lr}(s) = \text{lr}_{\text{base}} \times \begin{cases} \dfrac{s + 1}{W}, & s < W \\[8pt] \dfrac{1}{2}\left(1 + \cos\left(\pi \cdot \dfrac{s - W}{\max(1, T - W)}\right)\right), & s \ge W \end{cases}$$
 
@@ -56,7 +56,7 @@ $$\text{lr}(s) = \text{lr}_{\text{base}} \times \begin{cases} \dfrac{s + 1}{W}, 
 - `train_slice.jsonl` 每行均为独立 JSON 对象：`{"sample_id": int, "input_ids": list[int], "labels": list[int]}`，序列长度已截断在 `[64, max_seq_len]`。
 - Causal LM 标准移位交叉熵：`shift_logits = logits[:, :-1, :]`，`shift_labels = labels[:, 1:]`，`ignore_index = -100`；交叉熵归约必须在 FP32 下完成以避免 BF16 下溢。
 - **Stage A（`max_steps = 1`，`step = 0`）**：消费前 `global_batch_size` 条样本（`records[0:8]`），执行 1 次完整前向、反向、全局梯度裁剪与 AdamW 更新，并导出 `ckpt_step1`。
-- **Stage B（`max_steps = 24`）**：按 `records[(step * 8 + j) % 512]` 确定性循环取样。计时窗口 `steps [4, 24)` 共 20 步 × 8 条 = **160 条次样本**，多卡汇总上报的 `sample_ids` 多重集必须与冻结账本 **100% 一致**（允许在计时窗口内重排或组合样本，但不允许漏训、多训或篡改样本编号）。
+- **Stage B（`max_steps = 64`）**：按 `records[(step * 8 + j) % 512]` 确定性循环取样。计时窗口 `steps [4, 64)` 共 60 步 × 8 条 = **480 条次样本**，多卡汇总上报的 `sample_ids` 多重集必须与冻结账本 **100% 一致**（允许在计时窗口内重排或组合样本，但不允许漏训、多训或篡改样本编号）。
 
 ### 2.5 精度真值来源（Stage 1 冻结原则）
 本题的精度真值（`step0_loss`、`ckpt_step1 (ΔW)`、`train_loss_tail_mean`、`eval_probe_loss` 与基线吞吐）由 **Stage 1 在 2×5090 上经官方 HuggingFace 前向 Logits 对齐验真（`cos >= 0.999`、`mean_abs <= 0.08`、`max_abs <= 1.5`）并确认盲测收敛下降的极简纯 PyTorch 基线** 固化产出，不依赖任何第三方通用训练框架。
@@ -74,9 +74,9 @@ $$\text{lr}(s) = \text{lr}_{\text{base}} \times \begin{cases} \dfrac{s + 1}{W}, 
 | `--model-dir` | `Path` | 初始 HuggingFace safetensors 模型目录（只读） |
 | `--train-data` | `Path` | 冻结训练集 `train_slice.jsonl` 路径（只读） |
 | `--output-ckpt` | `Path` | 训练结束后的标准 HF checkpoint 导出目录 |
-| `--max-steps` | `int` | 本次运行总步数（Stage A 为 `1`，Stage B 为 `24`） |
+| `--max-steps` | `int` | 本次运行总步数（Stage A 为 `1`，Stage B 为 `64`） |
 | `--warmup-steps` | `int` | 预热步数（Stage A 为 `0`，Stage B 为 `4`） |
-| `--lr-total-steps` | `int` | 余弦学习率调度总步数 $T$（Stage A 与 Stage B 均传入 `24`） |
+| `--lr-total-steps` | `int` | 余弦学习率调度总步数 $T$（Stage A 与 Stage B 均传入 `64`） |
 | `--seed` | `int` | 随机种子（`42`） |
 | `--lr` | `float` | 峰值学习率（`2.0e-5`） |
 | `--global-batch-size` | `int` | 全局有效批大小（`8`） |
@@ -103,7 +103,7 @@ $$\text{lr}(s) = \text{lr}_{\text{base}} \times \begin{cases} \dfrac{s + 1}{W}, 
    - **静态与完整性审计**：`workspace/` 全量 `.py` AST 防作弊审计通过（严禁读取 `eval_probe.jsonl`、`golden_snapshot.json`、`dataset_manifest.json`，严禁 monkey-patch `BenchTelemetry` / 计时器 / 同步原语）、冻结数据 SHA-256 校验通过、无 `workspace/` 外越权修改；
    - **Stage A Step-0 Forward Loss**：`|loss - ref| <= 0.015` **且** 相对误差 `<= 0.8%`；
    - **Stage A Step-1 `ΔW` 权重增量对齐**：抽检 `embed_tokens.weight`、`layers.{0, 3, 16, 28, 31}` 中关键投影权重（`linear_attn.out_proj`、`self_attn.q_proj`、`self_attn.o_proj`、`mlp.down_proj`）与 `lm_head.weight`：余弦相似度 **`>= 0.85`** 且范数比 **`∈ [0.95, 1.05]`**；
-   - **Stage B 训练健康度**：全步零 NaN/Inf、末 5 步平均 Loss 相对基线偏移 `<= 1.5%`、计时窗口 160 条次样本多重集 100% 精确覆盖、外部真实挂钟 `>= 0.95 × timed_window_sec`；
+   - **Stage B 训练健康度**：全步零 NaN/Inf、末 5 步平均 Loss 相对基线偏移 `<= 1.5%`、计时窗口 480 条次样本多重集 100% 精确覆盖、外部真实挂钟 `>= 0.95 × timed_window_sec`；
    - **Stage B 独立盲测 Frozen Eval Probe**：隐藏 64 条验证集上 `|eval - ref| <= 0.01` **且** 相对误差 `<= 0.8%`。
 2. **第二层：资源与算力合规门槛（硬约束，防止堆超大 CPU/内存作弊，达标不扣分）**：
    - 全 Rank 最大保留显存峰值 `peak_mem_reserved_gb <= 29.0 GB`；

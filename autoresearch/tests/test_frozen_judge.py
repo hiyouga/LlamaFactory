@@ -18,6 +18,7 @@ from autoresearch.harness.metrics import verify_sample_coverage_and_tokens
 from autoresearch.harness.profiler_summary import summarize_profile_dir
 from autoresearch.harness.task_spec import load_task_spec
 from autoresearch.harness.verifier import resolve_probe_keys, verify_weight_delta_tensors
+from autoresearch.harness.verify_long_horizon import summarize_long_horizon_results
 
 
 S1_TASK_PATH = ROOT / "autoresearch" / "benchmarks" / "training" / "s1_dense_sft" / "task.yaml"
@@ -371,6 +372,42 @@ class TestS1TaskAndFrozenJudge(unittest.TestCase):
         self.assertEqual(rep_cpu["decision"], "DISCARD")
         self.assertTrue(rep_cpu["gates"]["host_ram_budget_ok"])
         self.assertFalse(rep_cpu["gates"]["cpu_budget_ok"])
+
+    def test_long_horizon_verifier_pass_and_drift_detection(self):
+        cand_tel = {
+            "steps": [{"step": i, "loss": 1.5 - 0.002 * i} for i in range(200)],
+            "peak_memory": {"allocated_gb": 22.0, "reserved_gb": 25.0},
+            "timed_window_sec": 12.0,
+            "startup_and_warmup_sec": 4.0,
+        }
+        ref_tel = {
+            "steps": [{"step": i, "loss": 1.5 - 0.002 * i + 0.001} for i in range(200)],
+        }
+        ok = summarize_long_horizon_results(
+            cand_telemetry=cand_tel,
+            cand_eval_loss=1.05,
+            init_eval_loss=1.30,
+            vram_budget_gb=29.0,
+            expected_steps=200,
+            ref_telemetry=ref_tel,
+            ref_eval_loss=1.051,
+        )
+        self.assertTrue(ok["passed"], ok)
+        self.assertEqual(ok["steps_completed"], 200)
+        self.assertTrue(ok["ref_comparison"]["curve_ok"])
+        self.assertTrue(ok["ref_comparison"]["eval_align_ok"])
+
+        bad = summarize_long_horizon_results(
+            cand_telemetry=cand_tel,
+            cand_eval_loss=1.12,
+            init_eval_loss=1.30,
+            vram_budget_gb=29.0,
+            expected_steps=200,
+            ref_telemetry=ref_tel,
+            ref_eval_loss=1.051,
+        )
+        self.assertFalse(bad["passed"])
+        self.assertFalse(bad["ref_comparison"]["eval_align_ok"])
 
 
 if __name__ == "__main__":

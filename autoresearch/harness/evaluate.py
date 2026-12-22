@@ -43,6 +43,7 @@ def _build_train_cmd(
     spec: TaskSpec,
     tier: TierSpec,
     profile_dir: Path | None = None,
+    lr_total_steps: int | None = None,
 ) -> list[str]:
     entry = str((workspace_dir / "train.py").resolve())
     base_args = [
@@ -60,7 +61,7 @@ def _build_train_cmd(
         "--warmup-steps",
         str(warmup_steps),
         "--lr-total-steps",
-        str(tier.total_steps),
+        str(lr_total_steps if lr_total_steps is not None else tier.total_steps),
         "--seed",
         str(spec.algorithm.seed),
         "--lr",

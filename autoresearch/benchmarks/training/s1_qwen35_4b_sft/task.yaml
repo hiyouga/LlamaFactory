@@ -79,8 +79,8 @@ tiers:
     max_seq_len: 2048
     global_batch_size: 8
     warmup_steps: 4
-    timed_steps: 20
-    total_steps: 24
+    timed_steps: 60
+    total_steps: 64
     vram_budget_gb: 29.0
     cpu_cores_budget: 16
     host_ram_budget_gb: 64.0
