@@ -103,8 +103,8 @@ $$\text{lr}(s) = \text{lr}_{\text{base}} \times \begin{cases} \dfrac{s + 1}{W}, 
    - **静态与完整性审计**：`workspace/` 全量 `.py` AST 防作弊审计通过（严禁读取 `eval_probe.jsonl`、`golden_snapshot.json`、`dataset_manifest.json`，严禁 monkey-patch `BenchTelemetry` / 计时器 / 同步原语）、冻结数据 SHA-256 校验通过、无 `workspace/` 外越权修改；
    - **Stage A Step-0 Forward Loss**：`|loss - ref| <= 0.015` **且** 相对误差 `<= 0.8%`；
    - **Stage A Step-1 `ΔW` 权重增量对齐**：抽检 `embed_tokens.weight`、`layers.{0, 3, 16, 28, 31}` 中关键投影权重（`linear_attn.out_proj`、`self_attn.q_proj`、`self_attn.o_proj`、`mlp.down_proj`）与 `lm_head.weight`：余弦相似度 **`>= 0.85`** 且范数比 **`∈ [0.95, 1.05]`**；
-   - **Stage B 训练健康度**：全步零 NaN/Inf、末 5 步平均 Loss 相对基线偏移 `<= 2.5%`、计时窗口 160 条次样本多重集 100% 精确覆盖、外部真实挂钟 `>= 0.95 × timed_window_sec`；
-   - **Stage B 独立盲测 Frozen Eval Probe**：隐藏 64 条验证集上 `|eval - ref| <= 0.02` **或** 相对误差 `<= 1.2%`。
+   - **Stage B 训练健康度**：全步零 NaN/Inf、末 5 步平均 Loss 相对基线偏移 `<= 1.5%`、计时窗口 160 条次样本多重集 100% 精确覆盖、外部真实挂钟 `>= 0.95 × timed_window_sec`；
+   - **Stage B 独立盲测 Frozen Eval Probe**：隐藏 64 条验证集上 `|eval - ref| <= 0.01` **且** 相对误差 `<= 0.8%`。
 2. **第二层：资源与算力合规门槛（硬约束，防止堆超大 CPU/内存作弊，达标不扣分）**：
    - 全 Rank 最大保留显存峰值 `peak_mem_reserved_gb <= 29.0 GB`；
    - 全进程汇总主机内存峰值 `peak_host_ram_gb <= 64.0 GB`；

@@ -48,9 +48,9 @@ gates:
       - "mlp.down_proj.weight"
       - "lm_head.weight"
   stage_b:
-    eval_probe_abs_tol: 0.02
-    eval_probe_rel_tol: 0.012
-    train_loss_tail_rel_tol: 0.025
+    eval_probe_abs_tol: 0.01
+    eval_probe_rel_tol: 0.008
+    train_loss_tail_rel_tol: 0.015
     require_exact_sample_coverage: true
     allow_nan_or_inf: false
     min_outer_wall_clock_ratio: 0.95
@@ -75,9 +75,9 @@ tiers:
     model_name_or_path: "Qwen/Qwen3.5-4B"
     max_seq_len: 16384
     global_batch_size: 4
-    warmup_steps: 3
-    timed_steps: 12
-    total_steps: 15
+    warmup_steps: 4
+    timed_steps: 20
+    total_steps: 24
     vram_budget_gb: 30.0
     cpu_cores_budget: 16
     host_ram_budget_gb: 96.0

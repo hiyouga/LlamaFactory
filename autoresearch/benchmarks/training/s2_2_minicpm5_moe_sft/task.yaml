@@ -50,9 +50,9 @@ gates:
       - "experts.0.down_proj.weight"
       - "lm_head.weight"
   stage_b:
-    eval_probe_abs_tol: 0.02
-    eval_probe_rel_tol: 0.012
-    train_loss_tail_rel_tol: 0.03
+    eval_probe_abs_tol: 0.01
+    eval_probe_rel_tol: 0.008
+    train_loss_tail_rel_tol: 0.015
     require_exact_sample_coverage: true
     allow_nan_or_inf: false
     min_outer_wall_clock_ratio: 0.95
@@ -78,8 +78,8 @@ tiers:
     max_seq_len: 2048
     global_batch_size: 8
     warmup_steps: 4
-    timed_steps: 20
-    total_steps: 24
+    timed_steps: 36
+    total_steps: 40
     vram_budget_gb: 30.5
     cpu_cores_budget: 24
     host_ram_budget_gb: 192.0

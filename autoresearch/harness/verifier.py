@@ -326,8 +326,8 @@ def verify_eval_probe_alignment(
         return {"passed": False, "reason": f"Eval probe loss is non-finite: {cand_eval_loss}"}
     abs_diff = abs(cand_eval_loss - ref_eval_loss)
     rel_diff = abs_diff / max(abs(ref_eval_loss), 1e-8)
-    # Candidate must stay within tolerance band of reference convergence (not degraded)
-    passed = (abs_diff <= abs_tol) or (rel_diff <= rel_tol)
+    # Candidate must stay within both absolute and relative tolerance bands of reference convergence
+    passed = (abs_diff <= abs_tol) and (rel_diff <= rel_tol)
     reason = ""
     if not passed:
         reason = (
