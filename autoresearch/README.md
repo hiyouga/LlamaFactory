@@ -34,6 +34,9 @@ autoresearch/
 │   │   ├── s1_qwen35_4b_sft/           # S1 (L2): Qwen/Qwen3.5-4B (Hybrid Gated DeltaNet + GQA) 2x5090 / 8xH100
 │   │   ├── s2_1_olmoe_sft/             # S2.1 (L3): allenai/OLMoE-1B-7B-0924 (64E Top-8 MoE) 2x5090 / 8xH100
 │   │   ├── s2_2_minicpm5_moe_sft/      # S2.2 (L4): openbmb/MiniCPM5-15B-A2.5B (160E Top-16 + Shared Expert) 2x5090 / 8xH100
+│   │   ├── s3_peft_lora_sft/           # S3 (L2): PEFT LoRA r=16 (Qwen/Qwen3.5-9B / GLM5.3f) 2x5090 / 8xH100
+│   │   ├── s4_long_context_sft/        # S4 (L3): Long-Context 16K/32K SFT (LongAlign-10k，不限定并行策略)
+│   │   ├── s5_dpo_alignment/           # S5 (L3): DPO Preference Alignment (UltraFeedback, β=0.1)
 │   │   └── s1_dense_sft/               # S1 Dense (L1): 通用单卡 Dense SFT 参考题模板
 │   └── harbor/
 │       └── s1-dense-sft/               # Harbor 标准评测任务模板（支持 harbor run）
@@ -65,6 +68,9 @@ autoresearch/
 │           ├── sft_general.md          # L1~L2 硬件无关 SFT 优化（Chunked CE / Packing / FSDP2）
 │           ├── hybrid_deltanet.md      # Qwen3.5 混合架构（Gated DeltaNet + GQA）
 │           ├── moe_dist.md             # Sparse MoE（去 CPU Offload / 3D 专家张量 / Grouped GEMM / EP）
+│           ├── peft_lora.md            # S3 PEFT LoRA（冻结底座常驻 + QKV/GateUp LoRA 融合）
+│           ├── long_context.md         # S4 Long-Context（切块 CE / FlashAttention / CP/PP 自主选型）
+│           ├── dpo.md                  # S5 DPO（Chosen+Rejected 合并前向 / 冻结参考模型高效管理）
 │           └── cuda_5090.md            # RTX 5090 (sm_120, 32GB) CUDA 调优
 ├── templates/                          # 已通过 Stage 1 三重门禁的 Trivial v0 起点
 │   ├── s1_qwen35_4b_v0/                # Qwen/Qwen3.5-4B (4.206B text-only) 2x5090 FSDP2 基线
