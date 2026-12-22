@@ -1,0 +1,13 @@
+task_id: i1_qwen4_stock
+version: "0.3.0"
+scenario_type: inference
+profile: I1
+suite: spec/suite.json
+entrypoint: bench.py
+starter: legacy/autoresearch/benchmarks/harbor/i1-qwen4-stock/environment/engine.py
+model_manifest: locks/model.json
+model_name_or_path: Qwen/Qwen4-35B-A3B
+metrics:
+  primary: reward
+  direction: maximize
+official: false

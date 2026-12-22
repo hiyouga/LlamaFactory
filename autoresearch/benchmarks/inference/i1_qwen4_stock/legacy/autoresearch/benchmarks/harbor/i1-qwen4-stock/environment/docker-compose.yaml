@@ -1,0 +1,7 @@
+services:
+  main:
+    mem_limit: 192g
+    memswap_limit: 192g
+    cpus: 8.0
+    volumes:
+      - ${HOST_MODEL_DIR:?Set HOST_MODEL_DIR to the absolute checkpoint path}:/mnt/models:ro

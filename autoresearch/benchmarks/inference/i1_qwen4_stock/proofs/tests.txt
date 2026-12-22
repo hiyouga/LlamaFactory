@@ -1,0 +1,40 @@
+test_budget (test_bench.Fields.test_budget) ... ok
+test_legacy_and_protocol (test_bench.Fields.test_legacy_and_protocol) ... ok
+test_no_silent_changes (test_bench.Fields.test_no_silent_changes) ... ok
+test_plans (test_bench.Fields.test_plans) ... ok
+test_strict_parse (test_bench.Fields.test_strict_parse) ... ok
+test_weight_pair (test_bench.Fields.test_weight_pair) ... ok
+test_mixed_steps (test_bench.GPU.test_mixed_steps) ... ok
+test_monitor_integrity (test_bench.GPU.test_monitor_integrity) ... ok
+test_no_completion_shortcut (test_bench.GPU.test_no_completion_shortcut) ... ok
+test_no_reference (test_bench.GPU.test_no_reference) ... ok
+test_raw_reconstruction (test_bench.GPU.test_raw_reconstruction) ... ok
+test_resource_faults (test_bench.GPU.test_resource_faults) ... ok
+test_shifted_and_short (test_bench.GPU.test_shifted_and_short) ... ok
+test_small_sample (test_bench.GPU.test_small_sample) ... ok
+test_static_barrier (test_bench.GPU.test_static_barrier) ... ok
+test_bound_trace (test_bench.PH.test_bound_trace) ... ok
+test_cross_session (test_bench.PH.test_cross_session) ... ok
+test_event_order (test_bench.PH.test_event_order) ... ok
+test_extra_tool_and_retry (test_bench.PH.test_extra_tool_and_retry) ... ok
+test_forbidden_actions (test_bench.PH.test_forbidden_actions) ... ok
+test_leakage (test_bench.PH.test_leakage) ... ok
+test_public_cannot_replace_private (test_bench.PH.test_public_cannot_replace_private) ... ok
+test_qualification_fails_closed (test_bench.PH.test_qualification_fails_closed) ... ok
+test_real_mcp_fixture (test_bench.PH.test_real_mcp_fixture) ... ok
+test_synthetic_private_roundtrip (test_bench.PH.test_synthetic_private_roundtrip) ... ok
+test_count_and_budget (test_bench.Stock.test_count_and_budget) ... ok
+test_kl_and_numerics (test_bench.Stock.test_kl_and_numerics) ... ok
+test_matching (test_bench.Stock.test_matching) ... ok
+test_recompute_reject_aggregate_trick (test_bench.Stock.test_recompute_reject_aggregate_trick) ... ok
+test_regress (test_bench.Stock.test_regress) ... ok
+test_sensitivity (test_bench.Stock.test_sensitivity) ... ok
+test_slow_live (test_bench.Stock.test_slow_live) ... ok
+test_slow_single_repeat (test_bench.Stock.test_slow_single_repeat) ... ok
+test_tiny_actual_replay (test_bench.Stock.test_tiny_actual_replay) ... ok
+test_vram_exact_cap (test_bench.Stock.test_vram_exact_cap) ... ok
+
+----------------------------------------------------------------------
+Ran 35 tests in 0.174s
+
+OK

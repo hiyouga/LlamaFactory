@@ -1,0 +1,33 @@
+schema_version = "1.4"
+
+[task]
+name = "llamafactory/i1-qwen4-stock"
+
+[metadata]
+category = "ml-systems"
+difficulty = "hard"
+model = "Qwen/Qwen4-35B-A3B"
+revision = "c93e56b88723044caa5fb44d752795e41f7a0cc8"
+scenario = "PenguinHarness NVDA daily OHLCV"
+prompt = "帮我找到NVIDIA2025年10月31日的股票数据"
+peak_bytes_exclusive = 32000000000
+max_request_mean_kl_exclusive = 0.01
+protocol = "0.2.1"
+status = "development-replay"
+quantization = true
+cpu_offload = true
+official_ph_turns = 4
+replay_requests = 8
+replay_repeats = 3
+
+[agent]
+timeout_sec = 3600.0
+
+[verifier]
+timeout_sec = 1800.0
+
+[environment]
+cpus = 8
+memory_mb = 196608
+gpus = 1
+network_mode = "no-network"

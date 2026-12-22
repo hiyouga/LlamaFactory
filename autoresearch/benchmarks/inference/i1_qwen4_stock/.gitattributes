@@ -1,0 +1,5 @@
+* text eol=lf
+# Pinned fixtures have byte-level SHA-256 locks.
+locks/** -text
+proofs/** -text
+legacy/** -text

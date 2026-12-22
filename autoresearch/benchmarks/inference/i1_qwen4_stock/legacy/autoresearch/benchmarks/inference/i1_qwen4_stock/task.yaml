@@ -1,0 +1,22 @@
+id: i1-qwen4-stock
+version: "0.2.1"
+model: Qwen/Qwen4-35B-A3B
+revision: c93e56b88723044caa5fb44d752795e41f7a0cc8
+prompt: 帮我找到NVIDIA2025年10月31日的股票数据
+harness: PenguinHarness
+tool: get_daily_bar
+profile: single_gpu_5090
+cpus: 8
+memory_bytes_inclusive: 206158430208
+swap: false
+runtime_quantization: true
+cpu_offload: true
+gpu_peak_bytes_exclusive: 32000000000
+precision_reference: bf16
+max_over_requests_and_runs_of_mean_forward_kl_exclusive: 0.01
+ph_turns_required: 4
+requests: 8
+warmup_passes: 1
+repeats: 3
+development_score: "sqrt((1000/ttft_ms)*(tps/10))"
+official_requires: [approved_ph_export, same_candidate, trusted_resources, ph_pass, replay_pass]

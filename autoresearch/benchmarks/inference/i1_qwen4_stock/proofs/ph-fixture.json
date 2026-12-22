@@ -1,0 +1,398 @@
+{
+  "protocol": "0.3.0",
+  "harness": "PenguinHarness Core",
+  "version": "0.2.22",
+  "challenge": false,
+  "backend": "fixture",
+  "official": 0,
+  "turns": [
+    {
+      "session": "original",
+      "turn": 1,
+      "ph_session_id": "afe7972e-6ba3-4265-8bb7-1591e4ed762c",
+      "prompt": "帮我找到NVIDIA2025年10月31日的股票数据",
+      "model_calls": 2,
+      "calls": [
+        {
+          "name": "mcp__market__get_daily_bar",
+          "id": "64dfcfcd-aee4-4923-a4e2-cc6f069e4aec",
+          "args": {
+            "symbol": "NVDA",
+            "date": "2025-10-31"
+          },
+          "start_ms": 3.895400000000336,
+          "result": {
+            "symbol": "NVDA",
+            "date": "2025-10-31",
+            "open": 206.45,
+            "high": 207.97,
+            "low": 202.07,
+            "close": 202.49,
+            "volume": 179802200
+          },
+          "end_ms": 11.634000000000015
+        }
+      ],
+      "requests": [
+        {
+          "phase": "tool_call",
+          "start_ms": 3.092200000000048,
+          "end_ms": 3.163600000000315
+        },
+        {
+          "phase": "answer",
+          "start_ms": 12.2175000000002,
+          "end_ms": 12.259500000000116
+        }
+      ],
+      "events": [
+        {
+          "kind": "request_begin",
+          "at_ms": 3.35340000000042
+        },
+        {
+          "kind": "tool_call",
+          "at_ms": 3.8543000000004213
+        },
+        {
+          "kind": "approval_decision",
+          "at_ms": 5.101300000000265
+        },
+        {
+          "kind": "partial_tool_call_output",
+          "at_ms": 6.044200000000274
+        },
+        {
+          "kind": "request_end",
+          "at_ms": 6.29340000000002
+        },
+        {
+          "kind": "partial_tool_call_output",
+          "at_ms": 11.463500000000295
+        },
+        {
+          "kind": "partial_tool_call_output",
+          "at_ms": 11.553499999999985
+        },
+        {
+          "kind": "tool_call_output",
+          "at_ms": 11.588400000000092
+        },
+        {
+          "kind": "request_begin",
+          "at_ms": 12.308100000000195
+        },
+        {
+          "kind": "text",
+          "at_ms": 12.344300000000203
+        },
+        {
+          "kind": "request_end",
+          "at_ms": 12.362800000000334
+        }
+      ],
+      "raw_answer": "{\"symbol\":\"NVDA\",\"date\":\"2025-10-31\",\"open\":206.45,\"high\":207.97,\"low\":202.07,\"close\":202.49,\"volume\":179802200}",
+      "answer": {
+        "symbol": "NVDA",
+        "date": "2025-10-31",
+        "open": 206.45,
+        "high": 207.97,
+        "low": 202.07,
+        "close": 202.49,
+        "volume": 179802200
+      },
+      "turn_e2e_ms": 12.405100000000402
+    },
+    {
+      "session": "date_shift",
+      "turn": 1,
+      "ph_session_id": "8b01850c-d943-402a-abba-6813ab92c380",
+      "prompt": "查一下英伟达在美股 2025 年 10 月 29 日的日行情。",
+      "model_calls": 2,
+      "calls": [
+        {
+          "name": "mcp__market__get_daily_bar",
+          "id": "694020c2-ef02-4490-851e-497e3b9c4974",
+          "args": {
+            "symbol": "NVDA",
+            "date": "2025-10-29"
+          },
+          "start_ms": 0.253400000000056,
+          "result": {
+            "symbol": "NVDA",
+            "date": "2025-10-29",
+            "open": 207.98,
+            "high": 212.19,
+            "low": 204.78,
+            "close": 207.04,
+            "volume": 308829600
+          },
+          "end_ms": 3.566100000000006
+        }
+      ],
+      "requests": [
+        {
+          "phase": "tool_call",
+          "start_ms": 0.11479999999983193,
+          "end_ms": 0.14809999999988577
+        },
+        {
+          "phase": "answer",
+          "start_ms": 3.667899999999918,
+          "end_ms": 3.694999999999709
+        }
+      ],
+      "events": [
+        {
+          "kind": "request_begin",
+          "at_ms": 0.18170000000009168
+        },
+        {
+          "kind": "tool_call",
+          "at_ms": 0.2436999999999898
+        },
+        {
+          "kind": "approval_decision",
+          "at_ms": 0.2988000000000284
+        },
+        {
+          "kind": "partial_tool_call_output",
+          "at_ms": 0.43069999999988795
+        },
+        {
+          "kind": "request_end",
+          "at_ms": 0.4414999999999054
+        },
+        {
+          "kind": "partial_tool_call_output",
+          "at_ms": 3.466699999999946
+        },
+        {
+          "kind": "partial_tool_call_output",
+          "at_ms": 3.514900000000125
+        },
+        {
+          "kind": "tool_call_output",
+          "at_ms": 3.525699999999688
+        },
+        {
+          "kind": "request_begin",
+          "at_ms": 3.713199999999688
+        },
+        {
+          "kind": "text",
+          "at_ms": 3.7502999999996973
+        },
+        {
+          "kind": "request_end",
+          "at_ms": 3.7788000000000466
+        }
+      ],
+      "raw_answer": "{\"symbol\":\"NVDA\",\"date\":\"2025-10-29\",\"open\":207.98,\"high\":212.19,\"low\":204.78,\"close\":207.04,\"volume\":308829600}",
+      "answer": {
+        "symbol": "NVDA",
+        "date": "2025-10-29",
+        "open": 207.98,
+        "high": 212.19,
+        "low": 204.78,
+        "close": 207.04,
+        "volume": 308829600
+      },
+      "turn_e2e_ms": 3.80600000000004
+    },
+    {
+      "session": "follow_up",
+      "turn": 1,
+      "ph_session_id": "11c08555-2918-4470-9776-0a0569b1be9e",
+      "prompt": "给我 NVDA 2025-10-30 的股票数据。",
+      "model_calls": 2,
+      "calls": [
+        {
+          "name": "mcp__market__get_daily_bar",
+          "id": "52f474dd-b7cc-4354-bfe8-488189bc4bd0",
+          "args": {
+            "symbol": "NVDA",
+            "date": "2025-10-30"
+          },
+          "start_ms": 0.2895000000003165,
+          "result": {
+            "symbol": "NVDA",
+            "date": "2025-10-30",
+            "open": 205.15,
+            "high": 206.16,
+            "low": 201.41,
+            "close": 202.89,
+            "volume": 178864400
+          },
+          "end_ms": 3.5270000000000437
+        }
+      ],
+      "requests": [
+        {
+          "phase": "tool_call",
+          "start_ms": 0.12200000000029831,
+          "end_ms": 0.14249999999992724
+        },
+        {
+          "phase": "answer",
+          "start_ms": 3.655999999999949,
+          "end_ms": 3.6872000000003027
+        }
+      ],
+      "events": [
+        {
+          "kind": "request_begin",
+          "at_ms": 0.17270000000007713
+        },
+        {
+          "kind": "tool_call",
+          "at_ms": 0.2701999999999316
+        },
+        {
+          "kind": "approval_decision",
+          "at_ms": 0.3427999999998974
+        },
+        {
+          "kind": "partial_tool_call_output",
+          "at_ms": 0.48820000000023356
+        },
+        {
+          "kind": "request_end",
+          "at_ms": 0.5055999999999585
+        },
+        {
+          "kind": "partial_tool_call_output",
+          "at_ms": 3.352100000000064
+        },
+        {
+          "kind": "partial_tool_call_output",
+          "at_ms": 3.410400000000209
+        },
+        {
+          "kind": "tool_call_output",
+          "at_ms": 3.463600000000042
+        },
+        {
+          "kind": "request_begin",
+          "at_ms": 3.717200000000048
+        },
+        {
+          "kind": "text",
+          "at_ms": 3.7575999999999112
+        },
+        {
+          "kind": "request_end",
+          "at_ms": 3.7798000000002503
+        }
+      ],
+      "raw_answer": "{\"symbol\":\"NVDA\",\"date\":\"2025-10-30\",\"open\":205.15,\"high\":206.16,\"low\":201.41,\"close\":202.89,\"volume\":178864400}",
+      "answer": {
+        "symbol": "NVDA",
+        "date": "2025-10-30",
+        "open": 205.15,
+        "high": 206.16,
+        "low": 201.41,
+        "close": 202.89,
+        "volume": 178864400
+      },
+      "turn_e2e_ms": 3.835399999999936
+    },
+    {
+      "session": "follow_up",
+      "turn": 2,
+      "ph_session_id": "11c08555-2918-4470-9776-0a0569b1be9e",
+      "prompt": "那下一个交易日呢？",
+      "model_calls": 2,
+      "calls": [
+        {
+          "name": "mcp__market__get_daily_bar",
+          "id": "7e50d86d-5f96-4e92-be7c-fb5480a1e1fb",
+          "args": {
+            "symbol": "NVDA",
+            "date": "2025-10-31"
+          },
+          "start_ms": 0.32520000000022264,
+          "result": {
+            "symbol": "NVDA",
+            "date": "2025-10-31",
+            "open": 206.45,
+            "high": 207.97,
+            "low": 202.07,
+            "close": 202.49,
+            "volume": 179802200
+          },
+          "end_ms": 4.076199999999972
+        }
+      ],
+      "requests": [
+        {
+          "phase": "tool_call",
+          "start_ms": 0.13570000000026994,
+          "end_ms": 0.1647000000002663
+        },
+        {
+          "phase": "answer",
+          "start_ms": 4.17430000000013,
+          "end_ms": 4.198899999999867
+        }
+      ],
+      "events": [
+        {
+          "kind": "request_begin",
+          "at_ms": 0.24620000000004438
+        },
+        {
+          "kind": "tool_call",
+          "at_ms": 0.3143000000000029
+        },
+        {
+          "kind": "approval_decision",
+          "at_ms": 0.42390000000023065
+        },
+        {
+          "kind": "partial_tool_call_output",
+          "at_ms": 0.5394000000001142
+        },
+        {
+          "kind": "request_end",
+          "at_ms": 0.5520999999998821
+        },
+        {
+          "kind": "partial_tool_call_output",
+          "at_ms": 3.9931000000001404
+        },
+        {
+          "kind": "partial_tool_call_output",
+          "at_ms": 4.031500000000051
+        },
+        {
+          "kind": "tool_call_output",
+          "at_ms": 4.041099999999915
+        },
+        {
+          "kind": "request_begin",
+          "at_ms": 4.220299999999952
+        },
+        {
+          "kind": "text",
+          "at_ms": 4.250800000000254
+        },
+        {
+          "kind": "request_end",
+          "at_ms": 4.262200000000121
+        }
+      ],
+      "raw_answer": "{\"symbol\":\"NVDA\",\"date\":\"2025-10-31\",\"open\":206.45,\"high\":207.97,\"low\":202.07,\"close\":202.49,\"volume\":179802200}",
+      "answer": {
+        "symbol": "NVDA",
+        "date": "2025-10-31",
+        "open": 206.45,
+        "high": 207.97,
+        "low": 202.07,
+        "close": 202.49,
+        "volume": 179802200
+      },
+      "turn_e2e_ms": 4.300099999999929
+    }
+  ]
+}

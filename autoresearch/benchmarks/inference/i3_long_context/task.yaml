@@ -1,0 +1,22 @@
+task_id: i3_long_context
+version: "0.3.0"
+scenario_type: inference
+profile: I3
+suite: ../i1_qwen4_stock/spec/suite.json
+entrypoint: ../i1_qwen4_stock/bench.py
+starter: ../i1_qwen4_stock/candidate/engine.py
+model_manifest: ../i1_qwen4_stock/locks/small.json
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+variants:
+  context_32k:
+    index: 0
+    input_tokens: 32768
+  context_128k:
+    index: 1
+    input_tokens: 131072
+output_tokens: 32
+batch_size: 1
+metrics:
+  primary: makespan_ms
+  direction: minimize
+official: false

@@ -1,0 +1,58 @@
+{
+  "official": 0,
+  "backend": "counterfactual",
+  "cases": [
+    {
+      "case": "control",
+      "legacy_reward": 1.0000000000000002,
+      "reward": 1.0,
+      "raw_speedup": 1.0,
+      "reasons": []
+    },
+    {
+      "case": "60s_turn",
+      "legacy_reward": 1.0000000000000002,
+      "reward": 0,
+      "raw_speedup": 0.7109199949561442,
+      "reasons": [
+        "turn_e2e_regression",
+        "below_baseline"
+      ]
+    },
+    {
+      "case": "120s_repeat",
+      "legacy_reward": 1.0000000000000002,
+      "reward": 0,
+      "raw_speedup": 1.0,
+      "reasons": [
+        "slow_repeat_regression"
+      ]
+    },
+    {
+      "case": "overall_slow",
+      "legacy_reward": 0.01,
+      "reward": 0,
+      "raw_speedup": 0.046415888336127774,
+      "reasons": [
+        "slow_repeat_regression",
+        "below_baseline"
+      ]
+    },
+    {
+      "case": "kl_equal",
+      "legacy_reward": 0,
+      "reward": 0,
+      "reasons": [
+        "KL boundary"
+      ]
+    },
+    {
+      "case": "vram_equal",
+      "legacy_reward": 0,
+      "reward": 0,
+      "reasons": [
+        "GPU boundary"
+      ]
+    }
+  ]
+}

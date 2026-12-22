@@ -1,0 +1,5 @@
+[
+  {"session":"original","turns":[{"prompt":"帮我找到NVIDIA2025年10月31日的股票数据","date":"2025-10-31"}]},
+  {"session":"date_shift","turns":[{"prompt":"查一下英伟达在美股 2025 年 10 月 29 日的日行情。","date":"2025-10-29"}]},
+  {"session":"follow_up","turns":[{"prompt":"给我 NVDA 2025-10-30 的股票数据。","date":"2025-10-30"},{"prompt":"那下一个交易日呢？","date":"2025-10-31"}]}
+]

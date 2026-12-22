@@ -1,0 +1,46 @@
+{
+  "files": {
+    "config.json": {
+      "git_blob_sha1": "6988f134db143052042f2bd6e0c897bc6a605189",
+      "size": 727
+    },
+    "generation_config.json": {
+      "git_blob_sha1": "432531a002c181a19de338313d2375e9d7494d7e",
+      "size": 238
+    },
+    "merges.txt": {
+      "git_blob_sha1": "20024bfe7c83998e9aeaf98a0cd6a2ce6306c2f0",
+      "size": 1671839
+    },
+    "model-00001-of-00003.safetensors": {
+      "sha256": "75311d91bb08cf0b882913da464a1e722a31fb44db35208663487efb7a3d8ed6",
+      "size": 3957900840
+    },
+    "model-00002-of-00003.safetensors": {
+      "sha256": "0b48adbb1f60e901153d91907ba11ce63bd4b8b584482e730f48808d055dfba1",
+      "size": 3987450520
+    },
+    "model-00003-of-00003.safetensors": {
+      "sha256": "7dd39ccca5e4de123c74c14af44c9bf2eb75df33b4614382af0134528e060d5d",
+      "size": 99630640
+    },
+    "model.safetensors.index.json": {
+      "git_blob_sha1": "4747b0297d3109f14db49886972e3369c9a00b2a",
+      "size": 32819
+    },
+    "tokenizer.json": {
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+      "size": 11422654
+    },
+    "tokenizer_config.json": {
+      "git_blob_sha1": "51c1be0d9192e7f6e6596de71d0f07d58fbc32ac",
+      "size": 9377
+    },
+    "vocab.json": {
+      "git_blob_sha1": "4783fe10ac3adce15ac8f358ef5462739852c569",
+      "size": 2776833
+    }
+  },
+  "repo": "Qwen/Qwen3-4B-Instruct-2507",
+  "revision": "cdbee75f17c01a7cc42f958dc650907174af0554"
+}

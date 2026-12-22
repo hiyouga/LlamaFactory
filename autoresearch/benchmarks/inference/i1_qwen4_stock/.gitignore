@@ -1,0 +1,9 @@
+/runs/
+/private/
+/reports/
+/frozen/
+/reference-audit.json
+/live-ph.json
+/fixture.json
+*.pt
+*.safetensors
