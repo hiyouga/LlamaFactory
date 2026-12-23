@@ -199,7 +199,8 @@ class ChunkLoss:
                 f"loss_weights={tuple(state.loss_weights.shape)}."
             )
 
-        state.loss = _ChunkedLinearCrossEntropy.apply(
+        compute = getattr(self._output_head, "_v1_chunk_loss", _ChunkedLinearCrossEntropy.apply)
+        state.loss = compute(
             hidden_states,
             self._output_head.weight,
             self._output_head.bias,

@@ -32,6 +32,8 @@ from llamafactory.v1.accelerator.interface import DistributedInterface
 from llamafactory.v1.config import ModelArguments, TrainingArguments
 from llamafactory.v1.core.model_engine import ModelEngine
 from llamafactory.v1.models.qwen4 import context_parallel, distributed
+from llamafactory.v1.plugins.model_plugins.chunk_loss import ChunkLoss
+from llamafactory.v1.plugins.model_plugins.kernels.interface import apply_kernels
 from llamafactory.v1.plugins.model_plugins.parallelization import sequence_parallel
 from llamafactory.v1.plugins.trainer_plugins.distributed import fsdp2
 from llamafactory.v1.plugins.trainer_plugins.distributed.fsdp2 import FSDP2Engine
@@ -173,6 +175,46 @@ def test_qwen4_fsdp2_shards_ple_at_lookup_owner(tiny_qwen4, tmp_path):
 _PLE_TABLE = "model.language_model.layers.0.ple.ple_embedding.ngram_embedding"
 
 
+@pytest.mark.parametrize("length", [7, 8, 12])
+@pytest.mark.parametrize("supervision", ["uniform", "weighted", "empty"])
+def test_qwen4_turbo_kernels_match_reference(tiny_qwen4, length, supervision):
+    module = pytest.importorskip("fsdp_turbo.models.qwen.qwen4_moe")
+    config = tiny_qwen4.config
+    config.text_config.indexer_budget = 8
+    model = module.Qwen4MoeForConditionalGeneration._from_config(config, attn_implementation="sdpa")
+    fast = apply_kernels(copy.deepcopy(model), {"name": "qwen4_fsdpturbo"})
+    assert not hasattr(model, "_fsdpturbo_prefetch")
+    ids = torch.randint(1, 110, (2, length))
+    mask = torch.ones_like(ids)
+    mask[0, -2:] = 0
+    mask[1, :2] = 0
+    inputs = {"input_ids": ids, "attention_mask": mask, "use_cache": False}
+    labels = ids.masked_fill(mask == 0, IGNORE_INDEX)
+    labels[:, :3] = IGNORE_INDEX
+    weights = (labels != IGNORE_INDEX).float()
+    if supervision == "weighted":
+        weights[0] *= 0.25
+    elif supervision == "empty":
+        labels.fill_(IGNORE_INDEX)
+        weights.zero_()
+
+    losses = []
+    for candidate in (model, fast):
+        loss = ChunkLoss(candidate, chunk_size=3)(candidate, inputs, labels, weights)
+        loss.backward()
+        losses.append(loss.detach())
+    torch.testing.assert_close(*losses)
+    for (name, expected), (_, actual) in zip(model.named_parameters(), fast.named_parameters(), strict=True):
+        torch.testing.assert_close(actual.grad, expected.grad, msg=lambda msg: f"{name}: {msg}")
+
+
+def test_qwen4_turbo_kernels_require_native_model(tiny_qwen4):
+    pytest.importorskip("fsdp_turbo.models.qwen.qwen4_moe")
+    with pytest.raises(ValueError, match="native FSDPTurbo Qwen4"):
+        apply_kernels(tiny_qwen4, {"name": "qwen4_fsdpturbo"})
+    assert not hasattr(tiny_qwen4.lm_head, "_v1_chunk_loss")
+
+
 def test_qwen4_native_ulysses(tiny_qwen4):
     pytest.importorskip("fsdp_turbo.models.qwen.qwen4_moe")
     interface = SimpleNamespace(current_device=SimpleNamespace(type="npu"))
@@ -205,7 +247,12 @@ def _check_host_vp(rank, port, root, frozen):
     plugin = DistributedPlugin("fsdpturbo")
 
     def build():
-        model_args = ModelArguments(model=str(root), init_config={"name": "init_on_meta"}, flash_attn="sdpa")
+        model_args = ModelArguments(
+            model=str(root),
+            init_config={"name": "init_on_meta"},
+            flash_attn="sdpa",
+            kernel_config={"name": "qwen4_fsdpturbo"} if not frozen else None,
+        )
         with patch.object(ModelEngine, "_init_processor", return_value=None):
             model = ModelEngine(model_args, is_train=True, training_args=args).model
         assert type(model).__module__.startswith("fsdp_turbo.models.qwen.qwen4_moe")

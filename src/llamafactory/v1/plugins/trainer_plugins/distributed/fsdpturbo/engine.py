@@ -206,7 +206,11 @@ class FSDPTurboFSDP2Engine(FSDP2Engine):
 
             self._external_checkpoint_keys = prepare_host_vocab(model, self)
             ignored_params.update(model._get_sparse_row_grads(model))
-        return super().prepare_model(model, ignored_params=ignored_params)
+        model = super().prepare_model(model, ignored_params=ignored_params)
+        configure_prefetch = getattr(model, "_fsdpturbo_prefetch", None)
+        if configure_prefetch is not None:
+            configure_prefetch(model, self.parallel_state)
+        return model
 
     def _materialize_parameters(self, model, device):
         from .vocab import preserve_host_weights

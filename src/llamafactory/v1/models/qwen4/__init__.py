@@ -14,6 +14,7 @@
 
 """Qwen4 native rendering and distributed adapters."""
 
+from . import kernels  # noqa: F401
 from .distributed import (
     get_fsdp2_wrap_modules,
     get_fsdpturbo_model_class,
