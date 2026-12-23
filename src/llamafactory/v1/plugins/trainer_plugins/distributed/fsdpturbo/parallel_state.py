@@ -32,6 +32,7 @@ class FSDPTurboParallelState:
         self.ep_size = 1
         self.efsdp_size = 1
         self.edp_size = 1
+        self.ep_grad_divisor = 1
         self.expert_mesh: DeviceMesh | None = None
         self.edp_mesh: DeviceMesh | None = None
         self.efsdp_mesh: DeviceMesh | None = None
@@ -68,6 +69,8 @@ class FSDPTurboParallelState:
         if ep_size > 1:
             self.efsdp_size = dp_size // ep_size
             self.edp_size = dp_size // (ep_size * self.efsdp_size)
+            if self.efsdp_size == 1 and dist_config.get("ep_dispatcher", "eager") != "moonep":
+                self.ep_grad_divisor = ep_size
             if dist_interface.get_device_mesh(Dim.DP) is None:
                 raise RuntimeError("FSDPTurbo expert parallelism requires an initialized distributed device mesh.")
 

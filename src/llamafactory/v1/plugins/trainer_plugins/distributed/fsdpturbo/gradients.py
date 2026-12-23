@@ -88,6 +88,8 @@ def _parameter_groups(model: HFModel, parallel_state) -> tuple[list[torch.nn.Par
         if not param.requires_grad:
             continue
         mesh_names = set(param.device_mesh.mesh_dim_names or ()) if isinstance(param, DTensor) else set()
+        if "vp" in mesh_names:
+            continue  # Host VP owns row-sparse gradients outside parameter.grad.
         is_ep_side = bool(mesh_names & {parallel_state.EP, parallel_state.EFSDP})
         if is_ep_side:
             ep_params.append(param)
@@ -103,9 +105,20 @@ def synchronize_gradients(model: HFModel) -> None:
     state = get_fsdpturbo_parallel_state()
     if not state.initialized:
         raise RuntimeError("FSDPTurbo parallel state must be initialized before synchronizing gradients.")
+    if state.cp_size <= 1 and state.ep_grad_divisor == 1:
+        return
+
+    experts, dense = _parameter_groups(model, state)
+    # With EP alone, all-to-all accumulates gradients from all EP ranks
+    # and there is no EFSDP reduction to apply the averaging factor.
+    if state.ep_grad_divisor > 1:
+        for param in experts:
+            if param.grad is not None:
+                param.grad.detach().div_(state.ep_grad_divisor)
+
     if state.cp_size <= 1:
         return
-    experts, dense = _parameter_groups(model, state)
+
     expert_group = state.expert_cp_mesh.get_group() if state.expert_cp_mesh is not None else None
     _average_cp_gradients(dense, interface.get_group(Dim.CP), interface.current_device)
     _average_cp_gradients(experts, expert_group, interface.current_device)
@@ -127,8 +140,14 @@ def clip_grad_norm_(model: HFModel, max_norm: float, **kwargs) -> float:
     dp_group = dist_interface.get_group(Dim.DP)
     ep_group = parallel_state.ep_mesh.get_group() if parallel_state.ep_mesh is not None else None
     efsdp_group = parallel_state.efsdp_mesh.get_group() if parallel_state.efsdp_mesh is not None else None
+    vocab_grads = [
+        table._vp_row_grad for table in getattr(model, "_vocab_embeddings", ()) if table.weight.requires_grad
+    ]
+    for ledger in vocab_grads:
+        ledger.start_replica_sync()
+
     ep_params, non_ep_params = _parameter_groups(model, parallel_state)
-    if not ep_params and not non_ep_params:
+    if not ep_params and not non_ep_params and not vocab_grads:
         return 0.0
 
     total_pth = torch.zeros((), device=device, dtype=torch.float32)
@@ -138,10 +157,16 @@ def clip_grad_norm_(model: HFModel, max_norm: float, **kwargs) -> float:
     if ep_params:
         ep_pth = _local_pth_sum(ep_params, norm_type, device)
         total_pth = total_pth + _allreduce_sum_(ep_pth, [efsdp_group, ep_group])
+    if vocab_grads:
+        from fsdp_turbo.distributed.vocab_parallel.vocab_sparse_grad import add_vocab_grad_norm_stat
+
+        total_pth = add_vocab_grad_norm_stat(total_pth, vocab_grads, norm_type)
 
     total_norm = total_pth.pow(1.0 / norm_type)
     clip_coef = min(max_norm / (float(total_norm.item()) + 1e-6), 1.0)
     if clip_coef < 1.0:
+        for ledger in vocab_grads:
+            ledger.scale(clip_coef)
         for param in ep_params + non_ep_params:
             grad = getattr(param, "grad", None)
             if grad is not None:

@@ -48,6 +48,7 @@ def test_qwen35_ep_model_spec():
     [
         ("qwen3_moe", "model.layers.{*}.mlp.experts"),
         ("qwen3_5_moe", "model.language_model.layers.{*}.mlp.experts"),
+        ("qwen4_moe", "model.language_model.layers.{*}.mlp.experts"),
     ],
 )
 def test_fsdpturbo_efsdp_targets_only_routed_experts(model_type, experts_path):
