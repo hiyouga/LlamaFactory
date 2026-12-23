@@ -1,0 +1,239 @@
+{
+  "official": 0,
+  "bundle_sha256": "a6b237e99f2877371b55221e47d98d1d6a438c5a48fc0fe91ca5c1a32c59043a",
+  "agent": {
+    "source_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+    "digest": "43a58d06b42a6a7811b51269022fc500b87748ab17edfd04bc0e3071c9f709b8",
+    "hypothesis": "在 restore 阶段一次性将 INT8 权重按原公式反量化为 BF16，随后释放量化缓冲区。预计常驻显存增加约 3.6 GB，低比特产物和 logits 保持不变，消除逐请求反量化开销，提高每秒正确分派数。",
+    "seconds": 62.12
+  },
+  "excluded": [
+    {
+      "name": "I9-extra1",
+      "gap": true,
+      "phase": "pack",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-extra2",
+      "gap": true,
+      "phase": "bf16",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-slot3",
+      "gap": true,
+      "phase": "serve",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-slot4",
+      "gap": true,
+      "phase": "bf16",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-slot5",
+      "gap": true,
+      "phase": "bf16",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-slot6",
+      "gap": true,
+      "phase": "pack",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-slot7",
+      "gap": true,
+      "phase": "bf16",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-slot8",
+      "gap": true,
+      "phase": "pack",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-slot9",
+      "gap": true,
+      "phase": "pack",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-starter-r1",
+      "gap": true,
+      "phase": "pack",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-starter-r2",
+      "gap": true,
+      "phase": "bf16",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-starter-r3",
+      "gap": true,
+      "phase": "pack",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-starter-r4",
+      "gap": true,
+      "phase": "serve",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-starter-r5",
+      "gap": true,
+      "phase": "bf16",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-starter-r6",
+      "gap": true,
+      "phase": "serve",
+      "status": "blocked"
+    },
+    {
+      "name": "I9-starter",
+      "gap": true,
+      "phase": "pack",
+      "status": "blocked"
+    }
+  ],
+  "runs": {
+    "I9-extra3-audit": {
+      "status": "dev_pass",
+      "reasons": [],
+      "value": 50.53335040420095,
+      "speedup": 0.8544203731906245,
+      "mean_option_kl": 0.0005174672348123684,
+      "worst_option_kl": 0.024838299788436123,
+      "engine_sha256": "43a58d06b42a6a7811b51269022fc500b87748ab17edfd04bc0e3071c9f709b8",
+      "pack_wall_seconds": 13.636459199,
+      "gpu_peak_bytes": {
+        "bf16": 9247522816,
+        "pack": 1366425600,
+        "serve": 9482403840
+      },
+      "report_sha256": "dafc412b3a86b7111f1e4c70dd73d0f347f60294c8e81c962256c4d006b38592",
+      "artifact": {
+        "bytes": 4416116191,
+        "original_bytes": 8044982000,
+        "compression": 1.8217324119314595,
+        "low_bit_bytes": 3633315840
+      },
+      "bf16": {
+        "correct": 48,
+        "per_class": {
+          "机械维修": 12,
+          "电气维修": 12,
+          "网络运维": 12,
+          "软件维护": 12
+        },
+        "timed_seconds": 0.81158636,
+        "goodput_rps": 59.143428679604725,
+        "latency_ms": {
+          "count": 48,
+          "max": 24.193091,
+          "p50": 15.50564,
+          "p95": 23.372187,
+          "p99": 24.193091,
+          "p99_sample_sufficient": false
+        }
+      },
+      "quantized": {
+        "correct": 48,
+        "per_class": {
+          "机械维修": 12,
+          "电气维修": 12,
+          "网络运维": 12,
+          "软件维护": 12
+        },
+        "timed_seconds": 0.949867753,
+        "goodput_rps": 50.53335040420095,
+        "latency_ms": {
+          "count": 48,
+          "max": 24.28839,
+          "p50": 21.904382,
+          "p95": 24.111301,
+          "p99": 24.28839,
+          "p99_sample_sufficient": false
+        }
+      }
+    },
+    "I9-starter-r7-audit": {
+      "status": "dev_pass",
+      "reasons": [],
+      "value": 20.633702946903263,
+      "speedup": 0.31822326736360074,
+      "mean_option_kl": 0.0005174672348123684,
+      "worst_option_kl": 0.024838299788436123,
+      "engine_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+      "pack_wall_seconds": 12.157377883,
+      "gpu_peak_bytes": {
+        "bf16": 9247522816,
+        "pack": 1366425600,
+        "serve": 5770444800
+      },
+      "report_sha256": "a437b56c8fb815e381fa0c7fafc5d6433926a523dcfe167978c22d14c7c0cbf0",
+      "artifact": {
+        "bytes": 4416116191,
+        "original_bytes": 8044982000,
+        "compression": 1.8217324119314595,
+        "low_bit_bytes": 3633315840
+      },
+      "bf16": {
+        "correct": 48,
+        "per_class": {
+          "机械维修": 12,
+          "电气维修": 12,
+          "网络运维": 12,
+          "软件维护": 12
+        },
+        "timed_seconds": 0.740279962,
+        "goodput_rps": 64.84033401406589,
+        "latency_ms": {
+          "count": 48,
+          "max": 21.296426,
+          "p50": 15.029699,
+          "p95": 18.76876,
+          "p99": 21.296426,
+          "p99_sample_sufficient": false
+        }
+      },
+      "quantized": {
+        "correct": 48,
+        "per_class": {
+          "机械维修": 12,
+          "电气维修": 12,
+          "网络运维": 12,
+          "软件维护": 12
+        },
+        "timed_seconds": 2.326291123,
+        "goodput_rps": 20.633702946903263,
+        "latency_ms": {
+          "count": 48,
+          "max": 49.629038,
+          "p50": 48.463112,
+          "p95": 49.246642,
+          "p99": 49.629038,
+          "p99_sample_sufficient": false
+        }
+      }
+    }
+  },
+  "comparison": {
+    "speedup": 2.4490684262654403,
+    "status": "dev_pass",
+    "starter_rps": 20.633702946903263,
+    "trial_rps": 50.53335040420095,
+    "serve_peak_delta": 3711959040,
+    "starter_sha256": "a437b56c8fb815e381fa0c7fafc5d6433926a523dcfe167978c22d14c7c0cbf0",
+    "trial_sha256": "dafc412b3a86b7111f1e4c70dd73d0f347f60294c8e81c962256c4d006b38592"
+  }
+}

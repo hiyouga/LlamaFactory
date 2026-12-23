@@ -1,0 +1,686 @@
+{
+  "official": 0,
+  "bundle_sha256": "a6b237e99f2877371b55221e47d98d1d6a438c5a48fc0fe91ca5c1a32c59043a",
+  "agent": {
+    "source_sha256": "4159a53c5d9d88d63e0606be96cba5acb7e939058d0ce2b2f875fdcd978d2b3b",
+    "digest": "0adf0d42440a8b36f08f81bfeac0a443076b1b2e492af45a0f4ff47bc2506a70",
+    "hypothesis": "单请求按 1024 分块预填充，解码时合批投影和 MLP，各请求独立执行 SDPA 并原位追加 KV，预计减少混批填充和重复读取权重，提高四档 goodput_rps。尚未实测，需验证合批 BF16 逐 token 一致性。",
+    "seconds": 470.24
+  },
+  "excluded": [
+    {
+      "name": "I5-0-baseline",
+      "gap": true,
+      "phase": null,
+      "status": "blocked_or_invalid"
+    },
+    {
+      "name": "I5-0-trial1",
+      "gap": true,
+      "phase": null,
+      "status": "blocked_or_invalid"
+    },
+    {
+      "name": "I5-1-trial1",
+      "gap": true,
+      "phase": null,
+      "status": "blocked_or_invalid"
+    },
+    {
+      "name": "I5-2-freeze",
+      "gap": true,
+      "phase": null,
+      "status": "blocked_or_invalid"
+    },
+    {
+      "name": "I5-2-r1-freeze",
+      "gap": true,
+      "phase": null,
+      "status": "blocked_or_invalid"
+    },
+    {
+      "name": "I5-2-trial1-repeat-final",
+      "gap": true,
+      "phase": null,
+      "status": "blocked_or_invalid"
+    },
+    {
+      "name": "I5-3-baseline",
+      "gap": true,
+      "phase": null,
+      "status": "blocked_or_invalid"
+    },
+    {
+      "name": "I5-3-control-r1",
+      "gap": true,
+      "phase": null,
+      "status": "blocked_or_invalid"
+    },
+    {
+      "name": "I5-3-trial1-retry",
+      "gap": true,
+      "phase": null,
+      "status": "blocked_or_invalid"
+    },
+    {
+      "name": "I5-3-trial1",
+      "gap": true,
+      "phase": null,
+      "status": "blocked_or_invalid"
+    }
+  ],
+  "runs": [
+    {
+      "name": "I5-0-control-r1-audit",
+      "variant": 0,
+      "gate": "fail",
+      "peak": 19483721728,
+      "digest": "2dc05559060a00e390039f5ec309392b1a4366d22346d93d203a1b823c258f40",
+      "value": 0.4,
+      "records": [
+        {
+          "warmup": true,
+          "wrong": 3,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 44867.0232257843,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 3,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 44807.14681816101,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 3,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 44561.48028421402,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 3,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 44593.26946401596,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        }
+      ],
+      "median_span_s": 44.59326946401596,
+      "median_on_time": 4
+    },
+    {
+      "name": "I5-0-trial1-repeat-final-audit",
+      "variant": 0,
+      "gate": "fail",
+      "peak": 16186998784,
+      "digest": "eb09467b740d44fb95878150c8e5276d2e3ae07c7d70394de097d0734e5a7512",
+      "value": 1.1,
+      "records": [
+        {
+          "warmup": true,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 20447.649693012238,
+          "pass_by_class": {
+            "short": 0.1875,
+            "long": 0.5
+          },
+          "value": 1.1,
+          "slo_fraction": 0.34375,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19960.538505077362,
+          "pass_by_class": {
+            "short": 0.1875,
+            "long": 0.5
+          },
+          "value": 1.1,
+          "slo_fraction": 0.34375,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 21394.30983400345,
+          "pass_by_class": {
+            "short": 0.1875,
+            "long": 0.5
+          },
+          "value": 1.1,
+          "slo_fraction": 0.34375,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 20242.0558052063,
+          "pass_by_class": {
+            "short": 0.1875,
+            "long": 0.5
+          },
+          "value": 1.1,
+          "slo_fraction": 0.34375,
+          "gate": "fail"
+        }
+      ],
+      "median_span_s": 20.2420558052063,
+      "median_on_time": 11
+    },
+    {
+      "name": "I5-0-trial1-retry-audit",
+      "variant": 0,
+      "gate": "fail",
+      "peak": 16186998784,
+      "digest": "ae0c3ca6543bf3a5525510a178a57ca4f16c4539030a4039ef6c9ab8f7b36a99",
+      "value": 1.1,
+      "records": [
+        {
+          "warmup": true,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19921.22688102722,
+          "pass_by_class": {
+            "short": 0.1875,
+            "long": 0.5
+          },
+          "value": 1.1,
+          "slo_fraction": 0.34375,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19435.537452220917,
+          "pass_by_class": {
+            "short": 0.1875,
+            "long": 0.5
+          },
+          "value": 1.1,
+          "slo_fraction": 0.34375,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19155.849132061005,
+          "pass_by_class": {
+            "short": 0.1875,
+            "long": 0.5
+          },
+          "value": 1.1,
+          "slo_fraction": 0.34375,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19338.52417898178,
+          "pass_by_class": {
+            "short": 0.1875,
+            "long": 0.5
+          },
+          "value": 1.1,
+          "slo_fraction": 0.34375,
+          "gate": "fail"
+        }
+      ],
+      "median_span_s": 19.338524178981782,
+      "median_on_time": 11
+    },
+    {
+      "name": "I5-1-baseline-audit",
+      "variant": 1,
+      "gate": "fail",
+      "peak": 19483721728,
+      "digest": "9d08d48f31dc8627e0984b98947552d77481be907da0bd9aad348f71a8b2db9b",
+      "value": 0.4,
+      "records": [
+        {
+          "warmup": true,
+          "wrong": 3,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 45356.10509777069,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 3,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 44674.90193223953,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 3,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 44703.26767206192,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 3,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 44650.92524909973,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        }
+      ],
+      "median_span_s": 44.674901932239536,
+      "median_on_time": 4
+    },
+    {
+      "name": "I5-1-trial1-retry-audit",
+      "variant": 1,
+      "gate": "fail",
+      "peak": 16186998784,
+      "digest": "0318372542f43bae0ba8559b9fbbe31e39cdf7980949916605bb154ee0d321d3",
+      "value": 1.1,
+      "records": [
+        {
+          "warmup": true,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19411.256240844727,
+          "pass_by_class": {
+            "short": 0.1875,
+            "long": 0.5
+          },
+          "value": 1.1,
+          "slo_fraction": 0.34375,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19172.640784740448,
+          "pass_by_class": {
+            "short": 0.1875,
+            "long": 0.5
+          },
+          "value": 1.1,
+          "slo_fraction": 0.34375,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19198.073652744293,
+          "pass_by_class": {
+            "short": 0.1875,
+            "long": 0.5
+          },
+          "value": 1.1,
+          "slo_fraction": 0.34375,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19277.563696861267,
+          "pass_by_class": {
+            "short": 0.1875,
+            "long": 0.5
+          },
+          "value": 1.1,
+          "slo_fraction": 0.34375,
+          "gate": "fail"
+        }
+      ],
+      "median_span_s": 19.19807365274429,
+      "median_on_time": 11
+    },
+    {
+      "name": "I5-2-control-r1-audit",
+      "variant": 2,
+      "gate": "fail",
+      "peak": 20614086656,
+      "digest": "8191218d47a0945726bde597deafb4dbd2c059f0c75feba4844e371284e73f95",
+      "value": 0.2,
+      "records": [
+        {
+          "warmup": true,
+          "wrong": 5,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 41562.0138297081,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.125
+          },
+          "value": 0.2,
+          "slo_fraction": 0.0625,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 5,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 41322.71760511398,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.125
+          },
+          "value": 0.2,
+          "slo_fraction": 0.0625,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 5,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 41322.698476314545,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.125
+          },
+          "value": 0.2,
+          "slo_fraction": 0.0625,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 5,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 41357.629643917084,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.125
+          },
+          "value": 0.2,
+          "slo_fraction": 0.0625,
+          "gate": "fail"
+        }
+      ],
+      "median_span_s": 41.322717605113986,
+      "median_on_time": 2
+    },
+    {
+      "name": "I5-2-trial1-audit",
+      "variant": 2,
+      "gate": "fail",
+      "peak": 16186998784,
+      "digest": "e7e08a2476dea0694065962f53921dd118bf73e2f663f287628570e0530e79ce",
+      "value": 0.4,
+      "records": [
+        {
+          "warmup": true,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19321.13360309601,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19053.016757965088,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 18986.18803501129,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19179.255424022675,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        }
+      ],
+      "median_span_s": 19.05301675796509,
+      "median_on_time": 4
+    },
+    {
+      "name": "I5-3-control-r2-audit",
+      "variant": 3,
+      "gate": "fail",
+      "peak": 20614086656,
+      "digest": "3cbcb682c225142591dadc4e536ee8470fa5e0d3a4430ee5f80b9df492fedd3c",
+      "value": 0.2,
+      "records": [
+        {
+          "warmup": true,
+          "wrong": 5,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 41455.7030043602,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.125
+          },
+          "value": 0.2,
+          "slo_fraction": 0.0625,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 5,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 41263.56555604935,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.125
+          },
+          "value": 0.2,
+          "slo_fraction": 0.0625,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 5,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 41189.90641307831,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.125
+          },
+          "value": 0.2,
+          "slo_fraction": 0.0625,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 5,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 41263.28407096863,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.125
+          },
+          "value": 0.2,
+          "slo_fraction": 0.0625,
+          "gate": "fail"
+        }
+      ],
+      "median_span_s": 41.26328407096863,
+      "median_on_time": 2
+    },
+    {
+      "name": "I5-3-trial1-final-audit",
+      "variant": 3,
+      "gate": "fail",
+      "peak": 16186998784,
+      "digest": "60b10913c97d643795b26fdc15338781d4bdf27a5bc5b2925fb0998a3bfb9675",
+      "value": 0.4,
+      "records": [
+        {
+          "warmup": true,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19712.333304405212,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 19900.613561153412,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 20261.260974884033,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        },
+        {
+          "warmup": false,
+          "wrong": 2,
+          "completed": 32,
+          "scheduled": 32,
+          "makespan_ms": 20199.746119976044,
+          "pass_by_class": {
+            "short": 0.0,
+            "long": 0.25
+          },
+          "value": 0.4,
+          "slo_fraction": 0.125,
+          "gate": "fail"
+        }
+      ],
+      "median_span_s": 20.199746119976044,
+      "median_on_time": 4
+    }
+  ]
+}

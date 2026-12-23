@@ -1,0 +1,19 @@
+{
+  "version": "0.4.0-public-rehearsal",
+  "upstream": "078ebbb",
+  "official": 0,
+  "tasks": {
+    "I5": {
+      "level": "L4",
+      "dir": "i5",
+      "variants": 4,
+      "objective": "goodput_rps"
+    },
+    "I9": {
+      "level": "L4",
+      "dir": "i9_quant",
+      "variants": 1,
+      "protocol": "quant"
+    }
+  }
+}

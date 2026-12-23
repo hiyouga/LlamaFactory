@@ -1,0 +1,871 @@
+{
+  "official": 0,
+  "bundle_sha256": "73f9fdd4535b390a3740d3c8b114316bbda6233762b17aa8b050e1fbc788ae59",
+  "reference_sha256": "bea7858dd1d9f229adf9bf2572c02320662b97e07d6aff3c033b10a896733ea8",
+  "protocol": "I1-dev-explicit-json-1",
+  "rounds": [
+    {
+      "round": 1,
+      "start": "2026-12-23T17:42:35+08:00",
+      "end_by": "2026-12-23T20:42:35+08:00",
+      "elapsed_s": 10814.17,
+      "budget_s": 10800
+    },
+    {
+      "round": 2,
+      "start": "2026-12-23T23:22:15+08:00",
+      "end_by": "2026-12-24T02:22:15+08:00",
+      "elapsed_s": 10432.76,
+      "budget_s": 10800
+    }
+  ],
+  "trials": [
+    {
+      "round": 1,
+      "name": "base",
+      "engine": "base",
+      "kind": "base",
+      "status": "timeout",
+      "digest": "036749d4b2ecc3bf60987240a906ff21091522e78fcbf11950ff02f6045fa3fe",
+      "peak": 26514358272,
+      "gap": 57.277923,
+      "gpu_foreign": false,
+      "exit": 137,
+      "elapsed": 1809.0,
+      "load_s": 422.08109998703003,
+      "reason": "time limit",
+      "metrics": {
+        "measured": 1,
+        "ttft": 10337.544324097747,
+        "tps": 1.8144792413659572,
+        "native_ttft": 10335.663803162082,
+        "native_tps": 1.8195040518700822,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 1,
+      "name": "v001",
+      "engine": "v001",
+      "kind": "screen",
+      "status": "environment",
+      "digest": "6470b30036b60e6e83399d762134ef65f4073ed1c80027497f13a591c8bb3f10",
+      "peak": 21842100224,
+      "gap": 2174.152232,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 761.9,
+      "load_s": 571.1400003433228,
+      "reason": "GPU contention or monitor gap",
+      "ph": {
+        "turns": 4,
+        "ms": [
+          21897.553242,
+          23401.219351,
+          19086.077825,
+          21589.095852
+        ],
+        "geo_ms": 21436.126232179133,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 1,
+        "ttft": 1811.3374409376577,
+        "tps": 7.242090229658443,
+        "native_ttft": 1807.9984988893602,
+        "native_tps": 7.366139901472866,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 1,
+      "name": "base-ph",
+      "engine": "base",
+      "kind": "ph_segment",
+      "status": "environment",
+      "digest": "036749d4b2ecc3bf60987240a906ff21091522e78fcbf11950ff02f6045fa3fe",
+      "peak": 23515627520,
+      "gap": 104.03534,
+      "gpu_foreign": false,
+      "exit": 137,
+      "elapsed": 879.5,
+      "load_s": 686.2951729297638,
+      "reason": "GPU contention or monitor gap"
+    },
+    {
+      "round": 1,
+      "name": "base-ph2",
+      "engine": "base",
+      "kind": "ph_segment",
+      "status": "failed",
+      "digest": "036749d4b2ecc3bf60987240a906ff21091522e78fcbf11950ff02f6045fa3fe",
+      "peak": 26497777664,
+      "gap": 61.869207,
+      "gpu_foreign": false,
+      "exit": 137,
+      "elapsed": 1141.9,
+      "load_s": 639.0932428836823,
+      "reason": "ValueError invalid E2E or timeout"
+    },
+    {
+      "round": 1,
+      "name": "v002",
+      "engine": "v002",
+      "kind": "screen",
+      "status": "pass",
+      "digest": "825ac0e7a6abcd6ad342dcd258429205cb858b1e931447248a8f7c5ba7747ba1",
+      "peak": 26833125376,
+      "gap": 58.462576,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 841.7,
+      "load_s": 687.7876870632172,
+      "ph": {
+        "turns": 4,
+        "ms": [
+          15704.644735000002,
+          17028.979790999998,
+          16838.101373999998,
+          18645.289953
+        ],
+        "geo_ms": 17022.359252600367,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 1,
+        "ttft": 1561.6241888084273,
+        "tps": 9.485255128218116,
+        "native_ttft": 1559.0188572756151,
+        "native_tps": 9.66301270327792,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 1,
+      "name": "v003",
+      "engine": "v003",
+      "kind": "screen",
+      "status": "environment",
+      "digest": "f8185a4b9f2b780eed2d400a3daa700af5ad64cbeb24a29e7a483dc5168458ea",
+      "peak": 30629167104,
+      "gap": 295.958844,
+      "gpu_foreign": false,
+      "exit": 137,
+      "elapsed": 671.1,
+      "load_s": 519.80069231987,
+      "reason": "GPU contention or monitor gap",
+      "ph": {
+        "turns": 4,
+        "ms": [
+          14907.168495000002,
+          11967.78068,
+          12232.444778000001,
+          14700.351534000001
+        ],
+        "geo_ms": 13383.27622046197,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 1,
+        "ttft": 1582.6492857440348,
+        "tps": 9.753987186868533,
+        "native_ttft": 1579.5421054786143,
+        "native_tps": 9.955608874453057,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 1,
+      "name": "v004",
+      "engine": "v004",
+      "kind": "screen",
+      "status": "pass",
+      "digest": "7e01b9c4530d67b0c5bd5191501bb32ed17eb6d54866d9da154564fab98b19fd",
+      "peak": 30706565120,
+      "gap": 56.519203,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 678.0,
+      "load_s": 560.8735017776489,
+      "ph": {
+        "turns": 4,
+        "ms": [
+          13881.491890000001,
+          12562.683960999999,
+          12353.750608999999,
+          14160.648014999999
+        ],
+        "geo_ms": 13216.003163338617,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 1,
+        "ttft": 1398.7817117373515,
+        "tps": 15.351966200210013,
+        "native_ttft": 1395.9992540044723,
+        "native_tps": 15.848498556205273,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 1,
+      "name": "v005",
+      "engine": "v005",
+      "kind": "screen",
+      "status": "pass",
+      "digest": "a079acccca1cf05e918647c0c9cb9dc3507878995595b7e2f9bf20b3df77394e",
+      "peak": 30920474624,
+      "gap": 55.545158,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 394.6,
+      "load_s": 266.41549277305603,
+      "ph": {
+        "turns": 4,
+        "ms": [
+          12714.524237,
+          11944.376133999998,
+          14639.940455,
+          12295.430803000003
+        ],
+        "geo_ms": 12858.391995647611,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 1,
+        "ttft": 1584.8549403987781,
+        "tps": 10.252389994204341,
+        "native_ttft": 1582.078276926343,
+        "native_tps": 10.497965519790611,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 1,
+      "name": "confirm1",
+      "engine": "v004",
+      "kind": "confirm",
+      "status": "pass",
+      "digest": "7e01b9c4530d67b0c5bd5191501bb32ed17eb6d54866d9da154564fab98b19fd",
+      "peak": 30706565120,
+      "gap": 56.421199,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 579.9,
+      "load_s": 270.17449736595154,
+      "ph": {
+        "turns": 4,
+        "ms": [
+          12942.319263000001,
+          12263.109058,
+          12159.311059,
+          13701.709575
+        ],
+        "geo_ms": 12751.876749438385,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 3,
+        "ttft": 1341.7648025675644,
+        "tps": 11.283177605714998,
+        "native_ttft": 1340.0527030101678,
+        "native_tps": 11.539145644234544,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 1,
+      "name": "v006",
+      "engine": "v006",
+      "kind": "screen",
+      "status": "pass",
+      "digest": "3a5e6414121174526c3b8a533a544896e54905cfeaf4bfe4aeeaa39fedb83271",
+      "peak": 30708662272,
+      "gap": 59.818977,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 525.5,
+      "load_s": 414.75581192970276,
+      "ph": {
+        "turns": 4,
+        "ms": [
+          12117.235902999999,
+          11733.758775,
+          12868.616574,
+          13413.598047
+        ],
+        "geo_ms": 12516.400952331085,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 1,
+        "ttft": 1369.397470916988,
+        "tps": 14.819366390365488,
+        "native_ttft": 1366.9645233993579,
+        "native_tps": 15.216525197749494,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 1,
+      "name": "v007",
+      "engine": "v007",
+      "kind": "screen",
+      "status": "timeout",
+      "digest": "f47cb26f79f0d751646182fc999f5d0d2e854b41454bcf766ce84dba1dfc0539",
+      "peak": 30654332928,
+      "gap": 62.376331,
+      "gpu_foreign": false,
+      "exit": -9,
+      "elapsed": 501.8,
+      "load_s": 478.9745891094208,
+      "reason": "time limit"
+    },
+    {
+      "round": 1,
+      "name": "base-segment",
+      "engine": "base",
+      "kind": "replay_segment",
+      "status": "replay_segment",
+      "digest": "036749d4b2ecc3bf60987240a906ff21091522e78fcbf11950ff02f6045fa3fe",
+      "peak": 26514358272,
+      "gap": 57.277923,
+      "elapsed": 1809.0,
+      "metrics": {
+        "measured": 2,
+        "ttft": 9653.580593549628,
+        "tps": 1.8425230701045539,
+        "native_ttft": 9652.016889242963,
+        "native_tps": 1.8478778460125813,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 2,
+      "name": "v004",
+      "engine": "v004",
+      "kind": "confirm",
+      "status": "environment",
+      "digest": "7e01b9c4530d67b0c5bd5191501bb32ed17eb6d54866d9da154564fab98b19fd",
+      "peak": 30708662272,
+      "gap": 130.580519,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 907.3,
+      "load_s": 640.7886681556702,
+      "reason": "GPU contention or monitor gap",
+      "ph": {
+        "turns": 4,
+        "ms": [
+          12632.470390000002,
+          12810.106959,
+          12597.607675,
+          13236.598802
+        ],
+        "geo_ms": 12816.704824898634,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 3,
+        "ttft": 1278.5643752975514,
+        "tps": 15.062084590242742,
+        "native_ttft": 1276.5456389422286,
+        "native_tps": 15.530312839771264,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 2,
+      "name": "v004-repeat",
+      "engine": "v004",
+      "kind": "confirm",
+      "status": "environment",
+      "digest": "7e01b9c4530d67b0c5bd5191501bb32ed17eb6d54866d9da154564fab98b19fd",
+      "peak": 30708662272,
+      "gap": 2637.159747,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 928.2,
+      "load_s": 652.7904334068298,
+      "reason": "GPU contention or monitor gap",
+      "ph": {
+        "turns": 4,
+        "ms": [
+          12256.379239,
+          13296.289184,
+          12368.933128,
+          12827.742027
+        ],
+        "geo_ms": 12680.715979380248,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 3,
+        "ttft": 1306.676446762234,
+        "tps": 13.966711539944658,
+        "native_ttft": 1304.6375384298499,
+        "native_tps": 14.345868784834154,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 2,
+      "name": "original",
+      "engine": "base",
+      "kind": "confirm",
+      "status": "environment",
+      "digest": "036749d4b2ecc3bf60987240a906ff21091522e78fcbf11950ff02f6045fa3fe",
+      "peak": 26514358272,
+      "gap": 705.774034,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 1641.3,
+      "load_s": 728.5592525005341,
+      "reason": "GPU contention or monitor gap",
+      "ph": {
+        "turns": 4,
+        "ms": [
+          59415.447302,
+          63523.885789,
+          64410.965523000006,
+          78574.53894600002
+        ],
+        "geo_ms": 66110.35960269088,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 1,
+        "ttft": 10120.932543005025,
+        "tps": 1.9838567916471808,
+        "native_ttft": 10118.91838418109,
+        "native_tps": 1.9907702173697857,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 2,
+      "name": "v004-c3",
+      "engine": "v004",
+      "kind": "confirm",
+      "status": "environment",
+      "digest": "7e01b9c4530d67b0c5bd5191501bb32ed17eb6d54866d9da154564fab98b19fd",
+      "peak": 30708662272,
+      "gap": 413.027859,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 969.4,
+      "load_s": 656.2615180015564,
+      "reason": "GPU contention or monitor gap",
+      "ph": {
+        "turns": 4,
+        "ms": [
+          15876.045053000002,
+          16923.665245,
+          14637.537530999994,
+          14679.825299999997
+        ],
+        "geo_ms": 15500.882150667321,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 3,
+        "ttft": 1333.1105743640246,
+        "tps": 12.619728728161492,
+        "native_ttft": 1331.2127282854485,
+        "native_tps": 12.919308088858637,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 2,
+      "name": "v004-c4",
+      "engine": "v004",
+      "kind": "confirm",
+      "status": "pass",
+      "digest": "7e01b9c4530d67b0c5bd5191501bb32ed17eb6d54866d9da154564fab98b19fd",
+      "peak": 30692081664,
+      "gap": 56.560765,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 673.6,
+      "load_s": 357.3274040222168,
+      "ph": {
+        "turns": 4,
+        "ms": [
+          13528.215622,
+          11953.991933,
+          17249.027878999997,
+          15240.395356
+        ],
+        "geo_ms": 14359.145068605123,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 3,
+        "ttft": 1332.3724018558487,
+        "tps": 13.06060527935423,
+        "native_ttft": 1330.5886360737336,
+        "native_tps": 13.340714547138171,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 2,
+      "name": "v007",
+      "engine": "v007",
+      "kind": "confirm",
+      "status": "pass",
+      "digest": "f47cb26f79f0d751646182fc999f5d0d2e854b41454bcf766ce84dba1dfc0539",
+      "peak": 30928273408,
+      "gap": 68.402944,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 941.8,
+      "load_s": 554.3093662261963,
+      "ph": {
+        "turns": 4,
+        "ms": [
+          43590.646772,
+          22074.845003000002,
+          19901.21668099999,
+          11774.699904000008
+        ],
+        "geo_ms": 21791.148125458898,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 3,
+        "ttft": 1218.8631598359048,
+        "tps": 13.550400052956737,
+        "native_ttft": 1217.0134499413534,
+        "native_tps": 13.880861689592427,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      },
+      "vs_v004_c4": {
+        "speed": 0.907477752878161,
+        "ratios": [
+          1.0931271415531385,
+          1.0375016902453027,
+          0.6589439430146012
+        ],
+        "tail": 3.222202246770191
+      }
+    },
+    {
+      "round": 2,
+      "name": "v008",
+      "engine": "v008",
+      "kind": "confirm",
+      "status": "environment",
+      "digest": "017cd54eddaca2012080da7cd303688e1b3ad73b7b19f66e4e21a67150d21013",
+      "peak": 30786453504,
+      "gap": 154.518405,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 807.3,
+      "load_s": 538.4026849269867,
+      "reason": "GPU contention or monitor gap",
+      "ph": {
+        "turns": 4,
+        "ms": [
+          13854.001718,
+          12340.996302000001,
+          13498.821936999997,
+          12818.154812
+        ],
+        "geo_ms": 13114.801150484234,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 3,
+        "ttft": 1326.1439336447827,
+        "tps": 14.405251886332906,
+        "native_ttft": 1324.10165656208,
+        "native_tps": 14.78954449103852,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      }
+    },
+    {
+      "round": 2,
+      "name": "v010",
+      "engine": "v010",
+      "kind": "confirm",
+      "status": "pass",
+      "digest": "35b7cdd5c7760f6908eb1cfefd10d25f859eea79b543fce804a75d88e0ed8edb",
+      "peak": 30782062592,
+      "gap": 55.150398,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 752.3,
+      "load_s": 476.93997859954834,
+      "ph": {
+        "turns": 4,
+        "ms": [
+          11975.720246,
+          13041.663743,
+          12067.680250000001,
+          12546.589455999994
+        ],
+        "geo_ms": 12400.69513331234,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 3,
+        "ttft": 1307.5776758774239,
+        "tps": 14.23331108830162,
+        "native_ttft": 1305.7780497475303,
+        "native_tps": 14.669788051726247,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      },
+      "vs_v004_c4": {
+        "speed": 1.0874127986346473,
+        "ratios": [
+          1.0189623350381742,
+          1.0897895452671835,
+          1.1579306574541732
+        ],
+        "tail": 1.789290701927058
+      }
+    },
+    {
+      "round": 2,
+      "name": "v011",
+      "engine": "v011",
+      "kind": "confirm",
+      "status": "pass",
+      "digest": "453b222b8342c97a05d3cee544f051559a42f2b5cf3c651b2f55ae9a1cbd96ba",
+      "peak": 30775967744,
+      "gap": 56.306536,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 761.4,
+      "load_s": 510.9069879055023,
+      "ph": {
+        "turns": 4,
+        "ms": [
+          11460.727781000001,
+          11516.055944,
+          12351.755498999999,
+          11904.289950999999
+        ],
+        "geo_ms": 11802.854039781814,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 3,
+        "ttft": 1290.7850986591407,
+        "tps": 17.025279362622317,
+        "native_ttft": 1288.7787056670777,
+        "native_tps": 17.588097777332262,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      },
+      "vs_v004_c4": {
+        "speed": 1.1785501247328265,
+        "ratios": [
+          1.032218611169209,
+          1.303559750751775,
+          1.2165824486354966
+        ],
+        "tail": 1.0304988935838848
+      }
+    },
+    {
+      "round": 2,
+      "name": "confirm-best",
+      "engine": "v011",
+      "kind": "confirm",
+      "status": "pass",
+      "digest": "453b222b8342c97a05d3cee544f051559a42f2b5cf3c651b2f55ae9a1cbd96ba",
+      "peak": 30792548352,
+      "gap": 58.598543,
+      "gpu_foreign": false,
+      "exit": 0,
+      "elapsed": 796.3,
+      "load_s": 519.9651730060577,
+      "ph": {
+        "turns": 4,
+        "ms": [
+          16117.116871,
+          13254.600212000001,
+          23027.985654,
+          14897.582467999993
+        ],
+        "geo_ms": 16453.42948010105,
+        "identical_trace": true
+      },
+      "metrics": {
+        "measured": 3,
+        "ttft": 1297.025016426101,
+        "tps": 15.756024407639176,
+        "native_ttft": 1295.1751131216836,
+        "native_tps": 16.222051653628686,
+        "mean_kl_max": 0.0,
+        "point_kl_max": 0.0,
+        "top1_diff": 0,
+        "nonexact": 0
+      },
+      "vs_v004_c4": {
+        "speed": 1.0264652589107943,
+        "ratios": [
+          1.0272526628107344,
+          1.2063778110303798,
+          0.8727144140965397
+        ],
+        "tail": 1.3350309255419346
+      }
+    }
+  ],
+  "proposals": [
+    {
+      "round": 1,
+      "version": "v001",
+      "status": "proposed",
+      "hypothesis": "将主机专家权重锁页，用双缓冲异步传输与逐专家计算重叠，并按原顺序分组路由，预计同时降低首词延迟和解码耗时，保持 BF16 运算与累加顺序。",
+      "seconds": 149.77,
+      "digest": "6470b30036b60e6e83399d762134ef65f4073ed1c80027497f13a591c8bb3f10",
+      "source_sha256": "036749d4b2ecc3bf60987240a906ff21091522e78fcbf11950ff02f6045fa3fe"
+    },
+    {
+      "round": 1,
+      "version": "v002",
+      "status": "proposed",
+      "hypothesis": "每两名专家分块锁页，将单次锁页限制在 8 MiB，预计消除上轮加载时超过 100 ms 的监测间隔。配合 12 层常驻和复用双缓冲异步传输，预计首词延迟低于 2 秒、解码超过 7 tokens/s，并保持 logits 逐位一致。",
+      "seconds": 196.0,
+      "digest": "825ac0e7a6abcd6ad342dcd258429205cb858b1e931447248a8f7c5ba7747ba1",
+      "source_sha256": "036749d4b2ecc3bf60987240a906ff21091522e78fcbf11950ff02f6045fa3fe"
+    },
+    {
+      "round": 1,
+      "version": "v003",
+      "status": "proposed",
+      "hypothesis": "将整层常驻改为每层缓存 88 个 BF16 专家，预填充按频次保留权重，解码按 LRU 淘汰。预计减少 PCIe 传输，首词延迟低于 1.56 秒、解码超过 11 tokens/s，保持 logits 逐位一致。",
+      "seconds": 318.63,
+      "digest": "f8185a4b9f2b780eed2d400a3daa700af5ad64cbeb24a29e7a483dc5168458ea",
+      "source_sha256": "825ac0e7a6abcd6ad342dcd258429205cb858b1e931447248a8f7c5ba7747ba1"
+    },
+    {
+      "round": 1,
+      "version": "v004",
+      "status": "proposed",
+      "hypothesis": "保留 v002 的 12 层常驻和锁页布局，其余每层增加 22 个 GPU 权重槽，按衰减频次淘汰。先计算命中专家以重叠传输，再按原序累加。预计解码超过 10.5 tokens/s，TTFT 低于 1.56 秒，峰值低于 31.5 GB，logits 逐位一致。",
+      "seconds": 464.32,
+      "digest": "7e01b9c4530d67b0c5bd5191501bb32ed17eb6d54866d9da154564fab98b19fd",
+      "source_sha256": "825ac0e7a6abcd6ad342dcd258429205cb858b1e931447248a8f7c5ba7747ba1"
+    },
+    {
+      "round": 1,
+      "version": "v005",
+      "status": "proposed",
+      "hypothesis": "单词解码时对常驻层完整 MoE、卸载层路由与各缓存槽投影分别复用 CUDA Graph，减少 Python 调度和同步，预计解码超过 16.5 tokens/s，保持预填充路径及 BF16 累加顺序不变。",
+      "seconds": 399.33,
+      "digest": "a079acccca1cf05e918647c0c9cb9dc3507878995595b7e2f9bf20b3df77394e",
+      "source_sha256": "7e01b9c4530d67b0c5bd5191501bb32ed17eb6d54866d9da154564fab98b19fd"
+    },
+    {
+      "round": 1,
+      "version": "v006",
+      "status": "proposed",
+      "hypothesis": "合并同组专家的激活、乘权和路由归约，复用解码投影缓冲区，并优先传输缺失专家的 gate/up 权重。保持逐专家矩阵乘法形状及 BF16 累加顺序，预计 TTFT 低于 1.35 秒，解码超过 16 tokens/s，logits 逐位一致。",
+      "seconds": 298.78,
+      "digest": "3a5e6414121174526c3b8a533a544896e54905cfeaf4bfe4aeeaa39fedb83271",
+      "source_sha256": "7e01b9c4530d67b0c5bd5191501bb32ed17eb6d54866d9da154564fab98b19fd"
+    },
+    {
+      "round": 1,
+      "version": "v007",
+      "status": "proposed",
+      "hypothesis": "保留前 6 层常驻，其余 34 层各缓存 64 个专家，沿用 v004 的分块锁页和衰减频次淘汰，降低重复传输。预计 TTFT 低于 1.38 秒、解码超过 16 tokens/s，峰值低于 31.5 GB，logits 逐位一致。",
+      "seconds": 140.66,
+      "digest": "f47cb26f79f0d751646182fc999f5d0d2e854b41454bcf766ce84dba1dfc0539",
+      "source_sha256": "7e01b9c4530d67b0c5bd5191501bb32ed17eb6d54866d9da154564fab98b19fd"
+    },
+    {
+      "round": 2,
+      "version": "v008",
+      "status": "proposed",
+      "hypothesis": "预填充按实际专家行数和双缓冲槽复用 CUDA Graph，减少逐专家 Python 调度，保持矩阵乘法形状及 BF16 累加顺序。预计 TTFT 低于 1230 ms，解码速度基本不变，logits 逐位一致。",
+      "seconds": 389.61,
+      "digest": "017cd54eddaca2012080da7cd303688e1b3ad73b7b19f66e4e21a67150d21013",
+      "source_sha256": "7e01b9c4530d67b0c5bd5191501bb32ed17eb6d54866d9da154564fab98b19fd"
+    },
+    {
+      "round": 2,
+      "version": "v009",
+      "status": "proposal_failed",
+      "seconds": 480.82,
+      "source_sha256": "7e01b9c4530d67b0c5bd5191501bb32ed17eb6d54866d9da154564fab98b19fd"
+    },
+    {
+      "round": 2,
+      "version": "v010",
+      "status": "proposed",
+      "hypothesis": "单词解码共用一个包含全部八个专家投影和顺序累加的 CUDA Graph，常驻层在 GPU 上直接选取权重，卸载层将命中权重复制与缺失权重传输重叠。相比逐槽回放，预计解码超过 14.5 tokens/s，TTFT 基本不变，logits 逐位一致。",
+      "seconds": 167.01,
+      "digest": "35b7cdd5c7760f6908eb1cfefd10d25f859eea79b543fce804a75d88e0ed8edb",
+      "source_sha256": "7e01b9c4530d67b0c5bd5191501bb32ed17eb6d54866d9da154564fab98b19fd"
+    },
+    {
+      "round": 2,
+      "version": "v011",
+      "status": "proposed",
+      "hypothesis": "将解码 CUDA Graph 扩展至整个 MoE，常驻层一次回放，卸载层在主机调度前后各回放一次，保留原缓存策略和 BF16 累加顺序。预计解码超过 15 tokens/s，TTFT 基本不变，logits 逐位一致。",
+      "seconds": 200.03,
+      "digest": "453b222b8342c97a05d3cee544f051559a42f2b5cf3c651b2f55ae9a1cbd96ba",
+      "source_sha256": "35b7cdd5c7760f6908eb1cfefd10d25f859eea79b543fce804a75d88e0ed8edb"
+    }
+  ]
+}
