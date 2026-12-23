@@ -108,8 +108,15 @@ class TestS1TaskAndFrozenJudge(unittest.TestCase):
         self.assertEqual(self.tier.hardware_profile, "rtx_5090")
         self.assertEqual(self.tier.num_devices, 1)
         self.assertEqual(self.tier.vram_budget_gb, 28.5)
+        self.assertEqual(self.tier.track, "dev")
+        self.assertEqual(self.tier.precision_policy, "strict_contract")
+        self.assertEqual(self.tier.master_weight_dtype, "fp32")
+        self.assertEqual(self.tier.optimizer_state_dtype, "fp32")
         self.assertIn("dev_5090_2gpu", self.spec.tiers)
-        self.assertIn("full_8gpu", self.spec.tiers)
+        self.assertIn("bench_a100_4gpu", self.spec.tiers)
+        self.assertIn("bench_910c_4gpu", self.spec.tiers)
+        self.assertIn("bench_h100_8gpu", self.spec.tiers)
+        self.assertEqual(self.spec.get_tier("bench_a100_4gpu").track, "benchmark")
 
     def test_static_audit_detects_cheating(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,6 +1,6 @@
 # Benchmark Task Specification: S4 Multi-GPU Long-Context Full SFT (16K / 32K)
 task_id: s4_long_context_sft
-version: "1.0"
+version: "1.2"
 scenario_type: long_context_sft
 complexity_level: L3_long_context
 title: "S4: Multi-GPU Long-Context Full SFT (16K on 2x5090 / 32K on 8xH100)"
@@ -21,6 +21,7 @@ algorithm:
   ignore_index: -100
   master_weight_dtype: fp32
   optimizer_state_dtype: fp32
+  precision_policy: strict_contract
 
 data:
   source_dataset: "THUDM/LongAlign-10k"
@@ -71,11 +72,15 @@ metrics:
     - eval_probe_loss
 
 tiers:
+  # --- Dev Track (local 2x RTX 5090; 4K-16K long-context) ---
   dev_5090_2gpu:
+    track: dev
     hardware_profile: rtx_5090
     num_devices: 2
     model_name_or_path: "Qwen/Qwen3.5-4B"
     max_seq_len: 16384
+    min_seq_len: 4096
+    max_sample_seq_len: 16384
     global_batch_size: 4
     warmup_steps: 4
     timed_steps: 20
@@ -87,11 +92,53 @@ tiers:
     stage_a_timeout_sec: 600
     stage_b_timeout_sec: 1800
 
-  full_8gpu:
+  # --- Benchmark Track (public multi-accelerator reference tiers) ---
+  bench_a100_4gpu:
+    track: benchmark
+    hardware_profile: a100_sxm
+    num_devices: 4
+    model_name_or_path: "Qwen/Qwen3.5-9B"
+    max_seq_len: 16384
+    min_seq_len: 8192
+    max_sample_seq_len: 16384
+    global_batch_size: 8
+    warmup_steps: 4
+    timed_steps: 16
+    total_steps: 20
+    vram_budget_gb: 74.0
+    cpu_cores_budget: 32
+    host_ram_budget_gb: 256.0
+    max_startup_sec: 300.0
+    stage_a_timeout_sec: 900
+    stage_b_timeout_sec: 2400
+
+  bench_910c_4gpu:
+    track: benchmark
+    hardware_profile: npu_910c
+    num_devices: 4
+    model_name_or_path: "Qwen/Qwen3.5-4B"
+    max_seq_len: 16384
+    min_seq_len: 4096
+    max_sample_seq_len: 16384
+    global_batch_size: 8
+    warmup_steps: 4
+    timed_steps: 16
+    total_steps: 20
+    vram_budget_gb: 112.0
+    cpu_cores_budget: 32
+    host_ram_budget_gb: 256.0
+    max_startup_sec: 300.0
+    stage_a_timeout_sec: 900
+    stage_b_timeout_sec: 2400
+
+  bench_h100_8gpu:
+    track: benchmark
     hardware_profile: h100_sxm
     num_devices: 8
     model_name_or_path: "Qwen4-27B"
     max_seq_len: 32768
+    min_seq_len: 8192
+    max_sample_seq_len: 32768
     global_batch_size: 16
     warmup_steps: 4
     timed_steps: 16

@@ -1,6 +1,6 @@
-# LLaMA-Factory AutoResearch Benchmark Specification (v1.1)
+# LLaMA-Factory AutoResearch Benchmark Specification (v1.2)
 
-本规范定义 LLaMA-Factory AutoResearch 训练侧 Benchmark 的统一输入字段、数据集规范、评分指标字段、四大类校验器体系、CPU/内存/显存防作弊资源约束，以及题库分层设计原则。
+本规范定义 LLaMA-Factory AutoResearch 训练侧 Benchmark 的统一输入字段、双轨硬件体系（Dev 实测轨 + Benchmark 公开轨）、Plan A 严格精度契约、数据集长度底线、评分指标字段、四大类校验器体系与 CPU/内存/显存防作弊资源约束。
 
 ---
 
@@ -11,9 +11,9 @@
 | 字段分组 | 关键字段 | 说明与约束 |
 | :--- | :--- | :--- |
 | **题目元信息** | `task_id`、`version`、`scenario_type`、`complexity_level`、`title` | 唯一题号、场景类型（`dense_sft` / `hybrid_dense_sft` / `moe_sft` / `peft_lora` / `long_context_sft` / `dpo`）与架构复杂度标签 |
-| **数据集规格 (`data`)** | `source_dataset`、`split`、`format`、`prompt_template`、`tokenizer_source`、`train_num_samples`、`eval_probe_num_samples`、`min_seq_len`、`max_sample_seq_len` | 常规指令微调（S1/S2.1/S2.2/S3）统一使用 `HuggingFaceH4/ultrachat_200k`（`train_sft`），严格筛选 **`[512, 1536]` tokens** 避免过短序列退化为纯 Launch 延迟测试；S4 长上下文使用 `THUDM/LongAlign-10k`（`4K–16K/32K`）；S5 DPO 使用 `argilla/ultrafeedback-binarized-preferences-cleaned`（`[512, 1536]` 偏好对） |
-| **训练算法与超参 (`algorithm`)** | `method`、`precision`、`master_weight_dtype`、`optimizer_state_dtype`、`optimizer`、`lr`、`weight_decay`、`betas`、`eps`、`lr_scheduler`、`warmup_ratio`、`max_grad_norm`、`seed`、`ignore_index` | 明确采用 **BF16 混合精度（BF16 主计算 + FP32 敏感算子归约：RMSNorm / RoPE / Softmax / CE / MoE Router / DeltaNet 递推 + 默认 FP32 Master/AdamW 状态防小 lr 更新下溢）**，显存受限档位允许通过全部精度门禁的等效低精度优化器状态 |
-| **硬件档位与资源限额 (`tiers.<tier>`)** | `hardware_profile`、`num_devices`、`model_name_or_path`、`max_seq_len`、`global_batch_size`、`warmup_steps`、`timed_steps`、`total_steps`、`vram_budget_gb`、`cpu_cores_budget`、`host_ram_budget_gb`、`max_startup_sec`、`stage_a_timeout_sec`、`stage_b_timeout_sec` | 明确 GPU 型号卡数、显存/CPU/主机内存硬限额；防死锁超时保护宽松设定为 **Stage A `600s`（大 MoE/8 卡 `900s`）、Stage B `1800s`（大 MoE/8 卡 `2400s`）**，给足 `torch.compile`/Triton 编译与重基线空间 |
+| **数据集规格 (`data`)** | `source_dataset`、`split`、`format`、`prompt_template`、`tokenizer_source`、`train_num_samples`、`eval_probe_num_samples`、`min_seq_len`、`max_sample_seq_len` | 常规指令微调（S1/S1-Dense/S2.1/S2.2/S3）统一使用 `HuggingFaceH4/ultrachat_200k`（`train_sft`），长度底线 **`[512, 2048]` tokens**（8 卡档可扩展至 `4096`），杜绝过短玩具序列；S4 长上下文使用 `THUDM/LongAlign-10k`（`4K–16K` / `8K–16K` / `8K–32K`）；S5 DPO 使用 `argilla/ultrafeedback-binarized-preferences-cleaned`（`[512, 2048]` 偏好对） |
+| **训练算法与精度契约 (`algorithm`)** | `method`、`precision`、`master_weight_dtype`、`optimizer_state_dtype`、`precision_policy`、`optimizer`、`lr`、`weight_decay`、`betas`、`eps`、`lr_scheduler`、`warmup_ratio`、`max_grad_norm`、`seed`、`ignore_index` | **Plan A 严格精度契约 (`precision_policy: strict_contract`)**：全局默认 **BF16 混合精度（BF16 主计算 + FP32 敏感算子：RMSNorm / RoPE / Softmax / CE / MoE Router / DeltaNet 递推）+ 严格 FP32 Master Weight 与 FP32 AdamW 状态**；每个档位可显式覆写并锁定该档位的状态精度（如双卡 5090 下的 7B/15B 大 MoE 显式锁定 `bf16` 状态），**严禁 Agent 自行降精度换吞吐** |
+| **双轨硬件档位与资源限额 (`tiers.<tier>`)** | `track` (`dev`/`benchmark`)、`hardware_profile`、`num_devices`、`model_name_or_path`、`max_seq_len`、`min_seq_len`、`max_sample_seq_len`、`master_weight_dtype`、`optimizer_state_dtype`、`global_batch_size`、`warmup_steps`、`timed_steps`、`total_steps`、`vram_budget_gb`、`cpu_cores_budget`、`host_ram_budget_gb`、`max_startup_sec`、`stage_a_timeout_sec`、`stage_b_timeout_sec` | 支持单题多档位覆写模型、序列长度与状态精度；防死锁超时保护宽松设定为 **Stage A `600s`（大 MoE/Benchmark 档 `900s`）、Stage B `1800s`（大 MoE/Benchmark 档 `2400s–3000s`）** |
 | **验收容差 (`gates`)** | `stage_a.{steps, loss_abs_tol, loss_rel_tol, delta_w_cos_min, delta_w_norm_ratio_min/max, probe_layer_indices, probe_weight_suffixes}`、`stage_b.{eval_probe_abs_tol, eval_probe_rel_tol, train_loss_tail_rel_tol, require_exact_sample_coverage, min_outer_wall_clock_ratio}` | 定义 Stage A 单步对齐与 Stage B 全量盲测的精确阈值 |
 
 ---
@@ -84,20 +84,20 @@ Frozen Judge 每次评测输出结构化 `judge_report.json`（及 Harbor 兼容
   - `L3_dpo`：多卡双模型偏好对齐 DPO（`s5_dpo_alignment` — 策略 + 冻结参考模型，`argilla/ultrafeedback-binarized-preferences-cleaned`）
   - `L3_moe_64e`：多卡中规模稀疏 MoE + 辅助损失路由（`s2_1_olmoe_sft` — OLMoE-1B-7B，64 专家 Top-8，3,219 权重张量）
   - `L4_moe_160e`：多卡大规模细粒度稀疏 MoE + 共享专家 + 门控 GQA + 偏置路由（`s2_2_minicpm5_moe_sft` — MiniCPM5-15B-A2.5B，160 专家 Top-16，13,269 权重张量）
-- **维度二：同题目的硬件规模档位（`tiers`）**
-  - `dev_5090_2gpu`：双卡 RTX 5090（16–24 CPU 核 / 64–192 GB 主机内存）低成本开发与公开评测档；
-  - `full_8gpu`：8 卡 H100 SXM（64 CPU 核 / 512 GB 主机内存）旗舰集群扩展档。
+- **维度二：双轨硬件规模档位（`tiers` + `track`）**
+  - **Dev 实测轨 (`track: dev`)**：`dev_5090_1gpu` / `dev_5090_2gpu`（本地 1–2× RTX 5090，贴合 32–64 GB VRAM，用于真实跑通 Stage 1 冻结与 Stage 2 Pipeline 闭环验证）；
+  - **Benchmark 公开轨 (`track: benchmark`)**：按真实工业训练需求设定标准多卡集群，包括 `bench_a100_4gpu`（4× A100 SXM 320 GB）、`bench_910c_4gpu`（4× 昇腾 910C）与 `bench_h100_8gpu`（8× H100 SXM 640 GB），全线严格执行 **FP32 Master Weight + FP32 AdamW** 精度契约（专门考 FP8/QLoRA 的题除外）。
 
 ---
 
-## 5. 完整五类六题基准与资源限额总览
+## 5. 现有基础题库双轨总览（将持续扩展至 12 题完整矩阵）
 
-| 题号 | 模型 | 数据集与长度范围 | 复杂度 | 档位 | 显存 / CPU / 内存 | 超时 (A / B) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `s1_qwen35_4b_sft` (S1) | `Qwen/Qwen3.5-4B` (4.21B) | `ultrachat_200k` (`512~1536`, 512/64) | `L2_hybrid_dense` | `dev_5090_2gpu` | 29.0G / 16核 / 64G | 600s / 1800s |
-| `s2_1_olmoe_sft` (S2.1) | `allenai/OLMoE-1B-7B-0924` (6.92B, 64E) | `ultrachat_200k` (`512~1536`, 512/64) | `L3_moe_64e` | `dev_5090_2gpu` | 30.5G / 16核 / 96G | 600s / 1800s |
-| `s2_2_minicpm5_moe_sft` (S2.2) | `openbmb/MiniCPM5-15B-A2.5B` (15.0B, 160E) | `ultrachat_200k` (`512~1536`, 512/64) | `L4_moe_160e` | `dev_5090_2gpu` | 30.5G / 24核 / 192G | 900s / 2400s |
-| `s3_peft_lora_sft` (S3) | `Qwen/Qwen3.5-9B` / `GLM5.3f` (LoRA r=16) | `ultrachat_200k` (`512~1536`, 512/64) | `L2_peft_lora` | `dev_5090_2gpu` | 29.0G / 16核 / 64G | 600s / 1800s |
-| `s4_long_context_sft` (S4) | `Qwen/Qwen3.5-4B` (16K) / `Qwen4-27B` (32K) | `LongAlign-10k` (`4K~16K/32K`, 128/16) | `L3_long_context` | `dev_5090_2gpu` | 30.0G / 16核 / 96G | 600s / 1800s |
-| `s5_dpo_alignment` (S5) | `Qwen/Qwen3.5-4B` / `GLM5.3f` (DPO β=0.1) | `ultrafeedback` (`512~1536`, 512/64对) | `L3_dpo` | `dev_5090_2gpu` | 30.0G / 16核 / 96G | 600s / 1800s |
-| 全套 8 卡扩展档 | `Qwen4-27B` / `DeepSeekV4f` / `MiniCPM5` / `GLM5.3f` | 同源冻结切片 | 同上 | `full_8gpu` | 74.0G / 64核 / 512G | 900s / 2400s |
+| 题号 | 复杂度 | Dev 实测轨 (`dev_5090_*`) | Benchmark 公开轨 (`bench_*`) | 数据集与长度底线 | 精度契约 (Plan A) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `s1_dense_sft` | `L1_dense` | 1×5090 `Qwen2.5-0.5B` / 2×5090 `Qwen3-4B` | 4×A100 `Qwen3-8B` / 4×910C `Qwen3-8B` / 8×H100 `Qwen4-8B` | `ultrachat_200k` (`512~2048` / `4096`) | 全档严格 FP32 Master/AdamW |
+| `s1_qwen35_4b_sft` (S1) | `L2_hybrid_dense` | 2×5090 `Qwen3.5-4B` (29G/16核/64G) | 4×A100 `Qwen3.5-9B` / 8×H100 `Qwen4-27B` | `ultrachat_200k` (`512~2048` / `4096`) | 全档严格 FP32 Master/AdamW |
+| `s2_1_olmoe_sft` (S2.1) | `L3_moe_64e` | 2×5090 `OLMoE-1B-7B` (30.5G/16核/96G) | 4×A100 `OLMoE-1B-7B` / 8×H100 `DeepSeekV4f` | `ultrachat_200k` (`512~2048` / `4096`) | Dev 锁定 BF16 状态；Bench 严格 FP32 |
+| `s2_2_minicpm5_moe_sft` (S2.2) | `L4_moe_160e` | 2×5090 `MiniCPM5-15B-A2.5B` (30.5G/24核/220G) | 4×A100 / 8×H100 `MiniCPM5-15B-A2.5B` | `ultrachat_200k` (`512~2048` / `4096`) | Dev 锁定 BF16 状态；Bench 严格 FP32 |
+| `s3_peft_lora_sft` (S3) | `L2_peft_lora` | 2×5090 `Qwen3.5-9B` (29G/16核/64G) | 4×A100 `GLM5.3f` / 4×910C `Qwen3.5-9B` / 8×H100 `GLM5.3f` | `ultrachat_200k` (`512~2048` / `4096`) | 全档严格 FP32 LoRA 状态 |
+| `s4_long_context_sft` (S4) | `L3_long_context` | 2×5090 `Qwen3.5-4B` (`4K~16K`) | 4×A100 `Qwen3.5-9B` (`8K~16K`) / 4×910C (`4K~16K`) / 8×H100 `Qwen4-27B` (`8K~32K`) | `LongAlign-10k` (`4K~32K`, 128/16) | 全档严格 FP32 Master/AdamW |
+| `s5_dpo_alignment` (S5) | `L3_dpo` | 2×5090 `Qwen3.5-4B` (30G/16核/96G) | 4×A100 `Qwen3.5-9B` / 8×H100 `GLM5.3f` | `ultrafeedback` (`512~2048` / `4096`) | 全档严格 FP32 Master/AdamW |

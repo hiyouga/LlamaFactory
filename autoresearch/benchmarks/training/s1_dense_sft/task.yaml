@@ -1,6 +1,6 @@
 # Benchmark Task Specification: S1 Dense Full SFT
 task_id: s1_dense_sft
-version: "1.1"
+version: "1.2"
 scenario_type: dense_sft
 complexity_level: L1_dense
 title: "Single-Node Dense Full SFT"
@@ -21,6 +21,7 @@ algorithm:
   ignore_index: -100
   master_weight_dtype: fp32
   optimizer_state_dtype: fp32
+  precision_policy: strict_contract
 
 data:
   source_dataset: "HuggingFaceH4/ultrachat_200k"
@@ -31,7 +32,7 @@ data:
   train_num_samples: 512
   eval_probe_num_samples: 64
   min_seq_len: 512
-  max_sample_seq_len: 1536
+  max_sample_seq_len: 2048
   # Effective token budget per optimizer step allows fair comparison with Sequence Packing
   pack_token_tolerance_ratio: 0.08
 
@@ -71,7 +72,9 @@ metrics:
     - eval_probe_loss
 
 tiers:
+  # --- Dev Track (local RTX 5090 development & pipeline validation) ---
   dev_5090_1gpu:
+    track: dev
     hardware_profile: rtx_5090
     num_devices: 1
     model_name_or_path: "Qwen/Qwen2.5-0.5B"
@@ -88,10 +91,11 @@ tiers:
     stage_b_timeout_sec: 1800
 
   dev_5090_2gpu:
+    track: dev
     hardware_profile: rtx_5090
     num_devices: 2
-    model_name_or_path: "Qwen/Qwen2.5-3B"
-    max_seq_len: 4096
+    model_name_or_path: "Qwen/Qwen3-4B"
+    max_seq_len: 2048
     global_batch_size: 8
     warmup_steps: 5
     timed_steps: 35
@@ -103,11 +107,48 @@ tiers:
     stage_a_timeout_sec: 600
     stage_b_timeout_sec: 1800
 
-  full_8gpu:
+  # --- Benchmark Track (public multi-accelerator reference tiers) ---
+  bench_a100_4gpu:
+    track: benchmark
+    hardware_profile: a100_sxm
+    num_devices: 4
+    model_name_or_path: "Qwen/Qwen3-8B"
+    max_seq_len: 2048
+    global_batch_size: 16
+    warmup_steps: 4
+    timed_steps: 36
+    total_steps: 40
+    vram_budget_gb: 74.0
+    cpu_cores_budget: 32
+    host_ram_budget_gb: 256.0
+    max_startup_sec: 300.0
+    stage_a_timeout_sec: 900
+    stage_b_timeout_sec: 2400
+
+  bench_910c_4gpu:
+    track: benchmark
+    hardware_profile: npu_910c
+    num_devices: 4
+    model_name_or_path: "Qwen/Qwen3-8B"
+    max_seq_len: 2048
+    global_batch_size: 16
+    warmup_steps: 4
+    timed_steps: 36
+    total_steps: 40
+    vram_budget_gb: 112.0
+    cpu_cores_budget: 32
+    host_ram_budget_gb: 256.0
+    max_startup_sec: 300.0
+    stage_a_timeout_sec: 900
+    stage_b_timeout_sec: 2400
+
+  bench_h100_8gpu:
+    track: benchmark
     hardware_profile: h100_sxm
     num_devices: 8
     model_name_or_path: "Qwen4-8B"
     max_seq_len: 4096
+    max_sample_seq_len: 4096
     global_batch_size: 32
     warmup_steps: 8
     timed_steps: 50

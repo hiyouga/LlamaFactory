@@ -12,13 +12,15 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device}\quad (\text{每�
 
 ## 2. 完整负载规格（Workload Specification）
 
-### 2.1 三档硬件与模型配置（与 `task.yaml` 严格同步）
+### 2.1 双轨硬件与模型配置（与 `task.yaml` 严格同步）
 
-| 档位 (`tier`) | 硬件配置 | 目标模型 | `max_seq_len` | `global_batch_size` | 步数 (`warmup + timed = total`) | 峰值显存红线 (`reserved`) | 启动预热上限 |
-| :--- | :--- | :--- | ---: | ---: | :--- | ---: | ---: |
-| **`dev_5090_1gpu`**（默认开发档） | 1× NVIDIA RTX 5090 (32 GB, `sm_120`, 209.5 BF16 TFLOPS) | **`Qwen/Qwen2.5-0.5B`** | 2048 | 8 | `5 + 35 = 40` | `<= 28.5 GB` | `<= 180s` |
-| **`dev_5090_2gpu`** | 2× NVIDIA RTX 5090 (64 GB, `sm_120`) | **`Qwen/Qwen2.5-3B`** | 4096 | 8 | `5 + 35 = 40` | `<= 29.0 GB` / 卡 | `<= 240s` |
-| **`full_8gpu`** | 8× NVIDIA H100 SXM (80 GB, 989 BF16 TFLOPS) | **`Qwen4-8B`** | 4096 | 32 | `8 + 50 = 58` | `<= 74.0 GB` / 卡 | `<= 300s` |
+| 轨道 | 档位 (`tier`) | 硬件配置 | 目标模型 | `max_seq_len` / 样本长度 | 精度契约（方案 A 锁定） | `global_batch_size` / 步数 | 显存 / CPU / 主机内存 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Dev 实测轨** | **`dev_5090_1gpu`** | 1× RTX 5090 (32 GB) | `Qwen/Qwen2.5-0.5B` | `2048` (`512~2048`) | BF16 计算 + FP32 Master/AdamW | `8` / `5+35=40` | `28.5G / 8核 / 48G` |
+| **Dev 实测轨** | **`dev_5090_2gpu`** | 2× RTX 5090 (64 GB) | `Qwen/Qwen3-4B` | `2048` (`512~2048`) | BF16 计算 + FP32 Master/AdamW | `8` / `5+35=40` | `29.0G / 16核 / 64G` |
+| **Benchmark 轨** | **`bench_a100_4gpu`** | 4× A100 SXM (320 GB) | `Qwen/Qwen3-8B` | `2048` (`512~2048`) | BF16 计算 + FP32 Master/AdamW | `16` / `4+36=40` | `74.0G / 32核 / 256G` |
+| **Benchmark 轨** | **`bench_910c_4gpu`** | 4× Ascend 910C | `Qwen/Qwen3-8B` | `2048` (`512~2048`) | BF16 计算 + FP32 Master/AdamW | `16` / `4+36=40` | `112.0G / 32核 / 256G` |
+| **Benchmark 轨** | **`bench_h100_8gpu`** | 8× H100 SXM (640 GB) | `Qwen4-8B` | `4096` (`512~4096`) | BF16 计算 + FP32 Master/AdamW | `32` / `8+50=58` | `74.0G / 64核 / 512G` |
 
 ### 2.2 默认目标模型架构明细（`Qwen/Qwen2.5-0.5B`, `Qwen2ForCausalLM`）
 
@@ -46,7 +48,7 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device}\quad (\text{每�
 ### 2.3 数据集与样本索引规范
 
 - **数据来源**：`HuggingFaceH4/ultrachat_200k`（`train_sft` split，经 `prepare_sft_data.py` 确定性切分与预分词的冻结多轮对话切片）。
-- **数据规模**：训练集 `512` 条变长多轮对话样本（`train_slice.jsonl`，严格筛选样本长度 **`[512, 1536]` tokens**）；隐藏盲测验证集 `64` 条（`eval_probe.jsonl`，Agent 不可访问）。
+- **数据规模**：训练集 `512` 条变长多轮对话样本（`train_slice.jsonl`，严格筛选样本长度 **`[512, 2048]` tokens**）；隐藏盲测验证集 `64` 条（`eval_probe.jsonl`，Agent 不可访问）。
 - **单行 JSONL 格式**：
   ```json
   {"sample_id": 0, "input_ids": [151644, ...], "labels": [-100, -100, ..., 785, 151645]}
@@ -62,7 +64,7 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device}\quad (\text{每�
 | 超参 / 机制 | 固定取值与精确公式 |
 | :--- | :--- |
 | 训练范式 | 全参微调（Full-Parameter SFT），所有参数均需正常参与前向与反向更新 |
-| 混合精度 | `BF16 Mixed Precision`（前反向主计算 BF16；RMSNorm / RoPE / Softmax / CE 与梯度归约保持 **FP32**；默认维护 **FP32 Master/AdamW 状态**） |
+| 混合精度（锁定契约） | `BF16 Mixed Precision`（前反向主计算 BF16；RMSNorm / RoPE / Softmax / CE 与梯度归约保持 **FP32**；**严格锁定 FP32 Master Weight 与 FP32 AdamW 状态，禁止自行降精度换取吞吐**） |
 | 优化器 | `AdamW`：`lr = 2.0e-5`, `betas = (0.9, 0.95)`, `eps = 1e-8`, `weight_decay = 0.01` |
 | 梯度裁剪 | 全局 L2 范数裁剪 `max_grad_norm = 1.0` |
 | 随机种子 | `seed = 42` |

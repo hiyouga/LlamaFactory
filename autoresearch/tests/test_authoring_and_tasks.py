@@ -52,21 +52,39 @@ class TestAuthoringAndNewTasks(unittest.TestCase):
 
         s2_2 = load_task_spec(S2_2_MOE_TASK)
         t2_2 = s2_2.get_tier("dev_5090_2gpu")
+        t2_2_a100 = s2_2.get_tier("bench_a100_4gpu")
         self.assertEqual(s2_2.scenario_type, "moe_sft")
         self.assertEqual(s2_2.complexity_level, "L4_moe_160e")
         self.assertEqual(t2_2.model_name_or_path, "openbmb/MiniCPM5-15B-A2.5B")
+        self.assertEqual(t2_2.track, "dev")
+        self.assertEqual(t2_2_a100.track, "benchmark")
         self.assertEqual(t2_2.cpu_cores_budget, 24)
-        self.assertEqual(t2_2.host_ram_budget_gb, 192.0)
+        self.assertEqual(t2_2.host_ram_budget_gb, 220.0)
         self.assertEqual(s2_2.data.source_dataset, "HuggingFaceH4/ultrachat_200k")
         self.assertEqual(s2_2.data.prompt_template, "ultrachat_messages_v1")
         self.assertEqual(s2_2.data.min_seq_len, 512)
-        self.assertEqual(s2_2.data.max_sample_seq_len, 1536)
+        self.assertEqual(s2_2.data.max_sample_seq_len, 2048)
+        # Plan A dual-track precision contract: dev_5090_2gpu locks bf16 states, benchmark tiers strictly lock fp32
+        self.assertEqual(s2_2.algorithm.precision_policy, "strict_contract")
         self.assertEqual(s2_2.algorithm.master_weight_dtype, "fp32")
         self.assertEqual(s2_2.algorithm.optimizer_state_dtype, "fp32")
+        self.assertEqual(t2_2.master_weight_dtype, "bf16")
+        self.assertEqual(t2_2.optimizer_state_dtype, "bf16")
+        self.assertEqual(t2_2_a100.master_weight_dtype, "fp32")
+        self.assertEqual(t2_2_a100.optimizer_state_dtype, "fp32")
+        self.assertEqual(t2_1.master_weight_dtype, "bf16")
+        self.assertEqual(s2_1.get_tier("bench_a100_4gpu").master_weight_dtype, "fp32")
+        # S1 length floor is [512, 2048] and strictly FP32 master/optimizer states on all tracks
+        self.assertEqual(s1.data.min_seq_len, 512)
+        self.assertEqual(s1.data.max_sample_seq_len, 2048)
+        self.assertEqual(t1.master_weight_dtype, "fp32")
+        self.assertEqual(t1.optimizer_state_dtype, "fp32")
+        self.assertEqual(t1.track, "dev")
+        self.assertGreaterEqual(len(s1.list_tiers("benchmark")), 2)
         self.assertEqual(t1.stage_a_timeout_sec, 600)
         self.assertEqual(t1.stage_b_timeout_sec, 1800)
         self.assertEqual(t2_2.stage_a_timeout_sec, 900)
-        self.assertEqual(t2_2.stage_b_timeout_sec, 2400)
+        self.assertEqual(t2_2.stage_b_timeout_sec, 3000)
 
         # Skill routing selects Research-Boost SKILL.md + scenario-specific references + executable scripts
         s1_paths = select_skill_paths(s1, t1, SKILLS_ROOT)
@@ -123,6 +141,20 @@ class TestAuthoringAndNewTasks(unittest.TestCase):
         }
         active = estimate_active_params(6_919_161_856, moe_cfg)
         self.assertEqual(active, 1_282_017_280)
+
+        # MiniCPM5-15B-A2.5B: 15.0B total, 28 layers (1 dense + 27 MoE), 160 experts top-16, moe_inter=512
+        mc5_cfg = {
+            "num_hidden_layers": 28,
+            "first_k_dense_replace": 1,
+            "hidden_size": 2048,
+            "intermediate_size": 8192,
+            "moe_intermediate_size": 512,
+            "n_routed_experts": 160,
+            "num_experts_per_tok": 16,
+        }
+        mc5_active = estimate_active_params(15_002_560_960, mc5_cfg)
+        self.assertGreater(mc5_active, 2_500_000_000)
+        self.assertLess(mc5_active, 2_900_000_000)
 
         # Dense model returns total_params unchanged
         dense_cfg = {"num_hidden_layers": 32, "hidden_size": 2560, "intermediate_size": 9216}
@@ -192,8 +224,13 @@ class TestAuthoringAndNewTasks(unittest.TestCase):
         # S4 Long-Context (strictly hint-free: must NOT prescribe CP / Ring / Ulysses in PROBLEM.md!)
         s4 = load_task_spec(S4_LONG_TASK)
         t4 = s4.get_tier("dev_5090_2gpu")
+        t4_a100 = s4.get_tier("bench_a100_4gpu")
+        t4_910c = s4.get_tier("bench_910c_4gpu")
         self.assertEqual(s4.scenario_type, "long_context_sft")
         self.assertEqual(t4.max_seq_len, 16384)
+        self.assertEqual(t4.min_seq_len, 4096)
+        self.assertEqual(t4_a100.min_seq_len, 8192)
+        self.assertEqual(t4_910c.hardware_profile, "npu_910c")
         self.assertEqual(s4.data.source_dataset, "THUDM/LongAlign-10k")
         self.assertIn("long_context.md", [p.name for p in select_skill_paths(s4, t4, SKILLS_ROOT)])
         s4_prob = (S4_LONG_TASK.parent / "PROBLEM.md").read_text(encoding="utf-8").lower()
@@ -206,6 +243,8 @@ class TestAuthoringAndNewTasks(unittest.TestCase):
         self.assertEqual(s5.scenario_type, "dpo")
         self.assertEqual(s5.algorithm.dpo_beta, 0.1)
         self.assertEqual(s5.data.format, "preference_pairs_dpo")
+        self.assertEqual(s5.data.min_seq_len, 512)
+        self.assertEqual(s5.data.max_sample_seq_len, 2048)
         self.assertIn("dpo.md", [p.name for p in select_skill_paths(s5, t5, SKILLS_ROOT)])
 
         ok_d, errs_d = run_scenario_validator(
@@ -262,6 +301,9 @@ class TestAuthoringAndNewTasks(unittest.TestCase):
             self.assertEqual(toml_cfg["environment"]["cpus"], 16)
             self.assertEqual(toml_cfg["environment"]["memory_mb"], 65536)
             self.assertEqual(toml_cfg["metadata"]["model_name"], "Qwen/Qwen3.5-4B")
+            self.assertEqual(toml_cfg["metadata"]["track"], "dev")
+            self.assertEqual(toml_cfg["metadata"]["precision_policy"], "strict_contract")
+            self.assertEqual(toml_cfg["metadata"]["master_weight_dtype"], "fp32")
             self.assertEqual(toml_cfg["metadata"]["oracle_source"], "trivial_pure_pytorch_v0")
 
 

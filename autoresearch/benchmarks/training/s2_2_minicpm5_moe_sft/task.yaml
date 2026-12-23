@@ -1,6 +1,6 @@
 # Benchmark Task Specification: S2.2 Fine-Grained Sparse MoE Distributed SFT (MiniCPM5-15B-A2.5B)
 task_id: s2_2_minicpm5_moe_sft
-version: "1.0"
+version: "1.2"
 scenario_type: moe_sft
 complexity_level: L4_moe_160e
 title: "S2.2: Fine-Grained Sparse MoE Distributed SFT (MiniCPM5-15B-A2.5B, 160 Experts Top-16 + Shared Expert)"
@@ -21,6 +21,7 @@ algorithm:
   ignore_index: -100
   master_weight_dtype: fp32
   optimizer_state_dtype: fp32
+  precision_policy: strict_contract
 
 data:
   source_dataset: "HuggingFaceH4/ultrachat_200k"
@@ -31,7 +32,7 @@ data:
   train_num_samples: 512
   eval_probe_num_samples: 64
   min_seq_len: 512
-  max_sample_seq_len: 1536
+  max_sample_seq_len: 2048
   pack_token_tolerance_ratio: 0.08
 
 gates:
@@ -74,27 +75,51 @@ metrics:
     - eval_probe_loss
 
 tiers:
+  # --- Dev Track (local 2x RTX 5090; explicitly locked BF16 states for 15B MoE in 64 GB VRAM + 220 GB RAM) ---
   dev_5090_2gpu:
+    track: dev
     hardware_profile: rtx_5090
     num_devices: 2
     model_name_or_path: "openbmb/MiniCPM5-15B-A2.5B"
     max_seq_len: 2048
     global_batch_size: 8
+    warmup_steps: 3
+    timed_steps: 21
+    total_steps: 24
+    vram_budget_gb: 30.5
+    cpu_cores_budget: 24
+    host_ram_budget_gb: 220.0
+    max_startup_sec: 360.0
+    stage_a_timeout_sec: 900
+    stage_b_timeout_sec: 3000
+    master_weight_dtype: bf16
+    optimizer_state_dtype: bf16
+
+  # --- Benchmark Track (strict FP32 master + FP32 AdamW states across 4xA100 / 8xH100) ---
+  bench_a100_4gpu:
+    track: benchmark
+    hardware_profile: a100_sxm
+    num_devices: 4
+    model_name_or_path: "openbmb/MiniCPM5-15B-A2.5B"
+    max_seq_len: 2048
+    global_batch_size: 16
     warmup_steps: 4
     timed_steps: 36
     total_steps: 40
-    vram_budget_gb: 30.5
-    cpu_cores_budget: 24
-    host_ram_budget_gb: 192.0
-    max_startup_sec: 300.0
+    vram_budget_gb: 74.0
+    cpu_cores_budget: 32
+    host_ram_budget_gb: 256.0
+    max_startup_sec: 360.0
     stage_a_timeout_sec: 900
     stage_b_timeout_sec: 2400
 
-  full_8gpu:
+  bench_h100_8gpu:
+    track: benchmark
     hardware_profile: h100_sxm
     num_devices: 8
     model_name_or_path: "openbmb/MiniCPM5-15B-A2.5B"
     max_seq_len: 4096
+    max_sample_seq_len: 4096
     global_batch_size: 32
     warmup_steps: 6
     timed_steps: 34

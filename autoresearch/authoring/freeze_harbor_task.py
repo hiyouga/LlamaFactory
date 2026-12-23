@@ -49,9 +49,11 @@ def estimate_active_params(
         )
     if routed_expert_params <= 0:
         n_layers = int(text_cfg.get("num_hidden_layers", 0))
+        n_dense = int(text_cfg.get("first_k_dense_replace", 0))
+        n_moe_layers = max(1, n_layers - n_dense)
         hidden = int(text_cfg.get("hidden_size", 0))
         moe_inter = int(text_cfg.get("moe_intermediate_size") or text_cfg.get("intermediate_size", 0))
-        routed_expert_params = min(total_params, n_layers * num_experts * 3 * hidden * moe_inter)
+        routed_expert_params = min(total_params, n_moe_layers * num_experts * 3 * hidden * moe_inter)
 
     non_routed = max(0, total_params - routed_expert_params)
     active_experts = int(round(routed_expert_params * (float(top_k) / float(num_experts))))
@@ -105,7 +107,15 @@ def assemble_harbor_bundle(
         shutil.copytree(golden_dir, hidden_golden_dst)
 
     # 4. Write task.toml
-    gpu_types = '["RTX_5090", "H100", "A100"]' if "5090" in tier.hardware_profile else '["H100", "H200", "B200"]'
+    hw_low = tier.hardware_profile.lower()
+    if "5090" in hw_low:
+        gpu_types = '["RTX_5090", "H100", "A100"]'
+    elif "a100" in hw_low:
+        gpu_types = '["A100", "H100", "H200"]'
+    elif "910" in hw_low or "npu" in hw_low:
+        gpu_types = '["ASCEND_910C"]'
+    else:
+        gpu_types = '["H100", "H200", "B200"]'
     task_toml = (
         f'version = "1.0"\n\n'
         f'[metadata]\n'
@@ -114,14 +124,19 @@ def assemble_harbor_bundle(
         f'category = "ml-systems"\n'
         f'task_id = "{spec.task_id}"\n'
         f'tier = "{tier.name}"\n'
+        f'track = "{tier.track}"\n'
         f'scenario_type = "{spec.scenario_type}"\n'
         f'model_name = "{tier.model_name_or_path}"\n'
         f'dataset_name = "{spec.data.source_dataset}"\n'
         f'algorithm = "{spec.algorithm.method}"\n'
-        f'precision = "{spec.algorithm.precision}"\n'
+        f'precision = "{tier.precision}"\n'
+        f'master_weight_dtype = "{tier.master_weight_dtype}"\n'
+        f'optimizer_state_dtype = "{tier.optimizer_state_dtype}"\n'
+        f'precision_policy = "{tier.precision_policy}"\n'
         f'learning_rate = {spec.algorithm.lr}\n'
         f'global_batch_size = {tier.global_batch_size}\n'
         f'max_seq_len = {tier.max_seq_len}\n'
+        f'min_seq_len = {tier.min_seq_len}\n'
         f'total_steps = {tier.total_steps}\n'
         f'warmup_steps = {tier.warmup_steps}\n'
         f'vram_budget_gb = {tier.vram_budget_gb}\n'

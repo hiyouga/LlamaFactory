@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing as mp
 import os
 import random
 import re
@@ -269,7 +270,7 @@ def evaluate_math_checkpoint(
                 (gpu_id, str(model_dir), shards[gpu_id], batch_size, max_new_tokens, precision)
                 for gpu_id in range(workers)
             ]
-            with ProcessPoolExecutor(max_workers=workers) as ex:
+            with ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn")) as ex:
                 shard_outs = list(ex.map(_hf_worker_generate, worker_args))
             generations = [""] * len(prompts)
             for gpu_id, outs in enumerate(shard_outs):

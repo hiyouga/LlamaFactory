@@ -131,9 +131,10 @@ class AlgorithmSpec:
     max_grad_norm: float
     seed: int
     ignore_index: int = -100
-    # Mixed-precision boundary (BF16 compute + FP32 sensitive ops/states)
+    # Mixed-precision boundary (Plan A: strict locked contract per tier — no silent precision downgrade)
     master_weight_dtype: str = "fp32"
     optimizer_state_dtype: str = "fp32"
+    precision_policy: str = "strict_contract"
     # Optional S3 PEFT LoRA hyperparameters
     lora_rank: int | None = None
     lora_alpha: float | None = None
@@ -213,10 +214,20 @@ class TierSpec:
     total_steps: int
     vram_budget_gb: float
     max_startup_sec: float
-    stage_a_timeout_sec: int = 180
-    stage_b_timeout_sec: int = 600
+    stage_a_timeout_sec: int = 600
+    stage_b_timeout_sec: int = 1800
     cpu_cores_budget: int = 16
     host_ram_budget_gb: float = 128.0
+    # Dual-track classification: "dev" (local 2x5090 validation) | "benchmark" (public standard clusters)
+    track: str = "dev"
+    # Resolved per-tier precision contract (inherits from spec.algorithm unless overridden per tier)
+    precision: str = "bf16"
+    master_weight_dtype: str = "fp32"
+    optimizer_state_dtype: str = "fp32"
+    precision_policy: str = "strict_contract"
+    # Resolved per-tier sample sequence length bounds (inherits from spec.data unless overridden per tier)
+    min_seq_len: int = 512
+    max_sample_seq_len: int | None = None
 
 
 @dataclass(frozen=True)
@@ -240,6 +251,12 @@ class TaskSpec:
             raise KeyError(f"Unknown tier '{tier_name}' for task '{self.task_id}'. Available: {available}")
         return self.tiers[tier_name]
 
+    def list_tiers(self, track: str | None = None) -> list[TierSpec]:
+        items = list(self.tiers.values())
+        if track is not None:
+            items = [t for t in items if t.track == track]
+        return items
+
 
 def load_task_spec(path: str | Path) -> TaskSpec:
     p = Path(path).resolve()
@@ -262,6 +279,7 @@ def load_task_spec(path: str | Path) -> TaskSpec:
         ignore_index=int(alg_raw.get("ignore_index", -100)),
         master_weight_dtype=str(alg_raw.get("master_weight_dtype", "fp32")),
         optimizer_state_dtype=str(alg_raw.get("optimizer_state_dtype", "fp32")),
+        precision_policy=str(alg_raw.get("precision_policy", "strict_contract")),
         lora_rank=int(alg_raw["lora_rank"]) if alg_raw.get("lora_rank") is not None else None,
         lora_alpha=float(alg_raw["lora_alpha"]) if alg_raw.get("lora_alpha") is not None else None,
         lora_dropout=float(alg_raw.get("lora_dropout", 0.0)),
@@ -335,22 +353,50 @@ def load_task_spec(path: str | Path) -> TaskSpec:
             raise ValueError(
                 f"Tier '{t_name}': warmup_steps({warmup}) + timed_steps({timed}) != total_steps({total})"
             )
+        default_track = "dev" if t_name.startswith("dev_") else "benchmark"
+        track = str(t_raw.get("track", default_track))
+        if track not in ("dev", "benchmark"):
+            raise ValueError(f"Tier '{t_name}': invalid track '{track}', expected 'dev' or 'benchmark'")
+        t_max_seq = int(t_raw["max_seq_len"])
+        t_min_seq = int(t_raw.get("min_seq_len", data.min_seq_len))
+        t_max_sample = (
+            int(t_raw["max_sample_seq_len"])
+            if "max_sample_seq_len" in t_raw and t_raw["max_sample_seq_len"] is not None
+            else (
+                min(data.max_sample_seq_len, t_max_seq)
+                if data.max_sample_seq_len is not None
+                else None
+            )
+        )
+        if t_min_seq > t_max_seq:
+            raise ValueError(f"Tier '{t_name}': min_seq_len({t_min_seq}) > max_seq_len({t_max_seq})")
+        if t_max_sample is not None and t_min_seq > t_max_sample:
+            raise ValueError(
+                f"Tier '{t_name}': min_seq_len({t_min_seq}) > max_sample_seq_len({t_max_sample})"
+            )
         tiers[t_name] = TierSpec(
             name=t_name,
             hardware_profile=str(t_raw["hardware_profile"]),
             num_devices=int(t_raw["num_devices"]),
             model_name_or_path=str(t_raw["model_name_or_path"]),
-            max_seq_len=int(t_raw["max_seq_len"]),
+            max_seq_len=t_max_seq,
             global_batch_size=int(t_raw["global_batch_size"]),
             warmup_steps=warmup,
             timed_steps=timed,
             total_steps=total,
             vram_budget_gb=float(t_raw["vram_budget_gb"]),
             max_startup_sec=float(t_raw["max_startup_sec"]),
-            stage_a_timeout_sec=int(t_raw.get("stage_a_timeout_sec", 180)),
-            stage_b_timeout_sec=int(t_raw.get("stage_b_timeout_sec", 600)),
+            stage_a_timeout_sec=int(t_raw.get("stage_a_timeout_sec", 600)),
+            stage_b_timeout_sec=int(t_raw.get("stage_b_timeout_sec", 1800)),
             cpu_cores_budget=int(t_raw.get("cpu_cores_budget", max(8, int(t_raw["num_devices"]) * 8))),
             host_ram_budget_gb=float(t_raw.get("host_ram_budget_gb", max(64.0, float(t_raw["num_devices"]) * 64.0))),
+            track=track,
+            precision=str(t_raw.get("precision", alg.precision)),
+            master_weight_dtype=str(t_raw.get("master_weight_dtype", alg.master_weight_dtype)),
+            optimizer_state_dtype=str(t_raw.get("optimizer_state_dtype", alg.optimizer_state_dtype)),
+            precision_policy=str(t_raw.get("precision_policy", alg.precision_policy)),
+            min_seq_len=t_min_seq,
+            max_sample_seq_len=t_max_sample,
         )
 
     return TaskSpec(

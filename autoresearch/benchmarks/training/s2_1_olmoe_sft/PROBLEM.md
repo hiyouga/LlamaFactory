@@ -10,17 +10,18 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
 
 ## 2. 完整负载与算法规格
 
-| 维度 | `dev_5090_2gpu`（开发与评测主档位） | `full_8gpu`（旗舰扩展档） |
-| :--- | :--- | :--- |
-| **目标模型** | `allenai/OLMoE-1B-7B-0924`（`6.919B` 总参 / `1.28B` 激活，`3,219` 个权重张量） | `DeepSeekV4f` |
-| **复杂度标签** | `L3_moe_64e`（中规模 64 专家稀疏 MoE） | 同左 |
-| **训练数据** | `HuggingFaceH4/ultrachat_200k`（`train_sft` split）冻结多轮对话预分词切片（`512` 条训练 / `64` 条隐藏盲测，样本长度 **`[512, 1536]` tokens**） | 同源冻结切片 |
-| **最大序列长度** | `max_seq_len = 2048`（样本自然分布 `512 ~ 1536`） | `max_seq_len = 4096` |
-| **训练方法与精度** | Full-Parameter SFT（非 Assistant 轮次 `labels = -100`），**BF16 混合精度**（前反向主计算 BF16；RMSNorm / RoPE / Softmax / CE / MoE Router 与梯度归约保持 **FP32**；默认 FP32 Master/AdamW 状态，显存受限档位允许通过全部精度门禁的等效低精度状态），`AdamW`（`lr = 2.0e-5`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，全局 L2 梯度裁剪 `max_grad_norm = 1.0`），`seed = 42` | 同左 |
-| **学习率调度** | Cosine Decay with Linear Warmup（基于 `--lr-total-steps`）：$W = \max(1, \lfloor 0.1 \cdot T \rfloor)$，$s < W$ 时乘 $(s+1)/W$，之后余弦衰减至 `0` | 同左 |
-| **全局批大小与步数** | `global_batch_size = 8`；`warmup_steps = 4`，`timed_steps = 20`，`total_steps = 24` | `global_batch_size = 32`；`6 + 34 = 40` |
-| **硬件与硬性预算** | **2× NVIDIA RTX 5090**（32 GB × 2）；单卡显存 `<= 30.5 GB`；**主机 CPU `<= 16` 核、主机内存 `<= 96.0 GB`**；冷启动预热 `<= 240.0s` | 8× H100 SXM；显存 `<= 74.0 GB`；CPU `<= 64` 核；主机内存 `<= 512.0 GB`；冷启动 `<= 360.0s` |
-| **进程超时保护** | Stage A `<= 600s`，Stage B `<= 1800s` | Stage A `<= 900s`，Stage B `<= 2400s` |
+| 维度 | `dev_5090_2gpu`（Dev 实测轨） | `bench_a100_4gpu`（Benchmark 4 卡轨） | `bench_h100_8gpu`（Benchmark 8 卡轨） |
+| :--- | :--- | :--- | :--- |
+| **目标模型** | `allenai/OLMoE-1B-7B-0924`（`6.919B` 总参 / `1.28B` 激活，`3,219` 张量） | `allenai/OLMoE-1B-7B-0924` | `DeepSeekV4f` |
+| **复杂度标签** | `L3_moe_64e`（中规模 64 专家稀疏 MoE） | 同左 | 同左 |
+| **训练数据** | `HuggingFaceH4/ultrachat_200k`（`train_sft`）冻结多轮切片（`512` 训练 / `64` 盲测，长度 **`[512, 2048]` tokens**） | 同左（`[512, 2048]`） | 同源冻结切片（`[512, 4096]`） |
+| **最大序列长度** | `max_seq_len = 2048`（样本分布 `512 ~ 2048`） | `max_seq_len = 2048` | `max_seq_len = 4096` |
+| **精度契约（方案 A 锁定）** | **BF16 混合精度 + 锁定 BF16 Master/AdamW 状态**（主计算 BF16，RMSNorm / RoPE / Softmax / CE / MoE Router 与梯度归约保持 **FP32**；适配双卡 64 GB 显存，不允许再降精度） | **BF16 混合精度 + 严格 FP32 Master Weight & FP32 AdamW 状态**（全量纯 GPU 显存，禁止降精度） | 同左（严格 FP32 Master/AdamW） |
+| **算法与优化器** | Full-Parameter SFT（非 Assistant 轮次 `labels = -100`），`AdamW`（`lr = 2.0e-5`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，`max_grad_norm = 1.0`），`seed = 42` | 同左 | 同左 |
+| **学习率调度** | Cosine Decay with Linear Warmup（基于 `--lr-total-steps`）：$W = \max(1, \lfloor 0.1 \cdot T \rfloor)$ | 同左 | 同左 |
+| **全局批大小与步数** | `global_batch_size = 8`；`warmup = 4`，`timed = 20`，`total = 24` | `global_batch_size = 16`；`4 + 36 = 40` | `global_batch_size = 32`；`6 + 34 = 40` |
+| **硬件与硬性预算** | **2× RTX 5090**；显存 `<= 30.5 GB`；CPU `<= 16` 核；内存 `<= 96.0 GB`；预热 `<= 240.0s` | **4× A100 SXM**；显存 `<= 74.0 GB`；CPU `<= 32` 核；内存 `<= 256.0 GB`；预热 `<= 300.0s` | **8× H100 SXM**；显存 `<= 74.0 GB`；CPU `<= 64` 核；内存 `<= 512.0 GB`；预热 `<= 360.0s` |
+| **进程超时保护** | Stage A `<= 600s`，Stage B `<= 1800s` | Stage A `<= 900s`，Stage B `<= 2400s` | Stage A `<= 900s`，Stage B `<= 2400s` |
 
 ### 2.1 OLMoE-1B-7B 精确架构规格
 所有维度均须从 `--model-dir/config.json` 动态读取；`allenai/OLMoE-1B-7B-0924` 的核心配置如下：
@@ -39,7 +40,7 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
 - 每层 MoE（`i = 0..15`，`e = 0..63`）：`model.layers.{i}.mlp.gate.weight`、`model.layers.{i}.mlp.experts.{e}.{gate_proj,up_proj,down_proj}.weight`
 
 ### 2.3 数据集规格、格式化规则与样本覆盖口径
-- **原始数据集与切分**：来自 HuggingFace 数据集 `HuggingFaceH4/ultrachat_200k`（`train_sft` split），经 `seed = 42` 确定性洗牌后，使用 `--model-dir` 自带分词器预分词并过滤保留长度位于 **`[512, 1536]` tokens** 的样本，依次取前 `512` 条为 `train_slice.jsonl`，后 `64` 条为隐藏盲测集 `eval_probe.jsonl`。
+- **原始数据集与切分**：来自 HuggingFace 数据集 `HuggingFaceH4/ultrachat_200k`（`train_sft` split），经 `seed = 42` 确定性洗牌后，使用 `--model-dir` 自带分词器预分词并过滤保留长度位于 **`[512, 2048]` tokens** 的样本，依次取前 `512` 条为 `train_slice.jsonl`，后 `64` 条为隐藏盲测集 `eval_probe.jsonl`。
 - **多轮对话模板 (`ultrachat_messages_v1`)**：按 `### User:\n{content}\n\n` 与 `### Assistant:\n{content}\n\n + EOS` 拼接，非 Assistant 轮次与角色前缀 `labels = -100`。
 - **JSONL 格式与取样**：每行 `{"sample_id": int, "input_ids": list[int], "labels": list[int]}`。Stage A 消费 `records[0:8]`；Stage B 按 `records[(step * 8 + j) % 512]` 取样，计时窗口 `steps [4, 24)` 共 160 条次样本必须 100% 精确覆盖。
 
@@ -61,7 +62,7 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
    - `stage_a_loss_align`：Step-0 Loss `|loss - ref| <= 0.02` **且** 相对误差 `<= 1.0%`；
    - `stage_a_delta_w_align`：抽检 `embed_tokens`、`layers.{0, 8, 14, 15}` 的 `q_proj`、`o_proj`、`mlp.gate`、`experts.0.down_proj` 与 `lm_head`：`ΔW` 余弦相似度 `>= 0.85` 且范数比 `∈ [0.94, 1.06]`；
    - `stage_a_scenario_valid`：Step-0 上报的 `extra["aux_loss"]` 有限且与冻结基线相对偏差 `<= 5%`（或绝对偏差 `<= 0.01`）；
-   - `stage_b_no_nan_oom` & `stage_b_eval_probe_align`：全程零 NaN/Inf、尾段 5 步训练 Loss 相对偏移 `<= 3.0%`、64 条盲测集 Eval Loss 绝对偏差 `<= 0.02` **或** 相对偏差 `<= 1.2%`。
+   - `stage_b_no_nan_oom` & `stage_b_eval_probe_align`：全程零 NaN/Inf、尾段 5 步训练 Loss 相对偏移 `<= 1.5%`、64 条盲测集 Eval Loss 绝对偏差 `<= 0.01` **且** 相对偏差 `<= 0.8%`。
 3. **硬件与算力资源合规校验器（防堆超大 CPU/内存作弊，达标不扣分）**：
    - `vram_budget_ok`：全 Rank 最大保留显存峰值 `peak_mem_reserved_gb <= 30.5 GB`；
    - `host_ram_budget_ok`：全进程汇总主机内存峰值 `peak_host_ram_gb <= 96.0 GB`；

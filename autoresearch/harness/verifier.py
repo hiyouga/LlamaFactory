@@ -185,16 +185,39 @@ def verify_weight_delta_tensors(
     }
 
 
-def load_hf_safetensors_dir(ckpt_dir: Path) -> dict[str, Any]:
-    """Load sharded or single-file safetensors checkpoint onto CPU."""
+def _list_hf_safetensors_keys(ckpt_dir: Path) -> set[str]:
+    """Read ONLY tensor key headers from safetensors shards (zero weight RAM)."""
+    from safetensors import safe_open  # type: ignore
+
+    files = sorted(ckpt_dir.glob("*.safetensors"))
+    if not files:
+        raise FileNotFoundError(f"No .safetensors files found in {ckpt_dir}")
+    keys: set[str] = set()
+    for fp in files:
+        with safe_open(str(fp), framework="pt", device="cpu") as f:
+            keys.update(f.keys())
+    return keys
+
+
+def load_hf_safetensors_dir(ckpt_dir: Path, keys_filter: set[str] | None = None) -> dict[str, Any]:
+    """Load sharded or single-file safetensors checkpoint onto CPU (optionally only selected keys)."""
+    from safetensors import safe_open  # type: ignore
     from safetensors.torch import load_file  # type: ignore
 
     files = sorted(ckpt_dir.glob("*.safetensors"))
     if not files:
         raise FileNotFoundError(f"No .safetensors files found in {ckpt_dir}")
-    state_dict: dict[str, Any] = {}
+    if keys_filter is None:
+        state_dict: dict[str, Any] = {}
+        for fp in files:
+            state_dict.update(load_file(str(fp), device="cpu"))
+        return state_dict
+    state_dict = {}
     for fp in files:
-        state_dict.update(load_file(str(fp), device="cpu"))
+        with safe_open(str(fp), framework="pt", device="cpu") as f:
+            for k in f.keys():
+                if k in keys_filter:
+                    state_dict[k] = f.get_tensor(k)
     return state_dict
 
 
@@ -209,10 +232,24 @@ def verify_weight_delta_checkpoints(
     norm_ratio_max: float = 1.05,
     frozen_key_substrings: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    w0 = load_hf_safetensors_dir(init_dir)
-    w_ref = load_hf_safetensors_dir(ref_step1_dir)
-    w_cand = load_hf_safetensors_dir(cand_step1_dir)
-    probe_keys = resolve_probe_keys(list(w_ref.keys()), layer_indices, suffixes)
+    ref_keys = _list_hf_safetensors_keys(ref_step1_dir)
+    cand_keys = _list_hf_safetensors_keys(cand_step1_dir)
+    missing = sorted(ref_keys - cand_keys)
+    if missing:
+        return {
+            "passed": False,
+            "failures": [f"Missing checkpoint keys in candidate: {missing[:5]}"],
+            "details": {},
+        }
+    probe_keys = resolve_probe_keys(sorted(ref_keys), layer_indices, suffixes)
+    needed_keys = set(probe_keys)
+    if frozen_key_substrings:
+        for k in cand_keys:
+            if any(sub in k for sub in frozen_key_substrings):
+                needed_keys.add(k)
+    w0 = load_hf_safetensors_dir(init_dir, keys_filter=needed_keys)
+    w_ref = load_hf_safetensors_dir(ref_step1_dir, keys_filter=needed_keys)
+    w_cand = load_hf_safetensors_dir(cand_step1_dir, keys_filter=needed_keys)
     return verify_weight_delta_tensors(
         w0=w0,
         w_ref=w_ref,
@@ -225,24 +262,123 @@ def verify_weight_delta_checkpoints(
     )
 
 
-def load_hf_reference_model(ckpt_dir: Path, dtype: Any) -> Any:
+def _ckpt_safetensors_bytes(ckpt_dir: Path) -> int:
+    return sum(fp.stat().st_size for fp in ckpt_dir.glob("*.safetensors"))
+
+
+def _load_minicpm5_moe_hf_fast(ckpt_dir: Path, cfg: Any, dtype: Any, device_map: str | None) -> Any:
+    """Fast offline loader for official untouched HF MiniCPM5MoeForCausalLM.
+
+    Avoids transformers 5.x hub kernel network calls, slow per-tensor MoE weight conversion,
+    and OpenMP spinlock contention across 12,960 tiny expert copies on hybrid P/E-core CPUs.
+    """
+    import gc
+
+    import torch  # type: ignore
+    from safetensors.torch import load_file  # type: ignore
+    from transformers import AutoModelForCausalLM  # type: ignore
+
+    with torch.device("meta"):
+        hf_model = AutoModelForCausalLM.from_config(cfg, trust_remote_code=True)
+
+    raw: dict[str, torch.Tensor] = {}
+    for fp in sorted(ckpt_dir.glob("*.safetensors")):
+        raw.update(load_file(str(fp), device="cpu"))
+
+    prev_threads = torch.get_num_threads()
+    try:
+        torch.set_num_threads(1)
+        hf_sd: dict[str, torch.Tensor] = {}
+        for k, v in raw.items():
+            if ".mlp.experts." in k:
+                continue
+            if k.endswith(".self_attn.q_proj.weight"):
+                k2 = k[: -len(".self_attn.q_proj.weight")] + ".self_attn.q_gate_proj.weight"
+                hf_sd[k2] = v if v.dtype == dtype else v.to(dtype)
+            elif k.endswith("e_score_correction_bias") or k.endswith("mlp.gate.weight"):
+                hf_sd[k] = v.float()
+            else:
+                hf_sd[k] = v if v.dtype == dtype else v.to(dtype)
+
+        n_experts = int(getattr(cfg, "n_routed_experts", getattr(cfg, "num_local_experts", 160)))
+        inter = int(getattr(cfg, "moe_intermediate_size", 512))
+        hidden = int(getattr(cfg, "hidden_size", 2048))
+        mlp_types = getattr(cfg, "mlp_layer_types", None)
+        if mlp_types is None:
+            n_dense = int(getattr(cfg, "first_k_dense_replace", 1))
+            mlp_types = ["dense" if i < n_dense else "sparse" for i in range(int(cfg.num_hidden_layers))]
+
+        use_raw_u16 = dtype in (torch.bfloat16, torch.float16)
+        for i, ltype in enumerate(mlp_types):
+            if ltype != "sparse":
+                continue
+            pfx = f"model.layers.{i}.mlp.experts"
+            gu = torch.empty((n_experts, 2 * inter, hidden), dtype=dtype)
+            dn = torch.empty((n_experts, hidden, inter), dtype=dtype)
+            if use_raw_u16:
+                gu_v = gu.view(torch.int16)
+                dn_v = dn.view(torch.int16)
+                for e in range(n_experts):
+                    g_t = raw[f"{pfx}.{e}.gate_proj.weight"]
+                    u_t = raw[f"{pfx}.{e}.up_proj.weight"]
+                    d_t = raw[f"{pfx}.{e}.down_proj.weight"]
+                    gu_v[e, :inter].copy_((g_t if g_t.dtype == dtype else g_t.to(dtype)).view(torch.int16))
+                    gu_v[e, inter:].copy_((u_t if u_t.dtype == dtype else u_t.to(dtype)).view(torch.int16))
+                    dn_v[e].copy_((d_t if d_t.dtype == dtype else d_t.to(dtype)).view(torch.int16))
+            else:
+                for e in range(n_experts):
+                    gu[e, :inter].copy_(raw[f"{pfx}.{e}.gate_proj.weight"].to(dtype))
+                    gu[e, inter:].copy_(raw[f"{pfx}.{e}.up_proj.weight"].to(dtype))
+                    dn[e].copy_(raw[f"{pfx}.{e}.down_proj.weight"].to(dtype))
+            hf_sd[f"{pfx}.gate_up_proj"] = gu
+            hf_sd[f"{pfx}.down_proj"] = dn
+    finally:
+        torch.set_num_threads(prev_threads)
+
+    del raw
+    gc.collect()
+    hf_model.load_state_dict(hf_sd, strict=True, assign=True)
+    del hf_sd
+    if hasattr(hf_model, "model") and hasattr(hf_model.model, "rotary_emb"):
+        hf_model.model.rotary_emb.__init__(cfg)
+
+    if device_map == "auto" and torch.cuda.is_available() and torch.cuda.device_count() > 1:
+        from accelerate import dispatch_model  # type: ignore
+
+        n_gpus = torch.cuda.device_count()
+        n_layers = int(cfg.num_hidden_layers)
+        dmap: dict[str, int] = {"model.embed_tokens": 0, "model.rotary_emb": 0}
+        for i in range(n_layers):
+            dmap[f"model.layers.{i}"] = min(n_gpus - 1, (i * n_gpus) // max(n_layers, 1))
+        dmap["model.norm"] = n_gpus - 1
+        dmap["lm_head"] = n_gpus - 1
+        hf_model = dispatch_model(hf_model, device_map=dmap)
+    return hf_model
+
+
+def load_hf_reference_model(ckpt_dir: Path, dtype: Any, device_map: str | None = None) -> Any:
     """Load untouched HF model for text-only CausalLM forward (supports both CausalLM and Qwen3.5 VLM backbones)."""
     from transformers import AutoConfig, AutoModelForCausalLM  # type: ignore
 
     cfg = AutoConfig.from_pretrained(str(ckpt_dir), trust_remote_code=True)
+    if getattr(cfg, "model_type", "") == "minicpm5_moe":
+        return _load_minicpm5_moe_hf_fast(ckpt_dir, cfg, dtype=dtype, device_map=device_map)
+
     archs = [a.lower() for a in (getattr(cfg, "architectures", None) or [])]
+    extra_kwargs: dict[str, Any] = {"torch_dtype": dtype, "trust_remote_code": True}
+    if device_map is not None:
+        extra_kwargs["device_map"] = device_map
     if any("conditionalgeneration" in a or "imagetexttotext" in a for a in archs):
         try:
             from transformers import AutoModelForImageTextToText  # type: ignore
 
-            return AutoModelForImageTextToText.from_pretrained(
-                str(ckpt_dir), torch_dtype=dtype, trust_remote_code=True
-            )
+            return AutoModelForImageTextToText.from_pretrained(str(ckpt_dir), **extra_kwargs)
         except Exception:
             pass
-    return AutoModelForCausalLM.from_pretrained(
-        str(ckpt_dir), torch_dtype=dtype, trust_remote_code=True
-    )
+    try:
+        return AutoModelForCausalLM.from_pretrained(str(ckpt_dir), use_kernels=False, **extra_kwargs)
+    except TypeError:
+        return AutoModelForCausalLM.from_pretrained(str(ckpt_dir), **extra_kwargs)
 
 
 def run_frozen_eval_probe(
@@ -253,6 +389,8 @@ def run_frozen_eval_probe(
     precision: str = "bf16",
 ) -> dict[str, float]:
     """Run blind evaluation using the UNTOUCHED HuggingFace reference model on eval_probe.jsonl."""
+    import gc
+
     import torch  # type: ignore
     import torch.nn.functional as F  # type: ignore
 
@@ -264,7 +402,20 @@ def run_frozen_eval_probe(
     if backend.kind == "cpu":
         dtype = torch.float32
 
-    model = load_hf_reference_model(ckpt_dir, dtype=dtype).to(device)
+    ckpt_bytes = _ckpt_safetensors_bytes(ckpt_dir)
+    use_auto_map = (
+        backend.kind == "cuda"
+        and torch.cuda.device_count() > 1
+        and ckpt_bytes > 18 * (1024**3)
+    )
+    if use_auto_map:
+        model = load_hf_reference_model(ckpt_dir, dtype=dtype, device_map="auto")
+        input_device = next(model.parameters()).device
+        effective_bs = 1
+    else:
+        model = load_hf_reference_model(ckpt_dir, dtype=dtype).to(device)
+        input_device = device
+        effective_bs = 1 if ckpt_bytes > 18 * (1024**3) else batch_size
     model.eval()
 
     records = [
@@ -276,23 +427,23 @@ def run_frozen_eval_probe(
     total_nll = 0.0
     total_tokens = 0
     with torch.no_grad():
-        for i in range(0, len(records), batch_size):
-            batch = records[i : i + batch_size]
+        for i in range(0, len(records), effective_bs):
+            batch = records[i : i + effective_bs]
             max_len = max(len(r["input_ids"]) for r in batch)
-            input_ids = torch.zeros((len(batch), max_len), dtype=torch.long, device=device)
-            attention_mask = torch.zeros((len(batch), max_len), dtype=torch.long, device=device)
-            labels = torch.full((len(batch), max_len), ignore_index, dtype=torch.long, device=device)
+            input_ids = torch.zeros((len(batch), max_len), dtype=torch.long, device=input_device)
+            attention_mask = torch.zeros((len(batch), max_len), dtype=torch.long, device=input_device)
+            labels = torch.full((len(batch), max_len), ignore_index, dtype=torch.long, device=input_device)
             for j, r in enumerate(batch):
                 seq = r["input_ids"]
                 lab = r["labels"]
                 L = len(seq)
-                input_ids[j, :L] = torch.tensor(seq, dtype=torch.long, device=device)
+                input_ids[j, :L] = torch.tensor(seq, dtype=torch.long, device=input_device)
                 attention_mask[j, :L] = 1
-                labels[j, :L] = torch.tensor(lab, dtype=torch.long, device=device)
+                labels[j, :L] = torch.tensor(lab, dtype=torch.long, device=input_device)
 
             out = model(input_ids=input_ids, attention_mask=attention_mask)
             shift_logits = out.logits[:, :-1, :].contiguous().float()
-            shift_labels = labels[:, 1:].contiguous()
+            shift_labels = labels[:, 1:].contiguous().to(shift_logits.device)
             valid = (shift_labels != ignore_index).sum().item()
             if valid > 0:
                 loss_sum = F.cross_entropy(
@@ -305,6 +456,7 @@ def run_frozen_eval_probe(
                 total_tokens += int(valid)
 
     del model
+    gc.collect()
     if backend.kind == "cuda":
         torch.cuda.empty_cache()
 

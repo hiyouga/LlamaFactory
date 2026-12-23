@@ -7,6 +7,7 @@ category = "ml-systems"
 tags = ["llm-training", "pytorch", "cuda", "rtx-5090", "sft", "qwen2.5", "llama-factory", "autoresearch"]
 task_id = "s1-dense-sft"
 tier = "dev_5090_1gpu"
+track = "dev"
 # Explicit workload specification (mirrors benchmarks/training/s1_dense_sft/task.yaml)
 model_name = "Qwen/Qwen2.5-0.5B"
 model_architecture = "Qwen2ForCausalLM (24L, hidden=896, GQA 14/2, SwiGLU, RoPE theta=1e6, vocab=151936, tied_emb=true)"
@@ -15,6 +16,9 @@ train_samples = 512
 eval_probe_samples = 64
 algorithm = "full_sft"
 precision = "bf16"
+master_weight_dtype = "fp32"
+optimizer_state_dtype = "fp32"
+precision_policy = "strict_contract"
 optimizer = "adamw"
 learning_rate = 2.0e-5
 global_batch_size = 8

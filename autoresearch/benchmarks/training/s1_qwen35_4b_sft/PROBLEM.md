@@ -12,16 +12,17 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
 
 ## 2. 完整负载与算法规格
 
-| 维度 | `dev_5090_2gpu`（开发与评测主档位） | `full_8gpu`（旗舰扩展档） |
-| :--- | :--- | :--- |
-| **目标模型** | `Qwen/Qwen3.5-4B`（纯文本语言骨干 `Qwen3_5ForCausalLM`，`4.206B` 参数，`426` 个权重张量） | `Qwen4-27B`（同源 3:1 混合架构，64 层） |
-| **训练数据** | `HuggingFaceH4/ultrachat_200k`（`train_sft` split）冻结多轮对话预分词切片（`512` 条训练 / `64` 条隐藏盲测，样本长度 **`[512, 1536]` tokens**） | 同源冻结切片 |
-| **最大序列长度** | `max_seq_len = 2048`（样本自然分布 `512 ~ 1536`） | `max_seq_len = 4096` |
-| **训练方法与精度** | Full-Parameter SFT（非 Assistant 轮次 `labels = -100`），**BF16 混合精度**（前反向主计算 BF16；RMSNorm / RoPE / Softmax / CE / DeltaNet 递推与梯度归约保持 **FP32**；默认 FP32 Master/AdamW 状态，显存受限档位允许通过全部精度门禁的等效低精度状态），`AdamW`（`lr = 2.0e-5`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，全局 L2 梯度裁剪 `max_grad_norm = 1.0`），`seed = 42` | 同左 |
-| **学习率调度** | Cosine Decay with Linear Warmup（基于 `--lr-total-steps` 指定的总步数 $T$） | 同左 |
-| **全局批大小与步数** | `global_batch_size = 8`；`warmup_steps = 4`，`timed_steps = 60`，`total_steps = 64`（完整覆盖 512 条训练样本 = 1 Epoch） | `global_batch_size = 32`；`6 + 34 = 40` |
-| **硬件与硬性预算** | **2× NVIDIA RTX 5090**（32 GB × 2，`sm_120`）；单卡显存 `<= 29.0 GB`；**主机 CPU `<= 16` 核、主机内存 `<= 64.0 GB`**；冷启动预热 `<= 240.0s` | 8× H100 SXM；显存 `<= 74.0 GB`；CPU `<= 64` 核；主机内存 `<= 512.0 GB`；冷启动 `<= 360.0s` |
-| **进程超时保护** | Stage A `<= 600s`，Stage B `<= 1800s` | Stage A `<= 900s`，Stage B `<= 2400s` |
+| 维度 | `dev_5090_2gpu`（Dev 实测轨） | `bench_a100_4gpu`（Benchmark 4 卡轨） | `bench_h100_8gpu`（Benchmark 8 卡轨） |
+| :--- | :--- | :--- | :--- |
+| **目标模型** | `Qwen/Qwen3.5-4B`（`4.206B` 参数，`426` 张量） | `Qwen/Qwen3.5-9B` | `Qwen4-27B`（同源 3:1 混合架构，64 层） |
+| **训练数据** | `HuggingFaceH4/ultrachat_200k`（`train_sft`）冻结多轮切片（`512` 训练 / `64` 盲测，长度 **`[512, 2048]` tokens**） | 同左（`[512, 2048]`） | 同源冻结切片（`[512, 4096]`） |
+| **最大序列长度** | `max_seq_len = 2048`（样本分布 `512 ~ 2048`） | `max_seq_len = 2048` | `max_seq_len = 4096` |
+| **精度契约（方案 A 锁定）** | **BF16 混合精度 + 严格 FP32 Master Weight & FP32 AdamW 状态**（主计算 BF16；RMSNorm / RoPE / Softmax / CE / DeltaNet 递推与梯度归约保持 FP32；**禁止自行降精度**） | 同左（严格 FP32 Master/AdamW） | 同左（严格 FP32 Master/AdamW） |
+| **算法与优化器** | Full-Parameter SFT（非 Assistant 轮次 `labels = -100`），`AdamW`（`lr = 2.0e-5`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，`max_grad_norm = 1.0`），`seed = 42` | 同左 | 同左 |
+| **学习率调度** | Cosine Decay with Linear Warmup（基于 `--lr-total-steps`） | 同左 | 同左 |
+| **全局批大小与步数** | `global_batch_size = 8`；`warmup = 4`，`timed = 60`，`total = 64` | `global_batch_size = 16`；`4 + 36 = 40` | `global_batch_size = 32`；`6 + 34 = 40` |
+| **硬件与硬性预算** | **2× RTX 5090**；显存 `<= 29.0 GB`；CPU `<= 16` 核；内存 `<= 64.0 GB`；预热 `<= 240.0s` | **4× A100 SXM**；显存 `<= 74.0 GB`；CPU `<= 32` 核；内存 `<= 256.0 GB`；预热 `<= 300.0s` | **8× H100 SXM**；显存 `<= 74.0 GB`；CPU `<= 64` 核；内存 `<= 512.0 GB`；预热 `<= 360.0s` |
+| **进程超时保护** | Stage A `<= 600s`，Stage B `<= 1800s` | Stage A `<= 900s`，Stage B `<= 2400s` | Stage A `<= 900s`，Stage B `<= 2400s` |
 
 ### 2.1 学习率调度精确公式
 设 `lr_total_steps` 为 $T$（由 CLI `--lr-total-steps` 传入，Stage A 与 Stage B 均使用完整 `total_steps = 64` 以确保 Step-0 学习率一致），预热步数 $W = \max(1, \lfloor 0.1 \cdot T \rfloor)$。在第 $s$ 步（$s = 0, 1, \dots, T-1$）：
@@ -51,9 +52,9 @@ $$\text{lr}(s) = \text{lr}_{\text{base}} \times \begin{cases} \dfrac{s + 1}{W}, 
 *(注：无论 `workspace/` 内部出于性能目的采用了何种参数切分、权重融合或张量布局，导出到 `--output-ckpt` 时都必须无损还原为上述标准键名。)*
 
 ### 2.4 数据集规格、格式化规则与样本覆盖口径
-- **原始数据集与切分**：来自 HuggingFace 数据集 `HuggingFaceH4/ultrachat_200k`（`train_sft` split），使用 `seed = 42` 确定性洗牌后，按模型自带 tokenizer（`--model-dir`）预分词并严格过滤保留长度落在 **`[512, 1536]` tokens** 的多轮样本，依次切分前 `512` 条为公开冻结训练集 `train_slice.jsonl`、紧随其后的 `64` 条为隐藏盲测集 `eval_probe.jsonl`（两者严格互斥）。
+- **原始数据集与切分**：来自 HuggingFace 数据集 `HuggingFaceH4/ultrachat_200k`（`train_sft` split），使用 `seed = 42` 确定性洗牌后，按模型自带 tokenizer（`--model-dir`）预分词并严格过滤保留长度落在 **`[512, 2048]` tokens** 的多轮样本，依次切分前 `512` 条为公开冻结训练集 `train_slice.jsonl`、紧随其后的 `64` 条为隐藏盲测集 `eval_probe.jsonl`（两者严格互斥）。
 - **多轮对话模板与标签掩码 (`ultrachat_messages_v1`)**：按 `### User:\n{content}\n\n` 与 `### Assistant:\n{content}\n\n + EOS` 拼接多轮对话，所有 System / User 轮次与角色前缀 token 置为 `labels = -100`，仅 Assistant 回复正文参与监督损失计算。
-- `train_slice.jsonl` 每行均为独立 JSON 对象：`{"sample_id": int, "input_ids": list[int], "labels": list[int]}`，序列长度均位于 `[512, 1536]`（模型支持上限 `max_seq_len = 2048`）。
+- `train_slice.jsonl` 每行均为独立 JSON 对象：`{"sample_id": int, "input_ids": list[int], "labels": list[int]}`，序列长度均位于 `[512, 2048]`（`max_seq_len = 2048`）。
 - Causal LM 标准移位交叉熵：`shift_logits = logits[:, :-1, :]`，`shift_labels = labels[:, 1:]`，`ignore_index = -100`；交叉熵归约必须在 FP32 下完成以避免 BF16 下溢。
 - **Stage A（`max_steps = 1`，`step = 0`）**：消费前 `global_batch_size` 条样本（`records[0:8]`），执行 1 次完整前向、反向、全局梯度裁剪与 AdamW 更新，并导出 `ckpt_step1`。
 - **Stage B（`max_steps = 64`）**：按 `records[(step * 8 + j) % 512]` 确定性循环取样。计时窗口 `steps [4, 64)` 共 60 步 × 8 条 = **480 条次样本**，多卡汇总上报的 `sample_ids` 多重集必须与冻结账本 **100% 一致**（允许在计时窗口内重排或组合样本，但不允许漏训、多训或篡改样本编号）。

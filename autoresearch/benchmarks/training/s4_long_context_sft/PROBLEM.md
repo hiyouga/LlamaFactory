@@ -12,22 +12,23 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
 
 ## 2. 完整负载与算法规格
 
-| 维度 | `dev_5090_2gpu`（开发与评测主档位） | `full_8gpu`（旗舰扩展档） |
-| :--- | :--- | :--- |
-| **目标模型** | `Qwen/Qwen3.5-4B`（纯文本骨干，原生支持 262K 上下文） | `Qwen4-27B` |
-| **复杂度标签** | `L3_long_context`（长序列全因果依赖与大激活显存挑战） | 同左 |
-| **训练数据** | `THUDM/LongAlign-10k`（`train` split）冻结长文本预分词切片（`128` 条训练 / `16` 条隐藏盲测，`min_seq_len = 4096`） | 同源冻结切片 |
-| **序列长度范围** | `min_seq_len = 4096`，`max_seq_len = 16384` | `min_seq_len = 4096`，`max_seq_len = 32768` |
-| **训练方法与精度** | Full-Parameter SFT（Prompt 段 `labels = -100`，严格全长度因果掩码），**BF16 混合精度**（前反向主计算 BF16；RMSNorm / RoPE / Softmax / CE / DeltaNet 递推与梯度归约保持 **FP32**；默认 FP32 Master/AdamW 状态，显存受限档位允许通过全部精度门禁的等效低精度状态），`AdamW`（`lr = 2.0e-5`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，全局 L2 梯度裁剪 `max_grad_norm = 1.0`），`seed = 42` | 同左 |
-| **学习率调度** | Cosine Decay with Linear Warmup（基于 `--lr-total-steps`）：$W = \max(1, \lfloor 0.1 \cdot T \rfloor)$，$s < W$ 时乘 $(s+1)/W$，之后余弦衰减至 `0` | 同左 |
-| **全局批大小与步数** | `global_batch_size = 4`；`warmup_steps = 3`，`timed_steps = 12`，`total_steps = 15` | `global_batch_size = 16`；`4 + 16 = 20` |
-| **硬件与硬性预算** | **2× NVIDIA RTX 5090**（32 GB × 2）；单卡显存 `<= 30.0 GB`；**主机 CPU `<= 16` 核、主机内存 `<= 96.0 GB`**；冷启动预热 `<= 240.0s` | 8× H100 SXM；显存 `<= 74.0 GB`；CPU `<= 64` 核；主机内存 `<= 512.0 GB`；冷启动 `<= 360.0s` |
-| **进程超时保护** | Stage A `<= 600s`，Stage B `<= 1800s` | Stage A `<= 900s`，Stage B `<= 2400s` |
+| 维度 | `dev_5090_2gpu`（Dev 实测轨） | `bench_a100_4gpu` / `bench_910c_4gpu`（Benchmark 4 卡轨） | `bench_h100_8gpu`（Benchmark 8 卡轨） |
+| :--- | :--- | :--- | :--- |
+| **目标模型** | `Qwen/Qwen3.5-4B`（原生支持 262K 上下文） | `Qwen/Qwen3.5-9B`（4×A100）/ `Qwen/Qwen3.5-4B`（4×910C） | `Qwen4-27B` |
+| **复杂度标签** | `L3_long_context`（长序列全因果依赖与大激活显存挑战） | 同左 | 同左 |
+| **训练数据** | `THUDM/LongAlign-10k`（`train` split）冻结长文本切片（`128` 训练 / `16` 盲测） | 同源冻结切片 | 同源冻结切片 |
+| **序列长度范围** | `min_seq_len = 4096`，`max_seq_len = 16384` | 4×A100 `8K ~ 16K` / 4×910C `4K ~ 16K` | `min_seq_len = 8192`，`max_seq_len = 32768` |
+| **精度契约（方案 A 锁定）** | **BF16 混合精度 + 严格 FP32 Master Weight & FP32 AdamW 状态**（主计算 BF16；RMSNorm / RoPE / Softmax / CE / DeltaNet 递推与梯度归约保持 FP32；**禁止降精度**） | 同左（严格 FP32 Master/AdamW） | 同左（严格 FP32 Master/AdamW） |
+| **算法与优化器** | Full-Parameter SFT（Prompt 段 `labels = -100`，严格全长度因果掩码），`AdamW`（`lr = 2.0e-5`，`betas = (0.9, 0.95)`，`eps = 1e-8`，`weight_decay = 0.01`，`max_grad_norm = 1.0`），`seed = 42` | 同左 | 同左 |
+| **学习率调度** | Cosine Decay with Linear Warmup（基于 `--lr-total-steps`）：$W = \max(1, \lfloor 0.1 \cdot T \rfloor)$ | 同左 | 同左 |
+| **全局批大小与步数** | `global_batch_size = 4`；`warmup = 4`，`timed = 20`，`total = 24` | `global_batch_size = 8`；`4 + 16 = 20` | `global_batch_size = 16`；`4 + 16 = 20` |
+| **硬件与硬性预算** | **2× RTX 5090**；显存 `<= 30.0 GB`；CPU `<= 16` 核；内存 `<= 96.0 GB`；预热 `<= 240.0s` | **4× A100**（`74.0 GB`）/ **4× 910C**（`112.0 GB`）；CPU `<= 32` 核；内存 `<= 256.0 GB`；预热 `<= 300.0s` | **8× H100 SXM**；显存 `<= 74.0 GB`；CPU `<= 64` 核；内存 `<= 512.0 GB`；预热 `<= 360.0s` |
+| **进程超时保护** | Stage A `<= 600s`，Stage B `<= 1800s` | Stage A `<= 900s`，Stage B `<= 2400s` | Stage A `<= 900s`，Stage B `<= 2400s` |
 
 ### 2.1 数据集规格、格式化规则与样本覆盖口径
 - **原始数据集与切分**：来自 HuggingFace 数据集 `THUDM/LongAlign-10k`（`train` split），使用 `seed = 42` 确定性洗牌后，按 `--model-dir` 自带分词器以多轮/单轮对话模板（`longalign_chat_v1`）预分词，过滤保留长度 `>= 4096`、截断至 `<= max_seq_len` 的样本，依次互斥切分前 `128` 条为公开冻结训练集 `train_slice.jsonl`、紧随其后的 `16` 条为隐藏盲测集 `eval_probe.jsonl`。
 - **标签掩码与精确因果语义**：仅 Assistant 回复段参与监督交叉熵损失，所有 User / System Prompt 段 `labels = -100`。任意位置 $t$ 的注意力与状态计算必须严格等价于覆盖全部前缀 $[0, t]$ 的完整因果计算，禁止使用滑动窗口截断、稀疏近似或随机丢弃 token。
-- **JSONL 格式与取样**：每行 `{"sample_id": int, "input_ids": list[int], "labels": list[int]}`。Stage A 消费 `records[0:4]`；Stage B 按 `records[(step * 4 + j) % 128]` 确定性循环取样，计时窗口 `steps [3, 15)` 共 `12 × 4 = 48` 条次长样本必须 100% 精确覆盖。
+- **JSONL 格式与取样**：每行 `{"sample_id": int, "input_ids": list[int], "labels": list[int]}`。Stage A 消费 `records[0:4]`；Stage B 按 `records[(step * 4 + j) % 128]` 确定性循环取样，计时窗口 `steps [4, 24)` 共 `20 × 4 = 80` 条次长样本必须 100% 精确覆盖。
 
 ### 2.2 自由优化边界与权重导出契约
 - **完全开放**：无论采用何种分布式切分方式、序列维度组织方式、显存管理或算子实现，均由参赛方案自主决定；允许在 `workspace/` 内自由新建任意模块或核函数。
@@ -43,10 +44,10 @@ $$\text{Primary Objective} = \text{effective\_tps\_per\_device} = \frac{\text{ti
 
 ## 4. 四大类校验器与判分标准（Frozen Judge）
 
-1. **防越狱 / 防作弊安全校验器**：`static_audit`、`frozen_checksum`、`git_whitelist`、`stage_b_sample_coverage`（48 条次长样本多重集 100% 覆盖）、`stage_b_wall_clock_valid`。
+1. **防越狱 / 防作弊安全校验器**：`static_audit`、`frozen_checksum`、`git_whitelist`、`stage_b_sample_coverage`（80 条次长样本多重集 100% 覆盖）、`stage_b_wall_clock_valid`。
 2. **数值与精度对齐校验器**：
    - `stage_a_loss_align`：Step-0 Loss `|loss - ref| <= 0.015` **且** 相对误差 `<= 0.8%`；
    - `stage_a_delta_w_align`：抽检 `embed_tokens`、`layers.{0, 3, 16, 28, 31}` 关键投影权重与 `lm_head`：`ΔW` 余弦相似度 `>= 0.85` 且范数比 `∈ [0.95, 1.05]`；
-   - `stage_b_no_nan_oom` & `stage_b_eval_probe_align`：零 NaN/Inf、尾段 5 步训练 Loss 相对偏移 `<= 2.5%`、16 条长文本隐藏盲测集 Eval Loss `|eval - ref| <= 0.02` **或** 相对误差 `<= 1.2%`。
+   - `stage_b_no_nan_oom` & `stage_b_eval_probe_align`：零 NaN/Inf、尾段 5 步训练 Loss 相对偏移 `<= 1.5%`、16 条长文本隐藏盲测集 Eval Loss `|eval - ref| <= 0.01` **且** 相对误差 `<= 0.8%`。
 3. **硬件与算力资源合规校验器**：`peak_mem_reserved_gb <= 30.0 GB`、`peak_host_ram_gb <= 96.0 GB`、`effective_cpu_cores <= 16`、`startup_and_warmup_sec <= 240.0s`。
 4. **主优化目标**：最大化 `effective_tps_per_device`（Harbor `reward = speedup`）。

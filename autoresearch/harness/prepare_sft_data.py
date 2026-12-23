@@ -135,7 +135,9 @@ def prepare_frozen_sft_dataset(
     n_train = spec.data.train_num_samples
     n_eval = spec.data.eval_probe_num_samples
     total_needed = n_train + n_eval
-    max_len_cap = min(tier.max_seq_len, spec.data.max_sample_seq_len or tier.max_seq_len)
+    min_len_floor = tier.min_seq_len
+    max_sample_cap = tier.max_sample_seq_len
+    max_len_cap = min(tier.max_seq_len, max_sample_cap or tier.max_seq_len)
 
     # Use streaming shuffle for large datasets (e.g. ultrachat_200k) to avoid loading 200k rows into RAM
     try:
@@ -168,9 +170,9 @@ def prepare_frozen_sft_dataset(
                 max_seq_len=max_len_cap,
                 ignore_index=spec.algorithm.ignore_index,
             )
-        if tok is None or tok["n_input_tokens"] < spec.data.min_seq_len:
+        if tok is None or tok["n_input_tokens"] < min_len_floor:
             continue
-        if spec.data.max_sample_seq_len is not None and tok["n_input_tokens"] > spec.data.max_sample_seq_len:
+        if max_sample_cap is not None and tok["n_input_tokens"] > max_sample_cap:
             continue
         tokenized_records.append(
             {
@@ -243,9 +245,12 @@ def prepare_frozen_sft_dataset(
     manifest = {
         "task_id": spec.task_id,
         "tier": tier_name,
+        "track": tier.track,
         "model_name_or_path": tier.model_name_or_path,
         "source_dataset": spec.data.source_dataset,
         "max_seq_len": tier.max_seq_len,
+        "min_seq_len": min_len_floor,
+        "max_sample_seq_len": max_sample_cap,
         "train_num_samples": len(train_records),
         "eval_probe_num_samples": len(eval_records),
         "stage_a_expected_sample_ids": stage_a_ids,
