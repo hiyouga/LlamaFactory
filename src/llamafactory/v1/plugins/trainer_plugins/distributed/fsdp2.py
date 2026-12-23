@@ -129,6 +129,10 @@ def get_transformer_layer_cls(model: HFModel) -> set[type[nn.Module]]:
 def _save_pretrained(model: HFModel, output_dir: str, state_dict: dict) -> None:
     """Serialize remote model code using its original class instead of FSDP2's generated wrapper."""
     model_cls = type(model)
+    if getattr(model, "_vocab_embeddings", None) and not is_lora_model(model):
+        from .fsdpturbo.vocab import export_host_vocab
+
+        export_host_vocab(model, state_dict)
     if isinstance(model, FSDPModule) and getattr(model_cls, "_auto_class", None) is not None:
         # fully_shard creates a class with bases (FSDPModule, original_model_class).
         # HF otherwise copies PyTorch's FSDP source and writes an unloadable auto_map.
@@ -161,10 +165,11 @@ def save_checkpoint(model: HFModel, optimizer: torch.optim.Optimizer, ckpt_dir: 
     # Always save DCP format for resume capability
     options = StateDictOptions(full_state_dict=False, cpu_offload=True)
 
-    model_state = get_model_state_dict(model, options=options)
+    state = optimizer.dcp_state_dict(model) if hasattr(optimizer, "dcp_state_dict") else None
+    model_state = state["model"] if state is not None else get_model_state_dict(model, options=options)
     dcp.save(state_dict=model_state, checkpoint_id=os.path.join(ckpt_dir, "model"))
 
-    optim_state = get_optimizer_state_dict(model, optimizer, options=options)
+    optim_state = state["optim"] if state is not None else get_optimizer_state_dict(model, optimizer, options=options)
     dcp.save(state_dict=optim_state, checkpoint_id=os.path.join(ckpt_dir, "optimizer"))
 
     # Additionally save HF format if requested
@@ -340,13 +345,16 @@ class FSDP2Engine:
 
         return model
 
+    def _materialize_parameters(self, model: HFModel, device: torch.device) -> None:
+        model.to_empty(device=device)
+
     @torch.no_grad()
     def materialize_and_load(self, model: HFModel, hf_model_path: str, dcp_path: str = None):
         if self.rank == 0:
             logger.info("Materializing sharded model params...")
 
         device = get_current_accelerator()
-        model.to_empty(device=device)
+        self._materialize_parameters(model, device)
 
         if dcp_path and os.path.exists(dcp_path):
             if self.rank == 0:
@@ -557,6 +565,7 @@ class FSDP2Engine:
 
         # Meta materialization also empties persistent buffers. Use live checkpoint tensors for both.
         tensor_map = model.state_dict(keep_vars=True)
+        external_keys = getattr(self, "_external_checkpoint_keys", ())
         conversion_ctx = self._try_build_hf_weight_conversion_context(model)
         total_files = len(checkpoint_files)
 
@@ -569,6 +578,8 @@ class FSDP2Engine:
 
                 with safe_open(ckpt_file, framework="pt", device="cpu") as f:
                     for key in sorted(f.keys(), key=sort_key):
+                        if key in external_keys:
+                            continue
                         renamed_key = key
                         source_pattern = None
                         if conversion_ctx is not None:

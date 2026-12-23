@@ -194,7 +194,11 @@ class BaseTrainer:
 
     def _init_optimizer(self) -> None:
         """Init optimizer."""
-        if self.args.optim_config is None:
+        if getattr(self.model, "_vocab_embeddings", None):
+            from ..plugins.trainer_plugins.distributed.fsdpturbo.vocab import create_host_vocab_optimizer
+
+            self.optimizer = create_host_vocab_optimizer(self.model, self.args)
+        elif self.args.optim_config is None:
             _trainable_params = [p for p in self.model.parameters() if p.requires_grad]
             self.optimizer = torch.optim.AdamW(_trainable_params, lr=self.args.learning_rate)
         else:

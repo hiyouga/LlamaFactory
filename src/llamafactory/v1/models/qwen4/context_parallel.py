@@ -19,7 +19,6 @@ from functools import partial
 import torch
 import torch.distributed as dist
 import torch.nn.functional as F
-from torch.utils.checkpoint import checkpoint
 
 from ...accelerator.interface import Dim, DistributedInterface
 from ...plugins.model_plugins.parallelization.batch import SEQUENCE_PARALLEL_INPUT_KEYS, split_sequence_tensor
@@ -43,77 +42,36 @@ def _prepare_qwen4_batch(inputs: BatchInput, *, padding_multiple: int) -> BatchI
     return batch
 
 
-def _indexed_attention_with_cp(attention, group, hidden_states, position_embeddings, attention_mask, **kwargs):
-    from fsdp_turbo.distributed.context_parallel.kv_allgather.utils import kv_allgather
-    from fsdp_turbo.ops.qsa import qsa_compress_block_keys, qsa_selected_token_mask
-    from transformers.models.qwen4_moe.modeling_qwen4_moe import apply_rotary_pos_emb, repeat_kv
+class _ContextParallelKV:
+    """Supply local queries with the KV prefix through Qwen4's cache protocol.
 
-    batch, length, _ = hidden_states.shape
-    head_shape = (batch, length, -1, attention.head_dim)
-    query, gate = attention.q_proj(hidden_states).view(batch, length, -1, attention.head_dim * 2).chunk(2, dim=-1)
-    query = attention.q_norm(query).transpose(1, 2)
-    key = attention.k_norm(attention.k_proj(hidden_states).view(head_shape)).transpose(1, 2)
-    value = attention.v_proj(hidden_states).view(head_shape).transpose(1, 2)
-    query, key = apply_rotary_pos_emb(query, key, *position_embeddings)
-    key = kv_allgather(key, group)
-    value = kv_allgather(value, group)
+    A training forward exchanges current KV tensors without retaining past steps.
+    The model owns projection, RoPE, block selection, attention, and output gating.
+    """
 
-    indexer = attention.indexer
-    ratio = indexer.compress_ratio
-    cos, sin = position_embeddings
-    with torch.no_grad():
-        index_width = indexer.index_n_heads * indexer.index_head_dim
-        index_query, index_key = indexer.index_qk_proj(hidden_states).split(
-            (index_width, indexer.index_head_dim), dim=-1
-        )
-        index_query = indexer.q_layernorm(index_query.unflatten(-1, (indexer.index_n_heads, indexer.index_head_dim)))
-        index_query = apply_rotary_pos_emb(index_query, cos=cos, sin=sin, unsqueeze_dim=2)
-        block_keys = qsa_compress_block_keys(
-            index_key, cos, sin, indexer.k_layernorm.weight, rms_norm_eps=indexer.k_layernorm.eps, compress_ratio=ratio
-        )
-        block_keys = kv_allgather(block_keys, group, gather_dim=1)
+    def __init__(self, group):
+        self.group = group
+        self.prefix_shards = dist.get_rank(group) + 1
 
-    offset = dist.get_rank(group) * length
-    positions = torch.arange(attention_mask.shape[-1], device=query.device)
-    # Align chunks to compressed blocks and bound the per-rank attention mask.
-    chunk_size = 128 + (-128 % ratio)
+    def _prefix(self, tensor, dim):
+        from fsdp_turbo.distributed.context_parallel.kv_allgather.utils import kv_allgather
 
-    def attend(query_chunk, full_key, full_value, start, end):
-        prefix_end = offset + end
-        with torch.no_grad():
-            causal = positions[:prefix_end] <= positions[offset + start : prefix_end, None]
-            visible = causal & attention_mask[:, None, None, :prefix_end]
-            selected = qsa_selected_token_mask(
-                index_query[:, start:end],
-                None,
-                None,
-                None,
-                visible,
-                None,
-                rms_norm_eps=indexer.k_layernorm.eps,
-                token_budget=indexer.token_budget,
-                compress_ratio=ratio,
-                validate_prefix_mask=False,
-                block_keys=block_keys[:, : prefix_end // ratio],
-            )
-        return F.scaled_dot_product_attention(
-            query_chunk,
-            repeat_kv(full_key[:, :, :prefix_end], attention.num_key_value_groups),
-            repeat_kv(full_value[:, :, :prefix_end], attention.num_key_value_groups),
-            attn_mask=selected,
-            dropout_p=attention.attention_dropout if attention.training else 0.0,
-            scale=attention.scaling,
-        )
+        gathered = kv_allgather(tensor, self.group, gather_dim=dim)
+        return gathered.narrow(dim, 0, self.prefix_shards * tensor.size(dim))
 
-    chunks = []
-    recompute = torch.is_grad_enabled() and any(tensor.requires_grad for tensor in (query, key, value))
-    for start in range(0, length, chunk_size):
-        end = min(start + chunk_size, length)
-        inputs = (query[:, :, start:end], key, value, start, end)
-        chunks.append(checkpoint(attend, *inputs, use_reentrant=False) if recompute else attend(*inputs))
+    def update(self, key, value, layer_idx, **kwargs):
+        return self._prefix(key, 2), self._prefix(value, 2)
 
-    output = torch.cat(chunks, dim=2).transpose(1, 2).reshape(batch, length, -1)
-    return attention.o_proj(output * gate.reshape(batch, length, -1).sigmoid()), None
+    def get_compression_tail(self, layer_idx):
+        return None  # Each shard starts at a compression block boundary.
+
+    def update_compressed_states(self, keys, *args, **kwargs):
+        return self._prefix(keys, 1)
+
+    def prepare_attention(self, module, args, kwargs):
+        kwargs["cache"] = self
+        kwargs.pop("qsa_block_mask", None)  # The fast mask assumes local queries start at zero.
+        return args, kwargs
 
 
 def _prepend_left_context(tensor, width, group, pad_value):
@@ -134,20 +92,20 @@ def _prepend_left_context(tensor, width, group, pad_value):
 
 
 def _install_ple_hooks(ple, group):
+    def with_context(forward, width, pad_value):
+        def run(tensor, cache, **kwargs):
+            extended = _prepend_left_context(tensor, width, group, pad_value)
+            return forward(extended, cache, **kwargs)[:, -tensor.shape[1] :]
+
+        return run
+
     embedding = ple.ple_embedding
-    embed = embedding.forward
-    short_conv = ple._short_conv
-
-    def embed_with_context(input_ids, cache, **kwargs):
-        extended = _prepend_left_context(input_ids, embedding.context_len, group, embedding.eos_token_id)
-        return embed(extended, cache, **kwargs)[:, -input_ids.shape[1] :]
-
-    def convolve_with_context(hidden_states, cache, **kwargs):
-        extended = _prepend_left_context(hidden_states, ple.short_conv_state_len, group, 0)
-        return short_conv(extended, cache, **kwargs)[:, -hidden_states.shape[1] :]
-
-    embedding.forward = embed_with_context
-    ple._short_conv = convolve_with_context
+    # The native model can prefetch Host VP rows before the decoder calls PLE.
+    if hasattr(embedding, "_ngram_ids"):
+        embedding._ngram_ids = with_context(embedding._ngram_ids, embedding.context_len, embedding.eos_token_id)
+    else:
+        embedding.forward = with_context(embedding.forward, embedding.context_len, embedding.eos_token_id)
+    ple._short_conv = with_context(ple._short_conv, ple.short_conv_state_len, 0)
 
 
 @SequenceParallelModelPlugin("qwen4_kv").register()
@@ -172,6 +130,7 @@ def install_qwen4_kv_cp(model, cp_size: int) -> None:
     mesh = interface.get_device_mesh(Dim.CP)
     group = interface.get_group(Dim.CP)
     set_ulysses_sequence_parallel_group(group)
+    kv = _ContextParallelKV(group)
 
     def split_language_input(_module, args, kwargs):
         if kwargs.get("cache") is not None:
@@ -183,8 +142,9 @@ def install_qwen4_kv_cp(model, cp_size: int) -> None:
         mask = torch.ones(embeds.shape[:2], dtype=torch.bool, device=embeds.device) if mask is None else mask.bool()
         if mask.shape != embeds.shape[:2] or (mask[:, 1:] & ~mask[:, :-1]).any():
             raise ValueError("Qwen4 context parallelism requires a right-padded validity mask.")
+        end = kv.prefix_shards * (embeds.size(1) // cp_size)
         kwargs["attention_mask"] = {
-            "indexed_attention": mask,
+            "indexed_attention": F.pad(mask[:, :end].cumsum(-1), (1, 0)),
             "linear_attention": split_sequence_tensor(mask, mesh),
         }
         positions = kwargs.get("position_ids")
@@ -208,5 +168,5 @@ def install_qwen4_kv_cp(model, cp_size: int) -> None:
             layer.linear_attn.causal_conv1d_fn = causal_conv_adapter
             layer.linear_attn.chunk_gated_delta_rule = torch_chunk_gated_delta_rule
         else:
-            layer.self_attn.forward = partial(_indexed_attention_with_cp, layer.self_attn, group)
+            layer.self_attn.register_forward_pre_hook(kv.prepare_attention, with_kwargs=True)
     apply_gdn_attention(base, cp_size)

@@ -132,7 +132,9 @@ class ChunkLoss:
 
     def __init__(self, model: HFModel, chunk_size: int) -> None:
         self._output_head = model.get_output_embeddings()
-        if type(self._output_head) is not nn.Linear:
+        if type(self._output_head) is not nn.Linear and not (
+            isinstance(self._output_head, nn.Linear) and callable(getattr(model, "configure_chunk_loss", None))
+        ):
             raise TypeError("Chunk Loss requires `get_output_embeddings()` to return a plain `torch.nn.Linear`.")
 
         self.chunk_size = chunk_size

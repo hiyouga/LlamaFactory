@@ -36,6 +36,8 @@ from transformers import AutoConfig, AutoProcessor, AutoTokenizer
 from ..accelerator.helper import DeviceType
 from ..accelerator.interface import DistributedInterface
 from ..config.model_args import ModelArguments, ModelClass
+from ..config.training_args import TrainingArguments
+from ..models import get_model_adapter
 from ..utils import logging
 from ..utils.helper import get_tokenizer, is_tokenizer
 from ..utils.packages import check_version
@@ -52,17 +54,20 @@ class ModelEngine:
     Args:
         model_args: Model arguments.
         is_train: Whether to train the model.
+        training_args: Backend settings needed before allocating model weights.
     """
 
     def __init__(
         self,
         model_args: ModelArguments,
         is_train: bool = False,
+        training_args: TrainingArguments | None = None,
     ) -> None:
         self.args = model_args
         """Model arguments."""
         self.is_train = is_train
         """Whether to train the model."""
+        self.training_args = training_args
         self.processor = self._init_processor()
         """Tokenizer or multi-modal processor."""
         self._sync_chat_template()
@@ -192,12 +197,29 @@ class ModelEngine:
 
             AutoClass = AutoModel
 
+        init_mode = self.args.init_config.name if self.args.init_config is not None else "init_on_default"
+        training_args = self.training_args
+        dist_config = training_args.dist_config if training_args is not None else None
+        turbo = dist_config is not None and dist_config.name == "fsdpturbo"
+        pure_bf16 = turbo and dist_config.get("pure_bf16", False)
+        if pure_bf16 and not training_args.bf16:
+            raise ValueError("pure_bf16 requires bf16 training.")
+        if turbo and dist_config.get("host_vp_size") is not None and init_mode != "init_on_meta":
+            raise ValueError("Host VP requires init_config.name: init_on_meta.")
+        native_class = None
+        if turbo and self.args.model_class == ModelClass.LLM:
+            adapter = get_model_adapter(self.model_config.model_type)
+            get_native_class = getattr(adapter, "get_fsdpturbo_model_class", None)
+            if get_native_class is not None:
+                native_class = get_native_class(self.model_config, training_args)
+
         if init_device.type == DeviceType.META:
             assert self.args.quant_config is None, "Quantization is not supported with meta device."
             with init_empty_weights():
-                model = AutoClass.from_config(self.model_config, attn_implementation=self.args.flash_attn)
+                factory = native_class._from_config if native_class is not None else AutoClass.from_config
+                model = factory(self.model_config, attn_implementation=self.args.flash_attn)
         else:
-            model = AutoClass.from_pretrained(
+            model = (native_class or AutoClass).from_pretrained(
                 self.args.model,
                 config=self.model_config,
                 dtype="auto",
@@ -206,7 +228,6 @@ class ModelEngine:
                 **init_kwargs,
             )
 
-        init_mode = self.args.init_config.name if self.args.init_config is not None else "init_on_default"
         model._init_mode = init_mode
 
         if hasattr(model, "thinker"):
@@ -216,7 +237,7 @@ class ModelEngine:
         if self.args.peft_config is None:
             if self.is_train:
                 logger.info_rank0("Fine-tuning mode: full tuning")
-                model = model.to(torch.float32)
+                model = model.to(torch.bfloat16 if pure_bf16 else torch.float32)
             else:
                 logger.info_rank0("Inference the original model")
         else:

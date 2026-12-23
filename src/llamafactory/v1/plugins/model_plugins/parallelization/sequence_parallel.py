@@ -44,11 +44,16 @@ class SequenceParallelLossPlugin(BasePlugin):
 def apply_sequence_parallel(model, cp_size: int):
     from .hook import install_sequence_parallel_hook
 
+    group = DistributedInterface().get_group(Dim.CP)
+    configure_cp = getattr(model, "configure_context_parallel", None)
+    if callable(configure_cp):
+        configure_cp(cp_group=group, ulysses_group=group)
+        return
+
     if model.config._attn_implementation != "flash_attention_2":
         raise ValueError("Sequence parallelism requires flash attention. Please set `flash_attn: flash_attention_2`.")
 
     install_sequence_parallel_hook(model)
-    group = DistributedInterface().get_group(Dim.CP)
     apply_ulysses_attention(model, cp_size, group)
     apply_gdn_attention(model, cp_size)
 

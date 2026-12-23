@@ -14,7 +14,17 @@
 
 """Qwen4 native rendering and distributed adapters."""
 
-from .distributed import get_fsdp2_wrap_modules, register_fsdpturbo_ep_spec
+from .distributed import (
+    get_fsdp2_wrap_modules,
+    get_fsdpturbo_model_class,
+    get_host_vocab_modules,
+    register_fsdpturbo_ep_spec,
+)
 
 
-__all__ = ["get_fsdp2_wrap_modules", "register_fsdpturbo_ep_spec"]
+__all__ = [
+    "get_fsdp2_wrap_modules",
+    "get_fsdpturbo_model_class",
+    "get_host_vocab_modules",
+    "register_fsdpturbo_ep_spec",
+]

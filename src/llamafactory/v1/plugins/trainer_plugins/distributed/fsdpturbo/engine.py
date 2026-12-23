@@ -27,11 +27,11 @@ logger = get_logger(__name__)
 
 
 class FSDPTurboFSDP2Engine(FSDP2Engine):
-    """FSDPTurbo EP adapter that reuses LlamaFactory's init/load flow.
+    """FSDPTurbo adapter that reuses LlamaFactory's init/load flow.
 
     Design:
-    - FSDPTurbo owns EP / EFSDP only.
-    - LlamaFactory owns PEFT / FSDP / CP / init-load / checkpoint lifecycle.
+    - FSDPTurbo owns EP, EFSDP and host vocabulary shards.
+    - LlamaFactory owns PEFT, outer FSDP and the training lifecycle.
     """
 
     def __init__(self, dist_config: dict, bf16: bool = False):
@@ -201,7 +201,18 @@ class FSDPTurboFSDP2Engine(FSDP2Engine):
     def prepare_model(self, model: HFModel) -> HFModel:
         # Apply FSDPTurbo EP first, then shard the remaining parameters with LlamaFactory FSDP2.
         model, ignored_params = self.prepare_model_ep(model)
+        if self.dist_config.get("host_vp_size") is not None:
+            from .vocab import prepare_host_vocab
+
+            self._external_checkpoint_keys = prepare_host_vocab(model, self)
+            ignored_params.update(model._get_sparse_row_grads(model))
         return super().prepare_model(model, ignored_params=ignored_params)
+
+    def _materialize_parameters(self, model, device):
+        from .vocab import preserve_host_weights
+
+        with preserve_host_weights(model):
+            super()._materialize_parameters(model, device)
 
     def _warmup_grad_norm(self, model: HFModel) -> None:
         """Warm up collectives without stacking gradients from different DTensor meshes."""
@@ -209,8 +220,9 @@ class FSDPTurboFSDP2Engine(FSDP2Engine):
             return
 
         logger.info_rank0("Warming up FSDPTurbo mixed-mesh grad norm computation...")
+        host_weights = model._get_sparse_row_grads(model) if hasattr(model, "_get_sparse_row_grads") else {}
         for param in model.parameters():
-            if param.requires_grad:
+            if param.requires_grad and param not in host_weights:
                 param.grad = torch.zeros_like(param)
 
         with torch.no_grad():

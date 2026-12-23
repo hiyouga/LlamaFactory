@@ -1,0 +1,21 @@
+model: Qwen/Qwen4-35B-A3B
+flash_attn: sdpa
+init_config:
+  name: init_on_meta
+
+dist_config:
+  name: fsdpturbo
+  host_vp_size: 8
+  freeze_host_vocab: false  # Set true to freeze only the CPU n-gram table.
+  pure_bf16: true  # Device weights only. Trainable CPU rows and Adam moments use FP32.
+
+train_dataset: data/v1_sft_demo.yaml
+output_dir: outputs/Qwen4-35B-A3B/full/sft
+micro_batch_size: 1
+global_batch_size: 8
+cutoff_len: 2048
+learning_rate: 1.0e-5
+bf16: true
+enable_activation_checkpointing: true
+chunk_loss_size: 256
+max_steps: 20
