@@ -625,7 +625,6 @@ To enable FlashAttention-2 on the Windows platform, please use the script from [
 
 To install LlamaFactory on Ascend NPU devices, please use Python 3.12 and install the extra dependencies with `pip install -r requirements/npu.txt`. Additionally, you need to install the **Ascend CANN Toolkit and Kernels**. Please follow the [installation tutorial](https://llamafactory.readthedocs.io/en/latest/multibackend/npu/npu_installation.html).
 
-
 You can also download the pre-built Docker images:
 
 ```bash
