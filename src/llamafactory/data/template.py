@@ -1824,6 +1824,17 @@ register_template(
 )
 
 
+# follows the chat templates published with Hunyuan-0.5B/1.8B/4B-Instruct, HY-MT1.5-1.8B and Hy-MT2-1.8B
+register_template(
+    name="hy_dense_small",
+    format_user=StringFormatter(slots=["<｜hy_User｜>{{content}}<｜hy_Assistant｜>"]),
+    format_assistant=StringFormatter(slots=["{{content}}", {"eos_token"}]),
+    format_system=StringFormatter(slots=["{{content}}<｜hy_place▁holder▁no▁3｜>"]),
+    format_prefix=EmptyFormatter(slots=[{"bos_token"}]),
+    stop_words=["<｜hy_place▁holder▁no▁2｜>"],
+)
+
+
 # The following two templates are copied from the official Hy-MT2 chat templates:
 # https://github.com/Tencent-Hunyuan/Hy-MT2/blob/main/train/llama_factory_support/hy_dense_template.py
 register_template(

@@ -555,6 +555,31 @@ def test_qwen3_template(cot_messages: bool):
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize(
+    "model_name",
+    [
+        "Hunyuan-0.5B-Instruct",
+        "Hunyuan-1.8B-Instruct",
+        "Hunyuan-4B-Instruct",
+        "HY-MT1.5-1.8B-Instruct",
+        "Hy-MT2-1.8B-Instruct",
+    ],
+)
+@pytest.mark.parametrize("system", [None, "You are a translator."])
+def test_hunyuan_dense_small_template(model_name: str, system: str | None):
+    tokenizer = AutoTokenizer.from_pretrained(SUPPORTED_MODELS[model_name][DownloadSource.DEFAULT])
+    messages = [{"role": "system", "content": system}] if system else []
+    expected_prompt = tokenizer.apply_chat_template(
+        messages + MESSAGES[:-1], add_generation_prompt=True, tokenize=False
+    )
+    expected_answer = f"{MESSAGES[-1]['content']}<｜hy_place▁holder▁no▁2｜>"
+
+    template = get_template_and_fix_tokenizer(tokenizer, DataArguments(template=DEFAULT_TEMPLATE[model_name]))
+    prompt_ids, answer_ids = template.encode_oneturn(tokenizer, MESSAGES, system)
+    _check_tokenization(tokenizer, (prompt_ids, answer_ids), (expected_prompt, expected_answer))
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
 def test_parse_llama3_template():
     tokenizer = AutoTokenizer.from_pretrained(TINY_LLAMA3)
     template = parse_template(tokenizer)
