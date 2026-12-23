@@ -18,6 +18,7 @@
 # limitations under the License.
 
 import json
+import math
 import os
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Optional, Union
@@ -634,6 +635,108 @@ def get_batch_logps(
         logps = (per_token_logps * loss_mask).sum(-1)
 
     return logps, valid_length
+
+
+def get_packed_batch_logps(
+    logits: "torch.Tensor",
+    labels: "torch.Tensor",
+    position_ids: "torch.Tensor",
+    label_pad_token_id: int = IGNORE_INDEX,
+) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor"]:
+    r"""Compute the per-sequence log probabilities for packed sequences.
+
+    It assumes that padding is placed at the tail, padding labels equal `label_pad_token_id`,
+    and `position_ids` is 2D with each packed sequence starting from 0. `ld_alpha` is not supported.
+
+    Returns:
+        sum_logps: A tensor of shape (total_num_seqs,) containing the sum of log probabilities.
+        valid_length: A tensor of shape (total_num_seqs,) containing the number of non-masked tokens.
+        num_seqs: A tensor of shape (batch_size,) containing the number of packed sequences per row.
+
+    """
+    if logits.shape[:-1] != labels.shape:
+        raise ValueError("Logits (batchsize x seqlen) and labels must have the same shape.")
+    if position_ids.shape != labels.shape:
+        raise ValueError("Position ids and labels must have the same shape.")
+
+    device = logits.device
+    batch_size, seq_len = labels.shape
+
+    shifted_labels = labels[:, 1:].clone()
+    shifted_logits = logits[:, :-1, :]
+    token_mask = shifted_labels != label_pad_token_id
+    shifted_labels[shifted_labels == label_pad_token_id] = 0  # dummy token
+    # causal LM shifted per-token log probabilities
+    per_token_logps = torch.gather(
+        shifted_logits.log_softmax(-1), dim=2, index=shifted_labels.unsqueeze(2)
+    ).squeeze(2)
+
+    # align the token mask and logps back to seq_len, leaving position 0 empty
+    aligned_token_mask = torch.cat(
+        [torch.zeros((batch_size, 1), device=device, dtype=torch.bool), token_mask], dim=1
+    )
+    aligned_token_logps = torch.cat(
+        [torch.zeros((batch_size, 1), device=device, dtype=per_token_logps.dtype), per_token_logps], dim=1
+    )
+
+    # find the last valid label position to exclude trailing padding
+    valid_label_mask = labels != label_pad_token_id
+    has_valid_label = valid_label_mask.any(dim=-1)
+    last_valid_idx = seq_len - 1 - torch.argmax(valid_label_mask.flip(-1).to(torch.int8), dim=-1)
+    last_valid_idx = torch.where(has_valid_label, last_valid_idx, torch.full_like(last_valid_idx, -1))
+    valid_len = last_valid_idx + 1
+    position_arange = torch.arange(seq_len, device=device).unsqueeze(0)
+    valid_token_mask = position_arange < valid_len.unsqueeze(1)
+
+    # identify sequence boundaries by position id resets within the valid region
+    # intersect with `valid_token_mask` instead of `token_mask`, because prompt tokens at
+    # the beginning of a sequence also have IGNORE_INDEX labels but are still valid starts
+    reset_mask = torch.zeros_like(valid_token_mask)
+    reset_mask[:, 0] = True
+    reset_mask[:, 1:] = position_ids[:, 1:] <= position_ids[:, :-1]
+    reset_mask = reset_mask & valid_token_mask
+
+    num_seqs = reset_mask.sum(dim=-1)
+    seq_ids = reset_mask.to(torch.long).cumsum(dim=-1) - 1
+    row_offsets = torch.cumsum(num_seqs, dim=0) - num_seqs
+    global_seq_ids = seq_ids + row_offsets.unsqueeze(1)
+
+    total_num_seqs = int(num_seqs.sum().item())
+    sum_logps = torch.zeros(total_num_seqs, device=device, dtype=per_token_logps.dtype)
+    valid_length = torch.zeros(total_num_seqs, device=device, dtype=torch.long)
+    flat_global_seq_ids = global_seq_ids[aligned_token_mask]
+    # aggregate per-token logps and valid lengths into their corresponding packed sequence
+    sum_logps.scatter_add_(0, flat_global_seq_ids, aligned_token_logps[aligned_token_mask])
+    valid_length.scatter_add_(0, flat_global_seq_ids, torch.ones_like(flat_global_seq_ids))
+
+    return sum_logps, valid_length, num_seqs
+
+
+_LOG2 = math.log(2)  # branch point of log1mexp, i.e. log(1 - P) == log(0.5)
+
+
+def log1mexp(x: "torch.Tensor") -> "torch.Tensor":
+    r"""Compute log(1 - exp(x)) accurately for x <= 0.
+
+    The naive `torch.log1p(-torch.exp(x))` returns -inf once `exp(x)` rounds to 1.0 (the
+    catastrophic cancellation of `1 - exp(x)`), while `torch.log(-torch.expm1(x))` returns 0
+    once `exp(x)` is small enough that `1 - exp(x)` rounds to 1.0 (the absorption of a tiny
+    value by a number close to one). Following Mächler (2012), we switch between the two
+    equivalent forms at x = -log(2), where both of them stay within a few ulps of the exact
+    value.
+
+    Both branches are evaluated on their own safe domain on purpose: `torch.where` computes
+    both sides, and the unselected `log1p(-1.0)` would give -inf, whose backward (0 * inf)
+    would turn the gradient into NaN.
+
+    """
+    # Clamp each input to its branch domain: torch.where evaluates both branches,
+    # so this keeps the unselected branch finite; on the selected branch, it is a no-op.
+    eps = torch.finfo(x.dtype).eps  # fp32 约 1.19e-7，也可写成 1e-6
+    # max=-eps 避免 x -> 0/0+ 的 -inf 与 0*inf
+    hi = torch.log(-torch.expm1(x.clamp(min=-_LOG2,max=-eps)))
+    lo = torch.log1p(-torch.exp(x.clamp(max=-_LOG2)))
+    return torch.where(x > -_LOG2, hi, lo)
 
 
 def dft_loss_func(

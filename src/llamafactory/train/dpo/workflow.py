@@ -50,6 +50,10 @@ def run_dpo(
         model=model,
         pad_to_multiple_of=8,
         label_pad_token_id=IGNORE_INDEX if data_args.ignore_pad_token_for_loss else tokenizer.pad_token_id,
+        # support neat_packing block-diagonal attention mask and compute dtype alignment
+        block_diag_attn=model_args.block_diag_attn,
+        attn_implementation=getattr(model.config, "_attn_implementation", None),
+        compute_dtype=model_args.compute_dtype,
         **tokenizer_module,
     )
 

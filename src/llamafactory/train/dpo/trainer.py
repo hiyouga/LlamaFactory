@@ -32,7 +32,14 @@ from typing_extensions import override
 from ...extras.constants import IGNORE_INDEX
 from ...extras.packages import is_transformers_version_greater_than
 from ..callbacks import SaveProcessorCallback
-from ..trainer_utils import create_custom_optimizer, create_custom_scheduler, get_batch_logps, nested_detach
+from ..trainer_utils import (
+    create_custom_optimizer,
+    create_custom_scheduler,
+    get_batch_logps,
+    get_packed_batch_logps,
+    log1mexp,
+    nested_detach,
+)
 
 
 if TYPE_CHECKING:
@@ -83,6 +90,7 @@ class CustomDPOTrainer(DPOTrainer):
         self.label_smoothing = finetuning_args.dpo_label_smoothing
         self.simpo_gamma = finetuning_args.simpo_gamma
         self.ld_alpha = finetuning_args.ld_alpha
+        self._is_packed_batch = False  # whether the current batch comes from packed pairwise data
 
         Trainer.__init__(self, model=model, **kwargs)
         self.model_accepts_loss_kwargs = False  # overwrite trainer's default behavior
@@ -149,9 +157,7 @@ class CustomDPOTrainer(DPOTrainer):
 
     def odds_ratio_loss(self, chosen_logps: "torch.Tensor", rejected_logps: "torch.Tensor") -> "torch.Tensor":
         r"""Compute ORPO's odds ratio (OR) loss for batched log probabilities of the policy model."""
-        log_odds = (chosen_logps - rejected_logps) - (
-            torch.log1p(-torch.exp(chosen_logps)) - torch.log1p(-torch.exp(rejected_logps))
-        )
+        log_odds = (chosen_logps - rejected_logps) - (log1mexp(chosen_logps) - log1mexp(rejected_logps))
         sft_loss = -chosen_logps
         odds_ratio_loss = -F.logsigmoid(log_odds)
         orpo_loss = sft_loss + self.beta * odds_ratio_loss
@@ -226,22 +232,54 @@ class CustomDPOTrainer(DPOTrainer):
         if self.finetuning_args.use_ref_model:
             batch = nested_detach(batch, clone=True)  # avoid error
 
-        labels = batch.pop("labels")  # dpo do not need compute loss in forward
-        all_logits: torch.Tensor = model(**batch, return_dict=True, use_cache=False).logits.to(torch.float32)
-        all_logps, valid_length = get_batch_logps(
-            logits=all_logits, labels=labels, ld_alpha=(self.ld_alpha if not is_ref_model else None)
-        )
-        if self.loss_type in ["ipo", "orpo", "simpo"]:
-            all_logps = all_logps / valid_length
+        # `_packed` may have been popped in `compute_loss`, fall back to the instance flag
+        is_packed = bool(batch.get("_packed", getattr(self, "_is_packed_batch", False)))
+        model_inputs = batch
+        if "_packed" in batch:  # remove the marker before passing inputs to the model
+            model_inputs = {key: value for key, value in batch.items() if key != "_packed"}
 
-        batch_size = batch["input_ids"].size(0) // 2
-        chosen_logps, rejected_logps = all_logps.split(batch_size, dim=0)
-        chosen_logits, rejected_logits = all_logits.split(batch_size, dim=0)
-        chosen_length, _ = valid_length.split(batch_size, dim=0)
-        if self.loss_type in ["ipo", "orpo", "simpo"]:
-            chosen_logps_avg = chosen_logps
+        labels = batch.pop("labels")  # dpo do not need compute loss in forward
+        model_inputs.pop("labels", None)
+        all_logits: torch.Tensor = model(**model_inputs, return_dict=True, use_cache=False).logits.to(torch.float32)
+        if is_packed:
+            # split logits back to each original sequence using position_ids resets
+            all_logps, valid_length, num_seqs = get_packed_batch_logps(
+                logits=all_logits,
+                labels=labels,
+                position_ids=batch["position_ids"],
+            )
+            if self.loss_type in ["ipo", "orpo", "simpo"]:
+                all_logps = all_logps / valid_length
+
+            # chosen and rejected chunks share the same pair order and sequence count
+            num_chunks = batch["input_ids"].size(0) // 2
+            chosen_num_seqs = num_seqs[:num_chunks]
+            if not torch.equal(chosen_num_seqs, num_seqs[num_chunks:]):
+                raise ValueError("Chosen and rejected packed rows should contain the same number of sequences.")
+
+            # global sequence order is [all chosen seqs, all rejected seqs]
+            num_chosen = int(chosen_num_seqs.sum().item())
+            chosen_logps, rejected_logps = all_logps[:num_chosen], all_logps[num_chosen:]
+            chosen_logits, rejected_logits = all_logits.split(num_chunks, dim=0)
+            if self.loss_type in ["ipo", "orpo", "simpo"]:
+                chosen_logps_avg = chosen_logps
+            else:
+                chosen_logps_avg = chosen_logps / valid_length[:num_chosen]
         else:
-            chosen_logps_avg = chosen_logps / chosen_length
+            all_logps, valid_length = get_batch_logps(
+                logits=all_logits, labels=labels, ld_alpha=(self.ld_alpha if not is_ref_model else None)
+            )
+            if self.loss_type in ["ipo", "orpo", "simpo"]:
+                all_logps = all_logps / valid_length
+
+            batch_size = batch["input_ids"].size(0) // 2
+            chosen_logps, rejected_logps = all_logps.split(batch_size, dim=0)
+            chosen_logits, rejected_logits = all_logits.split(batch_size, dim=0)
+            chosen_length, _ = valid_length.split(batch_size, dim=0)
+            if self.loss_type in ["ipo", "orpo", "simpo"]:
+                chosen_logps_avg = chosen_logps
+            else:
+                chosen_logps_avg = chosen_logps / chosen_length
 
         return {
             "chosen_logps": chosen_logps,
@@ -321,7 +359,14 @@ class CustomDPOTrainer(DPOTrainer):
         self, model: "PreTrainedModel", inputs: dict[str, "torch.Tensor"], return_outputs: bool = False, **kwargs
     ) -> Union["torch.Tensor", tuple["torch.Tensor", list["torch.Tensor"]]]:
         r"""Subclass and override to accept extra kwargs."""
-        return super().compute_loss(model, inputs, return_outputs)
+        # pop `_packed` before calling the parent trainer to avoid an unknown forward input,
+        # and keep the packed flag available to `concatenated_forward` inside the call chain
+        is_packed = inputs.pop("_packed", False)
+        self._is_packed_batch = bool(is_packed) or getattr(self, "_is_packed_batch", False)
+        try:
+            return super().compute_loss(model, inputs, return_outputs)
+        finally:
+            self._is_packed_batch = False
 
     @override
     def log(self, logs: dict[str, float], *args, **kwargs) -> None:
