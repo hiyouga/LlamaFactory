@@ -733,8 +733,8 @@ def log1mexp(x: "torch.Tensor") -> "torch.Tensor":
     # Clamp each input to its branch domain: torch.where evaluates both branches,
     # so this keeps the unselected branch finite; on the selected branch, it is a no-op.
     eps = torch.finfo(x.dtype).eps  # fp32 约 1.19e-7，也可写成 1e-6
-    x = x.clamp(max=-eps)           # 避免 x -> 0/0+ 的 -inf 与 0*inf
-    hi = torch.log(-torch.expm1(x.clamp(min=-_LOG2)))
+    # max=-eps 避免 x -> 0/0+ 的 -inf 与 0*inf
+    hi = torch.log(-torch.expm1(x.clamp(min=-_LOG2,max=-eps)))
     lo = torch.log1p(-torch.exp(x.clamp(max=-_LOG2)))
     return torch.where(x > -_LOG2, hi, lo)
 
