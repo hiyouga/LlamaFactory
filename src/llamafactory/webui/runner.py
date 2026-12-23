@@ -17,6 +17,7 @@ import os
 from collections.abc import Generator
 from copy import deepcopy
 from subprocess import Popen, TimeoutExpired
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 from transformers.utils import is_torch_npu_available
@@ -72,6 +73,7 @@ class Runner:
         """ State """
         self.aborted = False
         self.running = False
+        self.finish_lock = Lock()
 
     def set_abort(self) -> None:
         self.aborted = True
@@ -126,8 +128,8 @@ class Runner:
         gr.Info(finish_info)
         self.trainer = None
         self.aborted = False
-        self.running = False
         self.running_data = None
+        self.running = False  # last, a new run may start from here
         torch_gc()
 
     def _parse_train_args(self, data: dict["Component", Any]) -> dict[str, Any]:
@@ -421,8 +423,11 @@ class Runner:
 
     def monitor(self):
         r"""Monitorgit the training progress and logs."""
-        self.aborted = False
+        if not self.running:  # reloading the page monitors the same run again, keep its abort request
+            self.aborted = False
+
         self.running = True
+        trainer = self.trainer
 
         get = lambda elem_id: self.running_data[self.manager.get_elem_by_id(elem_id)]
         lang, model_name, finetuning_type = get("top.lang"), get("top.model_name"), get("top.finetuning_type")
@@ -457,33 +462,39 @@ class Runner:
                 yield return_dict
 
             try:
-                stderr = self.trainer.communicate(timeout=2)[1]
-                return_code = self.trainer.returncode
+                stderr = trainer.communicate(timeout=2)[1]
+                return_code = trainer.returncode
             except TimeoutExpired:
                 continue
 
-        if return_code == 0 or self.aborted:
-            finish_info = ALERTS["info_finished"][lang]
-            if self.do_train:
-                finish_log = ALERTS["info_finished"][lang] + "\n\n" + running_log
-            else:
-                finish_log = load_eval_results(os.path.join(output_path, "all_results.json")) + "\n\n" + running_log
-        else:
-            if stderr is None:
-                webui_log_path = os.path.join(output_path, "webui_subprocess.log")
-                if os.path.exists(webui_log_path):
-                    with open(webui_log_path, "rb") as f:
-                        f.seek(0, os.SEEK_END)
-                        f.seek(max(f.tell() - 20000, 0))
-                        stderr = f.read().decode("utf-8", errors="replace")
+        with self.finish_lock:  # reloading the page adds a monitor, only one of them may finish the run
+            if self.trainer is not trainer:
+                return
+
+            if return_code == 0 or self.aborted:
+                finish_info = ALERTS["info_finished"][lang]
+                if self.do_train or self.aborted:  # an aborted evaluation does not save its results
+                    finish_log = ALERTS["info_finished"][lang] + "\n\n" + running_log
                 else:
-                    stderr = "No subprocess log file found."
+                    finish_log = (
+                        load_eval_results(os.path.join(output_path, "all_results.json")) + "\n\n" + running_log
+                    )
+            else:
+                if stderr is None:
+                    webui_log_path = os.path.join(output_path, "webui_subprocess.log")
+                    if os.path.exists(webui_log_path):
+                        with open(webui_log_path, "rb") as f:
+                            f.seek(0, os.SEEK_END)
+                            f.seek(max(f.tell() - 20000, 0))
+                            stderr = f.read().decode("utf-8", errors="replace")
+                    else:
+                        stderr = "No subprocess log file found."
 
-            print(stderr)
-            finish_info = ALERTS["err_failed"][lang]
-            finish_log = ALERTS["err_failed"][lang] + f" Exit code: {return_code}\n\n```\n{stderr}\n```\n"
+                print(stderr)
+                finish_info = ALERTS["err_failed"][lang]
+                finish_log = ALERTS["err_failed"][lang] + f" Exit code: {return_code}\n\n```\n{stderr}\n```\n"
 
-        self._finalize(lang, finish_info)
+            self._finalize(lang, finish_info)
         return_dict = {output_box: finish_log, progress_bar: gr.Slider(visible=False)}
         yield return_dict
 
