@@ -1,0 +1,3137 @@
+{
+  "official": 0,
+  "baseline_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+  "proposals": [
+    {
+      "trial": "I9-1",
+      "status": "proposed",
+      "seconds": 25.89,
+      "digest": "e1effc1ed4a639b5b2deed35320248fd2ba3702642773ddb68087669e1ebcd2c",
+      "source_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+      "hypothesis": "在 restore 阶段逐层按原 FP32 公式一次性反量化并释放 INT8 缓冲，消除每次推理的权重转换开销，预计保持起点精度并提高正确工单数/秒。产物仍采用 INT8 压缩存储，运行时使用 BF16 GEMM，模型权重常驻显存约 8 GB，预计整卡峰值低于 32 GB，尚未实测。"
+    },
+    {
+      "trial": "I9-2",
+      "status": "proposed",
+      "seconds": 124.99,
+      "digest": "47597a01c0f4915751b633df90335c70b7b49c45c9e8c4c1c769e9208e118e50",
+      "source_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+      "hypothesis": "恢复时将每层 MLP 的 gate/up 权重合并，使用原生 E4M3 FP8 的 torch._scaled_mm 一次计算两个投影并输出 BF16，其余量化层预解为 BF16。产物保持 INT8，预计常驻权重约 6.25 GB，整卡峰值低于 32 GB，精度达标且正确请求数超过 I9-1 的 63.40 条/秒。"
+    },
+    {
+      "trial": "I9-3",
+      "status": "proposed",
+      "seconds": 226.98,
+      "digest": "afcae22f41ca25259dbb499ea1c268963a1c60a4c3435e3e8a79ebb344ccc710",
+      "source_sha256": "47597a01c0f4915751b633df90335c70b7b49c45c9e8c4c1c769e9208e118e50",
+      "hypothesis": "保留 INT8 产物、gate/up 原生 FP8 计算及其余 BF16 权重，将解码器隐藏态按 32 个位置对齐，用最多 4 个 CUDA Graph 重放完整因果计算，减少逐层调度开销。预计常驻权重约 6.25 GB，整卡峰值低于 32 GB，精度达标且吞吐超过 I9-2 的 70.74 条/秒，尚未实测。"
+    },
+    {
+      "trial": "I9-4",
+      "status": "proposed",
+      "seconds": 325.28,
+      "digest": "26a649aaa3da489d0b3720a40f0f38dc7590a367e63d210ae78510870bcc85f2",
+      "source_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+      "hypothesis": "保持 INT8 产物和分桶 CUDA Graph，将原生 E4M3 FP8 矩阵乘扩展至全部解码器线性层，合并 QKV 与 gate/up 投影，将静态激活缩放折入 RMSNorm，其余投影动态缩放。注意力、残差和输出头保持 BF16。预计常驻权重约 4.4 GB，整卡峰值低于 32 GB，精度达标且吞吐超过 I9-3 的 87.93 条/秒，尚未实测。"
+    },
+    {
+      "trial": "I9-5",
+      "status": "proposed",
+      "seconds": 406.47,
+      "digest": "dfe2c53eb6170183d6c32252564da932d5bdbbaf0314522deb50348b5d6dbb41",
+      "source_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+      "hypothesis": "在 I9-4 基础上，恢复时利用 RMSNorm 和权重范数推导逐通道激活界，将 V→O、up→down 的等价缩放折入权重，消除运行时动态定标归约。保留 INT8 产物、原生 E4M3 FP8 GEMM、BF16 注意力及输出头和分桶 CUDA Graph。预计常驻权重约 4.4 GB，整卡峰值低于 32 GB，精度达标且吞吐超过 99.29 条/秒，尚未实测。"
+    },
+    {
+      "trial": "I9-6",
+      "status": "proposed",
+      "seconds": 340.05,
+      "digest": "4cb91eb590622a32862e7dac7809bcb6dcaee21a1409fd76e962848ff6636627",
+      "source_sha256": "dfe2c53eb6170183d6c32252564da932d5bdbbaf0314522deb50348b5d6dbb41",
+      "hypothesis": "将原生 E4M3 FP8 GEMM 扩展至全词表输出头，把激活缩放折入末层 RMSNorm，减少输出头权重读取量。保留 INT8 产物、BF16 共享嵌入和 BF16 logits，预计常驻权重约 4.8 GB，整卡峰值低于 32 GB，精度达标且吞吐超过 117.80 条/秒，尚未实测。"
+    },
+    {
+      "trial": "I9-7",
+      "status": "proposed",
+      "seconds": 416.64,
+      "digest": "082f8f764a4b7f353e59fb05b47b824725bdd3f9edec369c8bf863e02b1a83d8",
+      "source_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+      "hypothesis": "将 Q/K 的 RMSNorm 权重折入 RoPE 系数，合并两者的归一化与旋转计算，减少逐层内核启动。保留 INT8 产物、原生 E4M3 FP8 投影及全词表头、BF16 注意力和 logits、分桶 CUDA Graph。预计常驻权重约 4.8 GB，整卡峰值低于 32 GB，精度达标且吞吐超过 118.61 条/秒，尚未实测。"
+    },
+    {
+      "trial": "I9-8",
+      "status": "proposed",
+      "seconds": 452.81,
+      "digest": "38f501748ada844f56da66ffd2e51837403c609dda127bbbf374c6fbaca293fa",
+      "source_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+      "hypothesis": "恢复时将 Q/K 投影行及归一化权重按旋转对交错排列，用一次 complex64 乘法完成整层 RoPE，减少拆分和拼接。保留 INT8 产物、原生 E4M3 FP8 投影及全词表头、BF16 注意力和 logits、分桶 CUDA Graph。预计常驻权重约 4.8 GB，整卡峰值低于 32 GB，精度达标且吞吐超过 120.63 条/秒，尚未实测。"
+    },
+    {
+      "trial": "I9-9",
+      "status": "proposed",
+      "seconds": 135.34,
+      "digest": "9f58e974c3d0864f61b5e5295e3327161fbb681afb41a4b81d6d1f9fbbf38351",
+      "source_sha256": "38f501748ada844f56da66ffd2e51837403c609dda127bbbf374c6fbaca293fa",
+      "hypothesis": "将 QKV 的原生 E4M3 FP8 GEMM 输出及注意力改为 FP16，使用 complex32 完成交错 RoPE，减少中间显存读写和逐层类型转换。其余 FP8 GEMM 仍输出 BF16，产物保持 INT8。预计常驻权重约 4.8 GB，峰值低于 32 GB，精度达标且吞吐超过 I9-8 的 131.23 条/秒，尚未实测。"
+    },
+    {
+      "trial": "I9-10",
+      "status": "proposal_failed",
+      "seconds": 480.47,
+      "source_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff"
+    },
+    {
+      "trial": "I9-11",
+      "status": "proposed",
+      "seconds": 330.95,
+      "digest": "c98bc387941d65b86b6a810a07d218dce2391b736b0583da3ad617965f6842ed",
+      "source_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+      "hypothesis": "将前置及末层 RMSNorm 的通道权重折入后续投影矩阵，使用无仿射 RMSNorm，并按 gate/up 联合范数界静态定标，减少运行时逐元素计算。保持 INT8 产物、原生 E4M3 FP8 GEMM、BF16 注意力及 logits、complex64 RoPE 和分桶 CUDA Graph。预计常驻权重约 4.8 GB，峰值低于 32 GB，质量达标且吞吐超过 131.23 条/秒，尚未实测。"
+    },
+    {
+      "trial": "I9-12",
+      "status": "proposed",
+      "seconds": 232.53,
+      "digest": "2d1fc81c8d05cda32ac64c0197885a6acc8a432df9cb5eeb09a58a6e65c9c352",
+      "source_sha256": "c98bc387941d65b86b6a810a07d218dce2391b736b0583da3ad617965f6842ed",
+      "hypothesis": "将 Q/K 归一化增益常驻 FP32，利用混合类型乘法同时完成增益缩放和类型提升，每层减少一次独立转换及一次 BF16 舍入。保留 INT8 产物、原生 E4M3 FP8 GEMM、complex64 RoPE、BF16 注意力与 logits。预计整卡峰值约 8.3 GB，质量达标且吞吐超过 137.28 条/秒，尚未实测。"
+    },
+    {
+      "trial": "I9-13",
+      "status": "proposal_failed",
+      "seconds": 102.07,
+      "source_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff"
+    },
+    {
+      "trial": "B-graph-bf16",
+      "status": "diagnostic",
+      "seconds": 0,
+      "digest": "537e262ad666e5b598b8c40c9e2e323585cafa2f6afb8dbeae34316e73f95a4a",
+      "source_sha256": "afcae22f41ca25259dbb499ea1c268963a1c60a4c3435e3e8a79ebb344ccc710",
+      "hypothesis": "仅移除 I9-3 加载时的 FP8 MLP 替换，保留原始计算图与 INT8 文件，以 BF16 执行各线性层。"
+    }
+  ],
+  "runs": [
+    {
+      "kind": "base",
+      "engine": "starter",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "9f099a769a83c5c8a453ba7bccf626709cc251f85c8aec4d0833243172c33f93",
+      "name": "001-I9-0-base",
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 20.33973675013497,
+        "speedup": 0.3172272245076315,
+        "mean_option_kl": 9.02309544049518e-12,
+        "worst_option_kl": 4.04341164206469e-10,
+        "engine_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+        "pack_wall_seconds": 9.351017228,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 5770444800
+        },
+        "report_sha256": "9f099a769a83c5c8a453ba7bccf626709cc251f85c8aec4d0833243172c33f93",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.748628508,
+          "goodput_rps": 64.11724839097364,
+          "latency_ms": {
+            "count": 48,
+            "max": 21.098069,
+            "p50": 15.139996,
+            "p95": 18.911368,
+            "p99": 21.098069,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 2.359912549,
+          "goodput_rps": 20.33973675013497,
+          "latency_ms": {
+            "count": 48,
+            "max": 53.797751,
+            "p50": 48.661174,
+            "p95": 52.036294,
+            "p99": 53.797751,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 758,
+            "max_gap_ms": 30.044065,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6851,
+            "max_gap_ms": 79.957782,
+            "gpu_peak_bytes": 5770444800,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 877,
+            "max_gap_ms": 56.055459,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "trial",
+      "engine": "I9-1",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "af8c86bc92d6cb02794744f3e46fa6035e002f0f76cf0ac6268003900d9072f6",
+      "name": "002-I9-0-trial",
+      "starter": "001-I9-0-base",
+      "vs_starter": 3.1168779606534573,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 63.396477201988866,
+        "speedup": 0.9823657692982488,
+        "mean_option_kl": 9.02309544049518e-12,
+        "worst_option_kl": 4.04341164206469e-10,
+        "engine_sha256": "e1effc1ed4a639b5b2deed35320248fd2ba3702642773ddb68087669e1ebcd2c",
+        "pack_wall_seconds": 8.626395063,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 9499181056
+        },
+        "report_sha256": "af8c86bc92d6cb02794744f3e46fa6035e002f0f76cf0ac6268003900d9072f6",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.743788283,
+          "goodput_rps": 64.53449334587057,
+          "latency_ms": {
+            "count": 48,
+            "max": 19.995579,
+            "p50": 15.406111,
+            "p95": 15.867668,
+            "p99": 19.995579,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.757139862,
+          "goodput_rps": 63.396477201988866,
+          "latency_ms": {
+            "count": 48,
+            "max": 22.407784,
+            "p50": 15.103557,
+            "p95": 21.925061,
+            "p99": 22.407784,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 700,
+            "max_gap_ms": 52.833465,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6773,
+            "max_gap_ms": 55.681644,
+            "gpu_peak_bytes": 9499181056,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 810,
+            "max_gap_ms": 54.833067,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "repeat",
+      "engine": "I9-1",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "61ce669083d515dea0f6cfdf7e1c971ce635ad69594b118183e21f5d4126aaf6",
+      "name": "003-I9-0-repeat",
+      "starter": "001-I9-0-base",
+      "vs_starter": 3.0862409947130827,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 62.773329379938794,
+        "speedup": 0.9827786431945819,
+        "mean_option_kl": 9.02309544049518e-12,
+        "worst_option_kl": 4.04341164206469e-10,
+        "engine_sha256": "e1effc1ed4a639b5b2deed35320248fd2ba3702642773ddb68087669e1ebcd2c",
+        "pack_wall_seconds": 9.063453218,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 9499181056
+        },
+        "report_sha256": "61ce669083d515dea0f6cfdf7e1c971ce635ad69594b118183e21f5d4126aaf6",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.75148754,
+          "goodput_rps": 63.87331451962597,
+          "latency_ms": {
+            "count": 48,
+            "max": 24.126147,
+            "p50": 15.250908,
+            "p95": 18.653829,
+            "p99": 24.126147,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.764655953,
+          "goodput_rps": 62.773329379938794,
+          "latency_ms": {
+            "count": 48,
+            "max": 23.285362,
+            "p50": 15.149076,
+            "p95": 21.83191,
+            "p99": 23.285362,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 765,
+            "max_gap_ms": 30.280711,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6633,
+            "max_gap_ms": 46.841483,
+            "gpu_peak_bytes": 9499181056,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 830,
+            "max_gap_ms": 52.740161,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "trial",
+      "engine": "I9-2",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "c027f45c849424a9b11f2ea57996a4efbfec1a76ca2448b0b5f8d136d67272ac",
+      "name": "004-I9-0-trial",
+      "starter": "001-I9-0-base",
+      "vs_starter": 3.4781357281020155,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 70.74436509083402,
+        "speedup": 1.1343373753877988,
+        "mean_option_kl": 1.0817094534349023e-08,
+        "worst_option_kl": 5.187490688583154e-07,
+        "engine_sha256": "47597a01c0f4915751b633df90335c70b7b49c45c9e8c4c1c769e9208e118e50",
+        "pack_wall_seconds": 7.769664889,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 7804682240
+        },
+        "report_sha256": "c027f45c849424a9b11f2ea57996a4efbfec1a76ca2448b0b5f8d136d67272ac",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.76964708,
+          "goodput_rps": 62.366247137584146,
+          "latency_ms": {
+            "count": 48,
+            "max": 23.659606,
+            "p50": 15.445144,
+            "p95": 20.575275,
+            "p99": 23.659606,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.678499269,
+          "goodput_rps": 70.74436509083402,
+          "latency_ms": {
+            "count": 48,
+            "max": 17.661272,
+            "p50": 13.95835,
+            "p95": 15.126498,
+            "p99": 17.661272,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 638,
+            "max_gap_ms": 40.479139,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6649,
+            "max_gap_ms": 54.538412,
+            "gpu_peak_bytes": 7804682240,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 702,
+            "max_gap_ms": 43.123463,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "repeat",
+      "engine": "I9-2",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "5d170aaa0347c357f2b72a9ffde286e8ce32973ded1ede8c87dbcdb7a491922b",
+      "name": "005-I9-0-repeat",
+      "starter": "001-I9-0-base",
+      "vs_starter": 3.2774111540453537,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 66.66168009523855,
+        "speedup": 1.0077613763611537,
+        "mean_option_kl": 1.0817094534349023e-08,
+        "worst_option_kl": 5.187490688583154e-07,
+        "engine_sha256": "47597a01c0f4915751b633df90335c70b7b49c45c9e8c4c1c769e9208e118e50",
+        "pack_wall_seconds": 8.283427363,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 7804682240
+        },
+        "report_sha256": "5d170aaa0347c357f2b72a9ffde286e8ce32973ded1ede8c87dbcdb7a491922b",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.725642468,
+          "goodput_rps": 66.14827841084957,
+          "latency_ms": {
+            "count": 48,
+            "max": 16.288574,
+            "p50": 15.014142,
+            "p95": 15.728117,
+            "p99": 16.288574,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.720053859,
+          "goodput_rps": 66.66168009523855,
+          "latency_ms": {
+            "count": 48,
+            "max": 24.706833,
+            "p50": 14.027876,
+            "p95": 22.876609,
+            "p99": 24.706833,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 675,
+            "max_gap_ms": 40.481584,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6645,
+            "max_gap_ms": 44.977711,
+            "gpu_peak_bytes": 7804682240,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 766,
+            "max_gap_ms": 60.285769,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "trial",
+      "engine": "I9-3",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "2d9a0e99b85acf5d0fdabf092a9b71313ca0492dc3bcd29e81df030fc08f5ecc",
+      "name": "006-I9-0-trial",
+      "starter": "001-I9-0-base",
+      "vs_starter": 4.3231301373134725,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 87.93132892953088,
+        "speedup": 1.4680717635053935,
+        "mean_option_kl": 4.2860498554019017e-10,
+        "worst_option_kl": 1.1923212182105613e-08,
+        "engine_sha256": "afcae22f41ca25259dbb499ea1c268963a1c60a4c3435e3e8a79ebb344ccc710",
+        "pack_wall_seconds": 9.392791858,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 7934705664
+        },
+        "report_sha256": "2d9a0e99b85acf5d0fdabf092a9b71313ca0492dc3bcd29e81df030fc08f5ecc",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.801391785,
+          "goodput_rps": 59.89579740950302,
+          "latency_ms": {
+            "count": 48,
+            "max": 24.81546,
+            "p50": 15.447388,
+            "p95": 22.844505,
+            "p99": 24.81546,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.545880525,
+          "goodput_rps": 87.93132892953088,
+          "latency_ms": {
+            "count": 48,
+            "max": 12.148807,
+            "p50": 11.428317,
+            "p95": 11.785535,
+            "p99": 12.148807,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 784,
+            "max_gap_ms": 40.858719,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 7238,
+            "max_gap_ms": 63.58157,
+            "gpu_peak_bytes": 7934705664,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 722,
+            "max_gap_ms": 54.86587,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "control",
+      "engine": "starter",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "7e9b38a96896771164b820efac5b5e7e1ea87093c32169a5e7e13b7645799b62",
+      "name": "007-I9-0-control",
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 20.28824858100083,
+        "speedup": 0.40949798774752555,
+        "mean_option_kl": 0.00456196443069089,
+        "worst_option_kl": 0.2180956168672465,
+        "engine_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+        "pack_wall_seconds": 10.99828435,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 5770444800
+        },
+        "report_sha256": "7e9b38a96896771164b820efac5b5e7e1ea87093c32169a5e7e13b7645799b62",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.928463951,
+          "goodput_rps": 49.54419603524273,
+          "latency_ms": {
+            "count": 48,
+            "max": 26.809884,
+            "p50": 17.807074,
+            "p95": 25.826464,
+            "p99": 26.809884,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 47,
+          "per_class": {
+            "机械维修": 11,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 2.316611994,
+          "goodput_rps": 20.28824858100083,
+          "latency_ms": {
+            "count": 48,
+            "max": 50.893583,
+            "p50": 48.113758,
+            "p95": 49.183458,
+            "p99": 50.893583,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 902,
+            "max_gap_ms": 55.829006,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 7045,
+            "max_gap_ms": 55.472966,
+            "gpu_peak_bytes": 5770444800,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 884,
+            "max_gap_ms": 56.632212,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 1
+      }
+    },
+    {
+      "kind": "trial",
+      "engine": "I9-4",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "beaa66124f3e443250808fbc4190107f998bf5095e7d6252aab40640898cb91e",
+      "name": "008-I9-0-trial",
+      "starter": "007-I9-0-control",
+      "vs_starter": 4.893754613022695,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 99.28571008342396,
+        "speedup": 1.7592352670461773,
+        "mean_option_kl": 0.03437938982868215,
+        "worst_option_kl": 1.647774361079829,
+        "engine_sha256": "26a649aaa3da489d0b3720a40f0f38dc7590a367e63d210ae78510870bcc85f2",
+        "pack_wall_seconds": 10.715040236,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 6303121408
+        },
+        "report_sha256": "beaa66124f3e443250808fbc4190107f998bf5095e7d6252aab40640898cb91e",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.815070187,
+          "goodput_rps": 56.436857504640884,
+          "latency_ms": {
+            "count": 48,
+            "max": 23.161797,
+            "p50": 15.340933,
+            "p95": 22.059509,
+            "p99": 23.161797,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 47,
+          "per_class": {
+            "机械维修": 11,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.473381315,
+          "goodput_rps": 99.28571008342396,
+          "latency_ms": {
+            "count": 48,
+            "max": 10.646432,
+            "p50": 9.751696,
+            "p95": 10.490911,
+            "p99": 10.646432,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 902,
+            "max_gap_ms": 53.205221,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6823,
+            "max_gap_ms": 51.007254,
+            "gpu_peak_bytes": 6303121408,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 826,
+            "max_gap_ms": 56.89376,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 1
+      }
+    },
+    {
+      "kind": "repeat",
+      "engine": "I9-4",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "90e57bfe1367ec654294d1f8ff57c44b4c5be03bb51ba9dc232d335f754f2ba3",
+      "name": "009-I9-0-repeat",
+      "starter": "007-I9-0-control",
+      "vs_starter": 5.2431762268350965,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 106.37486264402443,
+        "speedup": 1.7525165843222823,
+        "mean_option_kl": 0.03437938982868215,
+        "worst_option_kl": 1.647774361079829,
+        "engine_sha256": "26a649aaa3da489d0b3720a40f0f38dc7590a367e63d210ae78510870bcc85f2",
+        "pack_wall_seconds": 8.553473205,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 6303121408
+        },
+        "report_sha256": "90e57bfe1367ec654294d1f8ff57c44b4c5be03bb51ba9dc232d335f754f2ba3",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.757845988,
+          "goodput_rps": 60.69834864653265,
+          "latency_ms": {
+            "count": 48,
+            "max": 24.968842,
+            "p50": 15.163647,
+            "p95": 20.606133,
+            "p99": 24.968842,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 47,
+          "per_class": {
+            "机械维修": 11,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.441833708,
+          "goodput_rps": 106.37486264402443,
+          "latency_ms": {
+            "count": 48,
+            "max": 9.965056,
+            "p50": 9.163279,
+            "p95": 9.773337,
+            "p99": 9.965056,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 716,
+            "max_gap_ms": 30.210397,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6682,
+            "max_gap_ms": 44.55408,
+            "gpu_peak_bytes": 6303121408,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 720,
+            "max_gap_ms": 57.095525,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 1
+      }
+    },
+    {
+      "kind": "trial",
+      "engine": "I9-5",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "e4cfe34441c9716eb197ab92e4ba2819d9446487c61e2223f93279c5e69a263d",
+      "name": "010-I9-0-trial",
+      "starter": "007-I9-0-control",
+      "vs_starter": 5.806200608953838,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 117.79764126561386,
+        "speedup": 1.888975741032887,
+        "mean_option_kl": 0.00094816902689939,
+        "worst_option_kl": 0.027905936314421193,
+        "engine_sha256": "dfe2c53eb6170183d6c32252564da932d5bdbbaf0314522deb50348b5d6dbb41",
+        "pack_wall_seconds": 8.211584899,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 6489767936
+        },
+        "report_sha256": "e4cfe34441c9716eb197ab92e4ba2819d9446487c61e2223f93279c5e69a263d",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.737645365,
+          "goodput_rps": 62.360589766601464,
+          "latency_ms": {
+            "count": 48,
+            "max": 21.298588,
+            "p50": 15.134911,
+            "p95": 15.849115,
+            "p99": 21.298588,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.390500179,
+          "goodput_rps": 117.79764126561386,
+          "latency_ms": {
+            "count": 48,
+            "max": 8.567821,
+            "p50": 8.130676,
+            "p95": 8.5289,
+            "p99": 8.567821,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 672,
+            "max_gap_ms": 41.00228,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6673,
+            "max_gap_ms": 56.172277,
+            "gpu_peak_bytes": 6489767936,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 714,
+            "max_gap_ms": 58.288492,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "trial",
+      "engine": "I9-6",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "e99e049ba028689120d177800ff50eea6e2ddd8569d997143f6649b25d13ea4a",
+      "name": "011-I9-0-trial",
+      "starter": "007-I9-0-control",
+      "vs_starter": 5.846301713961515,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 118.61122245238242,
+        "speedup": 1.9622838126752336,
+        "mean_option_kl": 0.001111449056545065,
+        "worst_option_kl": 0.03611305219696653,
+        "engine_sha256": "4cb91eb590622a32862e7dac7809bcb6dcaee21a1409fd76e962848ff6636627",
+        "pack_wall_seconds": 10.405745856,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 6491865088
+        },
+        "report_sha256": "e99e049ba028689120d177800ff50eea6e2ddd8569d997143f6649b25d13ea4a",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.761016146,
+          "goodput_rps": 60.445498090654176,
+          "latency_ms": {
+            "count": 48,
+            "max": 27.039933,
+            "p50": 15.2554,
+            "p95": 21.637091,
+            "p99": 27.039933,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.38782165,
+          "goodput_rps": 118.61122245238242,
+          "latency_ms": {
+            "count": 48,
+            "max": 8.776234,
+            "p50": 8.009136,
+            "p95": 8.594412,
+            "p99": 8.776234,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 844,
+            "max_gap_ms": 41.034426,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6652,
+            "max_gap_ms": 59.358756,
+            "gpu_peak_bytes": 6491865088,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 735,
+            "max_gap_ms": 55.45393,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "repeat",
+      "engine": "I9-6",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "9e3f455818bffe3b6939567ee200ff6798c8c6b1367becae747bcee7d048e978",
+      "name": "012-I9-0-repeat",
+      "starter": "007-I9-0-control",
+      "vs_starter": 5.945923738314297,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 120.63237884659418,
+        "speedup": 1.9678258838608522,
+        "mean_option_kl": 0.001111449056545065,
+        "worst_option_kl": 0.03611305219696653,
+        "engine_sha256": "4cb91eb590622a32862e7dac7809bcb6dcaee21a1409fd76e962848ff6636627",
+        "pack_wall_seconds": 7.778675057,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 6491865088
+        },
+        "report_sha256": "9e3f455818bffe3b6939567ee200ff6798c8c6b1367becae747bcee7d048e978",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.750378891,
+          "goodput_rps": 61.302364114611,
+          "latency_ms": {
+            "count": 48,
+            "max": 21.279723,
+            "p50": 15.4586,
+            "p95": 15.822783,
+            "p99": 21.279723,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.381323824,
+          "goodput_rps": 120.63237884659418,
+          "latency_ms": {
+            "count": 48,
+            "max": 8.620969,
+            "p50": 8.020587,
+            "p95": 8.24436,
+            "p99": 8.620969,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 649,
+            "max_gap_ms": 30.550453,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6594,
+            "max_gap_ms": 58.165562,
+            "gpu_peak_bytes": 6491865088,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 696,
+            "max_gap_ms": 57.343728,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "trial",
+      "engine": "I9-7",
+      "gate": "fail",
+      "ok": false,
+      "digest": "2cf0c782e5cd2033376ffbfb671365d72ec8b8dd19ed7e04dc5b2141b21f07f2",
+      "name": "013-I9-0-trial",
+      "starter": "007-I9-0-control",
+      "result": {
+        "status": "fail",
+        "reasons": [
+          "option_kl"
+        ],
+        "value": null,
+        "speedup": null,
+        "mean_option_kl": 0.05861419925153407,
+        "worst_option_kl": 2.813396268992802,
+        "engine_sha256": "082f8f764a4b7f353e59fb05b47b824725bdd3f9edec369c8bf863e02b1a83d8",
+        "pack_wall_seconds": 7.958048919,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 7810973696
+        },
+        "report_sha256": "2cf0c782e5cd2033376ffbfb671365d72ec8b8dd19ed7e04dc5b2141b21f07f2",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.757052394,
+          "goodput_rps": 60.761976799191,
+          "latency_ms": {
+            "count": 48,
+            "max": 23.427722,
+            "p50": 14.9876,
+            "p95": 20.959754,
+            "p99": 23.427722,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 47,
+          "per_class": {
+            "机械维修": 11,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.378721833,
+          "latency_ms": {
+            "count": 48,
+            "max": 8.598396,
+            "p50": 7.932963,
+            "p95": 8.368283,
+            "p99": 8.598396,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 628,
+            "max_gap_ms": 30.610842,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6607,
+            "max_gap_ms": 45.076113,
+            "gpu_peak_bytes": 7810973696,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 717,
+            "max_gap_ms": 47.190987,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 1
+      }
+    },
+    {
+      "kind": "trial",
+      "engine": "I9-8",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "5d41e60089771ef11d95f1ee27e8a7cbbd4d7e0a30165a2bdca48fd2e045f790",
+      "name": "014-I9-0-trial",
+      "starter": "007-I9-0-control",
+      "vs_starter": 6.468047220981095,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 131.22534985291605,
+        "speedup": 2.094247024749038,
+        "mean_option_kl": 0.0006932540691473713,
+        "worst_option_kl": 0.016727494963875354,
+        "engine_sha256": "38f501748ada844f56da66ffd2e51837403c609dda127bbbf374c6fbaca293fa",
+        "pack_wall_seconds": 10.681237865,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 6762397696
+        },
+        "report_sha256": "5d41e60089771ef11d95f1ee27e8a7cbbd4d7e0a30165a2bdca48fd2e045f790",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.734121595,
+          "goodput_rps": 62.659919437460495,
+          "latency_ms": {
+            "count": 48,
+            "max": 18.840856,
+            "p50": 14.952448,
+            "p95": 16.666243,
+            "p99": 18.840856,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.350542026,
+          "goodput_rps": 131.22534985291605,
+          "latency_ms": {
+            "count": 48,
+            "max": 8.185355,
+            "p50": 7.325097,
+            "p95": 8.083463,
+            "p99": 8.185355,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 877,
+            "max_gap_ms": 42.932389,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 7018,
+            "max_gap_ms": 56.893711,
+            "gpu_peak_bytes": 6762397696,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 777,
+            "max_gap_ms": 58.616488,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "repeat",
+      "engine": "I9-8",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "322424a44225c186e60416aeefb7fa58623e3fc6503a8b622903b6f5147b9057",
+      "name": "015-I9-0-repeat",
+      "starter": "007-I9-0-control",
+      "vs_starter": 6.273497807697657,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 127.2782829949338,
+        "speedup": 2.107453265455087,
+        "mean_option_kl": 0.0006932540691473713,
+        "worst_option_kl": 0.016727494963875354,
+        "engine_sha256": "38f501748ada844f56da66ffd2e51837403c609dda127bbbf374c6fbaca293fa",
+        "pack_wall_seconds": 9.059464106,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 6762397696
+        },
+        "report_sha256": "322424a44225c186e60416aeefb7fa58623e3fc6503a8b622903b6f5147b9057",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.761660575,
+          "goodput_rps": 60.39435610803408,
+          "latency_ms": {
+            "count": 48,
+            "max": 27.083029,
+            "p50": 15.102798,
+            "p95": 22.915243,
+            "p99": 27.083029,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.361412795,
+          "goodput_rps": 127.2782829949338,
+          "latency_ms": {
+            "count": 48,
+            "max": 8.41413,
+            "p50": 7.4922,
+            "p95": 7.972117,
+            "p99": 8.41413,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 758,
+            "max_gap_ms": 40.570711,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 7001,
+            "max_gap_ms": 61.604651,
+            "gpu_peak_bytes": 6762397696,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 714,
+            "max_gap_ms": 53.765372,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "trial",
+      "engine": "I9-9",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "7b561421999b9dee0e7dc752b0109e927f1c94fcdd96edd03b2b619f098c080b",
+      "name": "016-I9-0-trial",
+      "starter": "007-I9-0-control",
+      "vs_starter": 6.141103614594086,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 124.59223669456753,
+        "speedup": 2.2647080079092454,
+        "mean_option_kl": 0.009004529419656364,
+        "worst_option_kl": 0.27280045945098846,
+        "engine_sha256": "9f58e974c3d0864f61b5e5295e3327161fbb681afb41a4b81d6d1f9fbbf38351",
+        "pack_wall_seconds": 9.58643006,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 6741426176
+        },
+        "report_sha256": "7b561421999b9dee0e7dc752b0109e927f1c94fcdd96edd03b2b619f098c080b",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.836140125,
+          "goodput_rps": 55.01470223068173,
+          "latency_ms": {
+            "count": 48,
+            "max": 24.542395,
+            "p50": 15.558206,
+            "p95": 24.412238,
+            "p99": 24.542395,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.369204384,
+          "goodput_rps": 124.59223669456753,
+          "latency_ms": {
+            "count": 48,
+            "max": 9.58674,
+            "p50": 7.604585,
+            "p95": 8.280162,
+            "p99": 9.58674,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 810,
+            "max_gap_ms": 29.69131,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 7236,
+            "max_gap_ms": 60.292811,
+            "gpu_peak_bytes": 6741426176,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 891,
+            "max_gap_ms": 57.327366,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "control",
+      "engine": "starter",
+      "gate": "blocked",
+      "ok": false,
+      "error": "sampler gap",
+      "gap": true,
+      "failure": {
+        "phase": "serve",
+        "monitor": {
+          "bf16-resources": {
+            "samples": 888,
+            "max_gap_ms": 54.074227,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "pack-resources": {
+            "samples": 905,
+            "max_gap_ms": 53.61331,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve-resources": {
+            "samples": 7012,
+            "max_gap_ms": 816.122291,
+            "gpu_peak_bytes": 5770444800,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        }
+      },
+      "name": "017-I9-0-control"
+    },
+    {
+      "kind": "repeat",
+      "engine": "I9-8",
+      "gate": "blocked",
+      "ok": false,
+      "error": "sampler gap",
+      "gap": true,
+      "failure": {
+        "phase": "serve",
+        "monitor": {
+          "bf16-resources": {
+            "samples": 772,
+            "max_gap_ms": 56.820939,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "pack-resources": {
+            "samples": 801,
+            "max_gap_ms": 57.246698,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve-resources": {
+            "samples": 7220,
+            "max_gap_ms": 180.023657,
+            "gpu_peak_bytes": 6762397696,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        }
+      },
+      "name": "018-I9-0-repeat"
+    },
+    {
+      "kind": "trial",
+      "engine": "I9-11",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "068018b771555be584e9065f1d7263a48171374ba909cb3ee8b70d62d8f3b6b8",
+      "name": "019-I9-0-trial",
+      "starter": "007-I9-0-control",
+      "vs_starter": 6.766550619682345,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 137.28146100804062,
+        "speedup": 2.254844821677186,
+        "mean_option_kl": 0.0028451894896913362,
+        "worst_option_kl": 0.09023818239079825,
+        "engine_sha256": "c98bc387941d65b86b6a810a07d218dce2391b736b0583da3ad617965f6842ed",
+        "pack_wall_seconds": 9.63228147,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 8289124352
+        },
+        "report_sha256": "068018b771555be584e9065f1d7263a48171374ba909cb3ee8b70d62d8f3b6b8",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.755548936,
+          "goodput_rps": 60.8828863468878,
+          "latency_ms": {
+            "count": 48,
+            "max": 22.880255,
+            "p50": 15.279999,
+            "p95": 19.045694,
+            "p99": 22.880255,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 46,
+          "per_class": {
+            "机械维修": 10,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.335078019,
+          "goodput_rps": 137.28146100804062,
+          "latency_ms": {
+            "count": 48,
+            "max": 7.752074,
+            "p50": 6.945932,
+            "p95": 7.64535,
+            "p99": 7.752074,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 804,
+            "max_gap_ms": 50.384609,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6704,
+            "max_gap_ms": 79.245422,
+            "gpu_peak_bytes": 8289124352,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 749,
+            "max_gap_ms": 56.113848,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "trial",
+      "engine": "I9-12",
+      "gate": "blocked",
+      "ok": false,
+      "error": "sampler gap",
+      "gap": true,
+      "failure": {
+        "phase": "serve",
+        "monitor": {
+          "bf16-resources": {
+            "samples": 761,
+            "max_gap_ms": 51.192469,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "pack-resources": {
+            "samples": 847,
+            "max_gap_ms": 50.434835,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve-resources": {
+            "samples": 8301,
+            "max_gap_ms": 724.946887,
+            "gpu_peak_bytes": 8287027200,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        }
+      },
+      "name": "020-I9-0-trial"
+    },
+    {
+      "kind": "repeat",
+      "engine": "I9-11",
+      "gate": "blocked",
+      "ok": false,
+      "error": "sampler gap",
+      "gap": true,
+      "failure": {
+        "phase": "serve",
+        "monitor": {
+          "bf16-resources": {
+            "samples": 780,
+            "max_gap_ms": 54.992557,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "pack-resources": {
+            "samples": 877,
+            "max_gap_ms": 52.506671,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve-resources": {
+            "samples": 6735,
+            "max_gap_ms": 1166.125198,
+            "gpu_peak_bytes": 8289124352,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        }
+      },
+      "name": "021-I9-0-repeat"
+    },
+    {
+      "kind": "control",
+      "engine": "starter",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "af739940c1b0da4cf083a36e96d096632113e2fe5e0fd001145190a6ab5ae16e",
+      "name": "022-I9-0-control",
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 20.50357001177016,
+        "speedup": 0.3198900053351869,
+        "mean_option_kl": 4.414786125159052e-11,
+        "worst_option_kl": 1.4086329593015083e-09,
+        "engine_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+        "pack_wall_seconds": 9.586392459,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 5770444800
+        },
+        "report_sha256": "af739940c1b0da4cf083a36e96d096632113e2fe5e0fd001145190a6ab5ae16e",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.748880329,
+          "goodput_rps": 64.09568811093715,
+          "latency_ms": {
+            "count": 48,
+            "max": 22.456583,
+            "p50": 15.145813,
+            "p95": 18.566355,
+            "p99": 22.456583,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 2.341055727,
+          "goodput_rps": 20.50357001177016,
+          "latency_ms": {
+            "count": 48,
+            "max": 53.76317,
+            "p50": 48.405584,
+            "p95": 51.762464,
+            "p99": 53.76317,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 771,
+            "max_gap_ms": 41.660252,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6973,
+            "max_gap_ms": 58.366172,
+            "gpu_peak_bytes": 5770444800,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 765,
+            "max_gap_ms": 59.248223,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "confirm",
+      "engine": "I9-11",
+      "gate": "blocked",
+      "ok": false,
+      "error": "sampler gap",
+      "gap": true,
+      "failure": {
+        "phase": "serve",
+        "monitor": {
+          "bf16-resources": {
+            "samples": 751,
+            "max_gap_ms": 61.526314,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "pack-resources": {
+            "samples": 960,
+            "max_gap_ms": 55.596011,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve-resources": {
+            "samples": 6799,
+            "max_gap_ms": 1047.554741,
+            "gpu_peak_bytes": 8289124352,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        }
+      },
+      "name": "023-I9-0-confirm"
+    },
+    {
+      "kind": "control",
+      "engine": "starter",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "af7107f0b0aa7828825c066bbce838f4091c54e0d465a0cc9646ed331d38064b",
+      "name": "024-I9-0-control",
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 20.49103063981421,
+        "speedup": 0.3695934517578383,
+        "mean_option_kl": 2.370100432999281e-06,
+        "worst_option_kl": 0.00011376480716205188,
+        "engine_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+        "pack_wall_seconds": 9.713521393,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 5770444800
+        },
+        "report_sha256": "af7107f0b0aa7828825c066bbce838f4091c54e0d465a0cc9646ed331d38064b",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.865768345,
+          "goodput_rps": 55.44208248916747,
+          "latency_ms": {
+            "count": 48,
+            "max": 26.111865,
+            "p50": 16.785644,
+            "p95": 24.312982,
+            "p99": 26.111865,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 2.342488323,
+          "goodput_rps": 20.49103063981421,
+          "latency_ms": {
+            "count": 48,
+            "max": 52.633043,
+            "p50": 48.644549,
+            "p95": 49.346772,
+            "p99": 52.633043,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 821,
+            "max_gap_ms": 52.859881,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6941,
+            "max_gap_ms": 58.980463,
+            "gpu_peak_bytes": 5770444800,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 764,
+            "max_gap_ms": 50.657947,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "confirm",
+      "engine": "I9-11",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "f3d50706acf014db39075ad4042834588b8392469a5f717e210a89fa827180fd",
+      "name": "025-I9-0-confirm",
+      "starter": "024-I9-0-control",
+      "vs_starter": 7.084526544174768,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 145.16925048526224,
+        "speedup": 2.3679975990215714,
+        "mean_option_kl": 0.00048123129347693415,
+        "worst_option_kl": 0.013292045175716923,
+        "engine_sha256": "c98bc387941d65b86b6a810a07d218dce2391b736b0583da3ad617965f6842ed",
+        "pack_wall_seconds": 9.903493304,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 8289124352
+        },
+        "report_sha256": "f3d50706acf014db39075ad4042834588b8392469a5f717e210a89fa827180fd",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.782974937,
+          "goodput_rps": 61.304644289016366,
+          "latency_ms": {
+            "count": 48,
+            "max": 33.795444,
+            "p50": 15.224688,
+            "p95": 24.236602,
+            "p99": 33.795444,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.330648535,
+          "goodput_rps": 145.16925048526224,
+          "latency_ms": {
+            "count": 48,
+            "max": 8.101625,
+            "p50": 6.820712,
+            "p95": 7.236572,
+            "p99": 8.101625,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 799,
+            "max_gap_ms": 41.659777,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6807,
+            "max_gap_ms": 77.711111,
+            "gpu_peak_bytes": 8289124352,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 774,
+            "max_gap_ms": 56.834853,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "control",
+      "engine": "starter",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "fa444c3aff8e53945b2ec04339358a4a66b5efb43599253e58c9b1f4b2276e31",
+      "name": "026-I9-0-control",
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 20.28477699535491,
+        "speedup": 0.3280757934032263,
+        "mean_option_kl": 5.1119637405695666e-11,
+        "worst_option_kl": 2.4409226071323833e-09,
+        "engine_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+        "pack_wall_seconds": 10.785590523,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 5770444800
+        },
+        "report_sha256": "fa444c3aff8e53945b2ec04339358a4a66b5efb43599253e58c9b1f4b2276e31",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.776327888,
+          "goodput_rps": 61.82954488941405,
+          "latency_ms": {
+            "count": 48,
+            "max": 24.263431,
+            "p50": 15.398051,
+            "p95": 21.936109,
+            "p99": 24.263431,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 2.366306517,
+          "goodput_rps": 20.28477699535491,
+          "latency_ms": {
+            "count": 48,
+            "max": 53.209562,
+            "p50": 48.80418,
+            "p95": 52.081282,
+            "p99": 53.209562,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 888,
+            "max_gap_ms": 55.033193,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 7107,
+            "max_gap_ms": 46.321573,
+            "gpu_peak_bytes": 5770444800,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 783,
+            "max_gap_ms": 45.016908,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "confirm",
+      "engine": "I9-11",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "8b55c569fb2e05ea43e3ab2f5c8b8b64ac234dabf4b6e3353e6746d2ad2747e3",
+      "name": "027-I9-0-confirm",
+      "starter": "026-I9-0-control",
+      "vs_starter": 7.183649657076011,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 145.71873130654467,
+        "speedup": 2.566129074343162,
+        "mean_option_kl": 2.7049349072862985e-10,
+        "worst_option_kl": 6.734513797262496e-09,
+        "engine_sha256": "c98bc387941d65b86b6a810a07d218dce2391b736b0583da3ad617965f6842ed",
+        "pack_wall_seconds": 10.209847771,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 8289124352
+        },
+        "report_sha256": "8b55c569fb2e05ea43e3ab2f5c8b8b64ac234dabf4b6e3353e6746d2ad2747e3",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.845287318,
+          "goodput_rps": 56.78542547351929,
+          "latency_ms": {
+            "count": 48,
+            "max": 29.793804,
+            "p50": 15.754527,
+            "p95": 24.728603,
+            "p99": 29.793804,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.329401715,
+          "goodput_rps": 145.71873130654467,
+          "latency_ms": {
+            "count": 48,
+            "max": 7.344819,
+            "p50": 6.872297,
+            "p95": 7.235157,
+            "p99": 7.344819,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 849,
+            "max_gap_ms": 41.104093,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6759,
+            "max_gap_ms": 62.175954,
+            "gpu_peak_bytes": 8289124352,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 790,
+            "max_gap_ms": 55.380607,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "control",
+      "engine": "starter",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "71aa598fb45c3772479af22ec2785724bd28036f7e279a16ca1c63b7bd44560e",
+      "name": "028-I9-0-control",
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 20.333711648110416,
+        "speedup": 0.3201771653251026,
+        "mean_option_kl": 4.0033223889093675e-11,
+        "worst_option_kl": 1.9138171155869868e-09,
+        "engine_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+        "pack_wall_seconds": 8.876728862,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 5770444800
+        },
+        "report_sha256": "71aa598fb45c3772479af22ec2785724bd28036f7e279a16ca1c63b7bd44560e",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.755814,
+          "goodput_rps": 63.50768839952687,
+          "latency_ms": {
+            "count": 48,
+            "max": 27.74389,
+            "p50": 14.937568,
+            "p95": 23.878354,
+            "p99": 27.74389,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 2.360611817,
+          "goodput_rps": 20.333711648110416,
+          "latency_ms": {
+            "count": 48,
+            "max": 55.395285,
+            "p50": 48.704534,
+            "p95": 51.897268,
+            "p99": 55.395285,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 738,
+            "max_gap_ms": 40.631967,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 7720,
+            "max_gap_ms": 64.048277,
+            "gpu_peak_bytes": 5770444800,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 733,
+            "max_gap_ms": 56.288735,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "confirm",
+      "engine": "I9-8",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "c8f3c26c478e60cd539da3ba5a8f6136a9c37862b52670d54648bb734a8da090",
+      "name": "029-I9-0-confirm",
+      "starter": "028-I9-0-control",
+      "vs_starter": 6.115614454465052,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 124.35314086810845,
+        "speedup": 1.9073951875044326,
+        "mean_option_kl": 4.238176933099202e-06,
+        "worst_option_kl": 0.0002034152519253621,
+        "engine_sha256": "38f501748ada844f56da66ffd2e51837403c609dda127bbbf374c6fbaca293fa",
+        "pack_wall_seconds": 9.973065027,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 6762397696
+        },
+        "report_sha256": "c8f3c26c478e60cd539da3ba5a8f6136a9c37862b52670d54648bb734a8da090",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.736249751,
+          "goodput_rps": 65.1952682290279,
+          "latency_ms": {
+            "count": 48,
+            "max": 19.30562,
+            "p50": 15.074514,
+            "p95": 17.564364,
+            "p99": 19.30562,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.385997488,
+          "goodput_rps": 124.35314086810845,
+          "latency_ms": {
+            "count": 48,
+            "max": 8.511198,
+            "p50": 8.063369,
+            "p95": 8.423805,
+            "p99": 8.511198,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 831,
+            "max_gap_ms": 42.485052,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6948,
+            "max_gap_ms": 50.58634,
+            "gpu_peak_bytes": 6762397696,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 724,
+            "max_gap_ms": 57.198677,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "confirm",
+      "engine": "I9-11",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "9901577d282edf31cf6848dba9d79c8dc9eb49d819ebe0a09dd41bcad0ebe029",
+      "name": "030-I9-0-confirm",
+      "starter": "028-I9-0-control",
+      "vs_starter": 7.139620397060837,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 145.17498243080266,
+        "speedup": 2.2786201771207377,
+        "mean_option_kl": 1.595464466508324e-09,
+        "worst_option_kl": 7.500726769998029e-08,
+        "engine_sha256": "c98bc387941d65b86b6a810a07d218dce2391b736b0583da3ad617965f6842ed",
+        "pack_wall_seconds": 9.567629762,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 8289124352
+        },
+        "report_sha256": "9901577d282edf31cf6848dba9d79c8dc9eb49d819ebe0a09dd41bcad0ebe029",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.753392676,
+          "goodput_rps": 63.711795361281155,
+          "latency_ms": {
+            "count": 48,
+            "max": 25.979945,
+            "p50": 15.173688,
+            "p95": 20.015575,
+            "p99": 25.979945,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.33063548,
+          "goodput_rps": 145.17498243080266,
+          "latency_ms": {
+            "count": 48,
+            "max": 7.348118,
+            "p50": 6.902688,
+            "p95": 7.216059,
+            "p99": 7.348118,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 811,
+            "max_gap_ms": 40.643194,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6747,
+            "max_gap_ms": 62.358826,
+            "gpu_peak_bytes": 8289124352,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 737,
+            "max_gap_ms": 53.381734,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "verify-base",
+      "engine": "starter",
+      "gate": "blocked",
+      "ok": false,
+      "error": "sampler gap",
+      "gap": true,
+      "failure": {
+        "phase": "bf16",
+        "monitor": {
+          "bf16-resources": {
+            "samples": 811,
+            "max_gap_ms": 217.056954,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        }
+      },
+      "name": "B-001-I9-0-verify-base"
+    },
+    {
+      "kind": "verify-base",
+      "engine": "starter",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "e441d4d0d11db48a66310bef29fdbd0ad7e579534cdf3c4c5a6d2f6fcf7097ac",
+      "name": "B-011-I9-0-verify-base",
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 20.411459776808467,
+        "speedup": 0.3231874338276686,
+        "mean_option_kl": 0.0001707426249011097,
+        "worst_option_kl": 0.008195644826595933,
+        "engine_sha256": "504cf0dbc1b226d368a9d4acd01afae7767544a714256802b3eca91559f4ccff",
+        "pack_wall_seconds": 10.012948943,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 5770444800
+        },
+        "report_sha256": "e441d4d0d11db48a66310bef29fdbd0ad7e579534cdf3c4c5a6d2f6fcf7097ac",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.76001408,
+          "goodput_rps": 63.156724675416534,
+          "latency_ms": {
+            "count": 48,
+            "max": 28.305457,
+            "p50": 15.099793,
+            "p95": 19.837069,
+            "p99": 28.305457,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 2.351620145,
+          "goodput_rps": 20.411459776808467,
+          "latency_ms": {
+            "count": 48,
+            "max": 56.008745,
+            "p50": 48.457386,
+            "p95": 53.490987,
+            "p99": 56.008745,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 851,
+            "max_gap_ms": 31.546301,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 7122,
+            "max_gap_ms": 51.083181,
+            "gpu_peak_bytes": 5770444800,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 741,
+            "max_gap_ms": 50.378942,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "verify-test",
+      "engine": "I9-11",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "dd98d5fecebac226bf07d6f71f0e5c391e88a52c75fcce0d97b962e6184a65a8",
+      "name": "B-012-I9-0-verify-test",
+      "starter": "B-011-I9-0-verify-base",
+      "vs_starter": 6.872843628743652,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 140.2847712803954,
+        "speedup": 2.299279088760688,
+        "mean_option_kl": 0.012160664223053652,
+        "worst_option_kl": 0.5837118803548612,
+        "engine_sha256": "c98bc387941d65b86b6a810a07d218dce2391b736b0583da3ad617965f6842ed",
+        "pack_wall_seconds": 9.089892383,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 8289124352
+        },
+        "report_sha256": "dd98d5fecebac226bf07d6f71f0e5c391e88a52c75fcce0d97b962e6184a65a8",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.786723999,
+          "goodput_rps": 61.012502556185524,
+          "latency_ms": {
+            "count": 48,
+            "max": 25.161879,
+            "p50": 15.304875,
+            "p95": 22.135523,
+            "p99": 25.161879,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 47,
+          "per_class": {
+            "机械维修": 11,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.335032802,
+          "goodput_rps": 140.2847712803954,
+          "latency_ms": {
+            "count": 48,
+            "max": 8.052205,
+            "p50": 6.951902,
+            "p95": 7.470397,
+            "p99": 8.052205,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 752,
+            "max_gap_ms": 44.752042,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6730,
+            "max_gap_ms": 45.323969,
+            "gpu_peak_bytes": 8289124352,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 732,
+            "max_gap_ms": 53.037109,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 1
+      }
+    },
+    {
+      "kind": "verify-test",
+      "engine": "I9-3",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "cb51037b97bdb0443c1d9c4654d175ee2efb2614cc039d09a74e5daa3cacfe1f",
+      "name": "B-013-I9-0-verify-test",
+      "starter": "B-011-I9-0-verify-base",
+      "vs_starter": 4.143491330825632,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 84.57470663470197,
+        "speedup": 1.3105645689571055,
+        "mean_option_kl": 0.009707110560281776,
+        "worst_option_kl": 0.46594130357833685,
+        "engine_sha256": "afcae22f41ca25259dbb499ea1c268963a1c60a4c3435e3e8a79ebb344ccc710",
+        "pack_wall_seconds": 9.600104379,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 7934705664
+        },
+        "report_sha256": "cb51037b97bdb0443c1d9c4654d175ee2efb2614cc039d09a74e5daa3cacfe1f",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.743805114,
+          "goodput_rps": 64.53303304392176,
+          "latency_ms": {
+            "count": 48,
+            "max": 19.075428,
+            "p50": 15.34946,
+            "p95": 16.84868,
+            "p99": 19.075428,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.567545569,
+          "goodput_rps": 84.57470663470197,
+          "latency_ms": {
+            "count": 48,
+            "max": 12.676749,
+            "p50": 11.824782,
+            "p95": 12.501794,
+            "p99": 12.676749,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 810,
+            "max_gap_ms": 29.904357,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 6736,
+            "max_gap_ms": 49.524118,
+            "gpu_peak_bytes": 7934705664,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 738,
+            "max_gap_ms": 48.265267,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    },
+    {
+      "kind": "verify-test",
+      "engine": "B-graph-bf16",
+      "gate": "dev_pass",
+      "ok": true,
+      "digest": "02bfe8218bdffc0c2ea3e40d75937bc982b0b33ed62089eee086a18f05cae8bd",
+      "name": "B-014-I9-0-verify-test",
+      "starter": "B-011-I9-0-verify-base",
+      "vs_starter": 3.7625174271335213,
+      "result": {
+        "status": "dev_pass",
+        "reasons": [],
+        "value": 76.79847312347675,
+        "speedup": 1.1956203827537983,
+        "mean_option_kl": 0.0001707426425641223,
+        "worst_option_kl": 0.008195644826589724,
+        "engine_sha256": "537e262ad666e5b598b8c40c9e2e323585cafa2f6afb8dbeae34316e73f95a4a",
+        "pack_wall_seconds": 9.126835296,
+        "gpu_peak_bytes": {
+          "bf16": 9247522816,
+          "pack": 1366425600,
+          "serve": 9612427264
+        },
+        "report_sha256": "02bfe8218bdffc0c2ea3e40d75937bc982b0b33ed62089eee086a18f05cae8bd",
+        "artifact": {
+          "bytes": 4416116191,
+          "original_bytes": 8044982000,
+          "compression": 1.8217324119314595,
+          "low_bit_bytes": 3633315840
+        },
+        "bf16": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.747277596,
+          "goodput_rps": 64.23315814221199,
+          "latency_ms": {
+            "count": 48,
+            "max": 17.151954,
+            "p50": 15.450055,
+            "p95": 15.98734,
+            "p99": 17.151954,
+            "p99_sample_sufficient": false
+          }
+        },
+        "quantized": {
+          "correct": 48,
+          "per_class": {
+            "机械维修": 12,
+            "电气维修": 12,
+            "网络运维": 12,
+            "软件维护": 12
+          },
+          "timed_seconds": 0.625012426,
+          "goodput_rps": 76.79847312347675,
+          "latency_ms": {
+            "count": 48,
+            "max": 13.940289,
+            "p50": 12.998085,
+            "p95": 13.647475,
+            "p99": 13.940289,
+            "p99_sample_sufficient": false
+          }
+        },
+        "probes": {
+          "pack": {
+            "samples": 720,
+            "max_gap_ms": 41.981422,
+            "gpu_peak_bytes": 1366425600,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "serve": {
+            "samples": 7012,
+            "max_gap_ms": 54.435091,
+            "gpu_peak_bytes": 9612427264,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          },
+          "bf16": {
+            "samples": 698,
+            "max_gap_ms": 58.203604,
+            "gpu_peak_bytes": 9247522816,
+            "foreign_compute": false,
+            "oom_kill": 0,
+            "monitor_complete": true
+          }
+        },
+        "decisions_changed": 0
+      }
+    }
+  ],
+  "I9": {
+    "from_s": 1798050157,
+    "until": 1798056157,
+    "duration_s": 6051
+  },
+  "confirmation": {
+    "from_s": 1798056182.9778867,
+    "until": 1798056722,
+    "duration_s": null
+  }
+}

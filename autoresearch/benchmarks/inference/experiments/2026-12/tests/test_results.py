@@ -23,6 +23,19 @@ class SummaryTests(unittest.TestCase):
             verify.i1()
             verify.i5()
             verify.i9()
+            verify.night()
+
+    def test_missing_pair_is_rejected(self):
+        doc = verify.read(ROOT / "i9_quant/night.json")
+        records = verify.table(ROOT / "i9_quant/night.csv")
+        pos = next(i for i, r in enumerate(doc["runs"]) if r["engine"] == "I9-11" and r["ok"])
+        doc["runs"][pos]["starter"] = records[pos]["control"] = "unavailable"
+        with (
+            patch.object(verify, "read", return_value=doc),
+            patch.object(verify, "table", return_value=records),
+        ):
+            with self.assertRaisesRegex(ValueError, "missing qualified starter"):
+                verify.night()
 
     def test_drop_or_change_request(self):
         group = verify.table(ROOT / "i1/requests.csv")[:8]

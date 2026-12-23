@@ -194,7 +194,101 @@ def i9():
     print(f"I9 pilot: {speedup:.4f}x INT8 starter, {trial['speedup']:.4f}x same-run BF16")
 
 
+def night(root=ROOT / "i9_quant"):
+    """Check source identity, resource flags, eligible pairings and public arithmetic."""
+    report = read(root / "night.json")
+    csv_rows = table(root / "night.csv")
+    require(report["official"] == 0, "development only")
+    digests = {"starter": digest(ROOT / "i9_quant/starter.py")}
+    require(digests["starter"] == report["baseline_sha256"], "quant starter")
+    for candidate in report["proposals"]:
+        if candidate.get("status") not in ("proposed", "diagnostic"):
+            continue
+        key = candidate["trial"]
+        require(key not in digests and Path(key).name == key, "engine name")
+        digests[key] = digest(root / "engines" / (key + ".py"))
+        require(digests[key] == candidate["digest"], "engine hash")
+        require(candidate["source_sha256"] in digests.values(), "unknown parent")
+    controls = {}
+    matched = 0
+    focus = []
+    for row, summary in zip(report["runs"], csv_rows, strict=True):
+        require(
+            row["name"] == summary["run"]
+            and row["gate"] == summary["gate"]
+            and row["engine"] == summary["engine"],
+            "index mismatch",
+        )
+        require(row.get("starter", "") == summary["control"], "different control")
+        eligible_pair = row["ok"] and row["gate"] == "dev_pass"
+        if not eligible_pair:
+            require(
+                "vs_starter" not in row and not any(summary[k] for k in ("vs_starter", "vs_bf16", "rps")),
+                "unqualified score",
+            )
+        if "result" not in row:
+            require(not eligible_pair, "missing audit")
+            continue
+        data = row["result"]
+        require(row["gate"] == data["status"] and row["digest"] == data["report_sha256"], "evidence identity")
+        require(data["engine_sha256"] == digests[row["engine"]], "engine mismatch")
+        for k, value in (
+            ("mean_kl", data["mean_option_kl"]),
+            ("worst_kl", data["worst_option_kl"]),
+            ("correct", data["quantized"]["correct"]),
+            ("bf16_correct", data["bf16"]["correct"]),
+            ("bf16_rps", data["bf16"]["goodput_rps"]),
+            ("artifact_B", data["artifact"]["bytes"]),
+            ("serve_peak_B", data["gpu_peak_bytes"]["serve"]),
+        ):
+            close(float(summary[k]), value)
+        require(0 <= data["decisions_changed"] <= 48, "changed classifications")
+        require(data["mean_option_kl"] <= data["worst_option_kl"] + 1e-12, "KL summary")
+        require(set(data["probes"]) == {"bf16", "pack", "serve"}, "missing stage")
+        for stage, probe in data["probes"].items():
+            require(
+                probe["monitor_complete"]
+                and probe["max_gap_ms"] <= 100
+                and probe["samples"] >= 2
+                and not probe["foreign_compute"]
+                and not probe["oom_kill"],
+                "monitor checks",
+            )
+            require(data["gpu_peak_bytes"][stage] == probe["gpu_peak_bytes"], "stage peak")
+        if not eligible_pair:
+            require(data["speedup"] is None and data["value"] is None, "failed ratio")
+            continue
+        rate = quantized(data)
+        close(float(summary["rps"]), rate)
+        close(float(summary["vs_bf16"]), data["speedup"])
+        if row["engine"] == "starter":
+            require(not summary["vs_starter"] and not summary["control"], "starter self comparison")
+            controls[row["name"]] = rate
+        else:
+            require(row.get("starter") in controls, "missing qualified starter")
+            close(rate / controls[row["starter"]], row["vs_starter"])
+            close(float(summary["vs_starter"]), row["vs_starter"])
+            matched += 1
+            if row["engine"] == "I9-11":
+                focus.append(row)
+    require(len(focus) == len({a["starter"] for a in focus}) == 5, "independent controls")
+    q_correct = sum(a["result"]["quantized"]["correct"] for a in focus)
+    b_correct = sum(a["result"]["bf16"]["correct"] for a in focus)
+    rate = median(a["result"]["value"] for a in focus)
+    speed = median(a["result"]["speedup"] for a in focus)
+    base = median(a["vs_starter"] for a in focus)
+    print(
+        f"I9-11: {rate:.2f} correct/s, {speed:.3f}x BF16, {base:.3f}x starter, "
+        f"{q_correct}/240 vs BF16 {b_correct}/240"
+    )
+
+    print(
+        f"I9 extended: {len(controls)} controls, {matched} eligible candidate runs, {len(csv_rows)} attempts"
+    )
+
+
 if __name__ == "__main__":
     i1()
     i5()
     i9()
+    night()
