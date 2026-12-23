@@ -15,7 +15,10 @@
 import os
 
 import pytest
+from datasets import Dataset
 
+from llamafactory.data.data_utils import merge_dataset
+from llamafactory.hparams import DataArguments
 from llamafactory.train.test_utils import load_dataset_module
 
 
@@ -38,6 +41,25 @@ TRAIN_ARGS = {
     "overwrite_output_dir": True,
     "fp16": True,
 }
+
+
+@pytest.mark.parametrize("strategy", ["interleave_over", "interleave_once"])
+def test_interleave_requires_reachable_sources(strategy):
+    args = DataArguments(dataset="a,b", streaming=True, mix_strategy=strategy, interleave_probs="1,0")
+    sources = [Dataset.from_dict({"id": [i]}).to_iterable_dataset() for i in range(2)]
+    # Use lazy inputs so a regression cannot build an unbounded list of indices.
+    with pytest.raises(ValueError, match="interleave_probs"):
+        merge_dataset(sources, args, seed=42)
+
+
+@pytest.mark.parametrize(
+    ("strategy", "probs", "expected_ids"),
+    [("interleave_under", "1,0", {0}), ("interleave_over", "0.5,0.5", {0, 1})],
+)
+def test_interleave_valid_probabilities(strategy, probs, expected_ids):
+    args = DataArguments(dataset="a,b", mix_strategy=strategy, interleave_probs=probs)
+    sources = [Dataset.from_dict({"id": [i]}) for i in range(2)]
+    assert set(merge_dataset(sources, args, seed=42)["id"]) == expected_ids
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
