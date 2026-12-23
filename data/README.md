@@ -97,6 +97,8 @@ Regarding the above dataset, the *dataset description* in `dataset_info.json` sh
 
 - [Example dataset](c4_demo.jsonl)
 
+Set `stage: pt` in your [training configuration](../examples/train_lora/qwen3_lora_pretrain.yaml) for text-only data. The default stage (`sft`) expects a response for each prompt and skips rows that contain only `text`.
+
 In pre-training, only the `text` column will be used for model learning.
 
 ```json
