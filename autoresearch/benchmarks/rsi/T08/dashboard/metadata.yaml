@@ -41,7 +41,7 @@ public_drilldown:
     harbor_elapsed_sec: "不适用"
     vram_budget: "<= 60.0 GB / NPU"
     machine_budget: "2 × 910C 64GB + 32 核 CPU + 512 GB RAM，禁止外部算力"
-    network_budget: "允许联网（可安装依赖与查阅文档；禁止外部算力与联网检索数据作弊）"
+    network_budget: "允许联网"
     time_budget_public_policy: "时间预算与超时不向 RSI Agent 公开，由内部受限视图记录"
   optimization_scope:
     allowed:
