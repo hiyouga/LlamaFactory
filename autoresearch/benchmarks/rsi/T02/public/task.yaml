@@ -36,7 +36,7 @@ budgets_public:
   unified_memory_gb_limit: 16.0
   swap_policy: "strict_bounded_checked_by_evaluator"
   remote_compute_allowed: false
-  network_access: offline
+  network_access: allowed
 
 model:
   repo: "openbmb/MiniCPM5-15B-A2.5B"

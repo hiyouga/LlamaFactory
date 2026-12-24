@@ -14,12 +14,13 @@ autoresearch/benchmarks/rsi/
 │   ├── evaluator.py           # 黑盒评测器 + 三类防泄露扫描（抽查点/时间预算/数据集身份）
 │   └── audit.py               # 全 8 题结构与防泄露自动化审计
 └── T01 ~ T08/
-    ├── public/                # 【仅此目录对 RSI Agent 可见】
-    │   ├── PROBLEM.md         # 仅含数据内容形态、锁死算法与硬件边界；零数据集名称/时间预算/抽查点
-    │   └── task.yaml          # 机器可读公开契约
+    ├── public/                # 【仅此目录对 RSI Agent 可见（Stage 2 纯净题面）】
+    │   ├── PROBLEM.md         # 给 Agent 的纯净做题题面（去除了看板标签表、去除了时间预算/数据集身份/抽查点）
+    │   └── task.yaml          # 机器可读公开契约（允许联网，禁远程算力）
     ├── private/               # 【仅 Benchmark 评测端持有，严禁挂载给 Agent】
     │   └── rubric.yaml        # 隐藏数据集来源、时间预算与超时、抽查步、参考实现与 <TBD_*> 容差占位
-    └── dashboard/             # 【团队数据看板分层视图】
+    └── dashboard/             # 【给评审/团队/数据看板的完整 Meta 题面与分层视图】
+        ├── META_SPEC.md       # 完整 Meta 题面（含难度层次、6 维组合标签、四类预算与黑盒拆分对照表）
         ├── metadata.yaml      # overview / public_drilldown / restricted_internal_view 三级分层
         └── statistics.json    # public_stats 与 restricted_hidden_stats 分离
 ```

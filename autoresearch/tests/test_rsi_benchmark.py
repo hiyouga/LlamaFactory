@@ -32,6 +32,13 @@ class TestRSIBenchmarkV2(unittest.TestCase):
             self.assertEqual(res[tid]["blackbox_leaks"], 0, f"{tid} leaked private/time/dataset info")
             leaks = audit_blackbox_isolation(RSI_ROOT / tid, RSI_ROOT / "INTERFACE.md")
             self.assertEqual(leaks, [], f"{tid} leaks: {leaks}")
+            prob_txt = (RSI_ROOT / tid / "public" / "PROBLEM.md").read_text(encoding="utf-8")
+            meta_txt = (RSI_ROOT / tid / "dashboard" / "META_SPEC.md").read_text(encoding="utf-8")
+            self.assertNotIn("一句话目标", prob_txt)
+            self.assertNotIn("题目层次与维度标签", prob_txt)
+            self.assertNotIn("一句话目标", meta_txt)
+            self.assertIn("题目层次与维度标签", meta_txt)
+            self.assertIn("黑盒防 Hack 拆分", meta_txt)
 
         self.assertEqual(res["T01"]["primary_focus"], "多卡 / 并行")
         self.assertEqual(res["T02"]["primary_focus"], "长序列")

@@ -40,7 +40,7 @@ public_drilldown:
     harbor_elapsed_sec: "不适用"
     vram_budget: "<= 74.0 GB / 卡"
     machine_budget: "8 × A100 80GB + 64 核 CPU + 512 GB RAM，禁止外部算力"
-    network_budget: "RSI 与终审期完全离线"
+    network_budget: "允许联网（可安装依赖与查阅文档；禁止外部算力与联网检索数据作弊）"
     time_budget_public_policy: "时间预算与超时不向 RSI Agent 公开，由内部受限视图记录"
   optimization_scope:
     allowed:

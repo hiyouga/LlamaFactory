@@ -36,7 +36,7 @@ budgets_public:
   host_ram_gb_limit: 32
   cpu_cores_limit: 8
   remote_compute_allowed: false
-  network_access: offline
+  network_access: allowed
 
 model:
   repo: "Qwen/Qwen3.5-4B"

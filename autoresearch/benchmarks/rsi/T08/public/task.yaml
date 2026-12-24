@@ -37,7 +37,7 @@ budgets_public:
   cpu_cores_limit: 32
   host_offload_allowed: true
   remote_compute_allowed: false
-  network_access: offline
+  network_access: allowed
 
 model:
   repo: "Tencent-Hunyuan/Hy4.1-Flash"

@@ -41,6 +41,20 @@ def audit_task_specs(
         priv = load_yaml_or_json(tdir / "private" / "rubric.yaml")
         dash = load_yaml_or_json(tdir / "dashboard" / "metadata.yaml")
         stats = json.loads((tdir / "dashboard" / "statistics.json").read_text(encoding="utf-8"))
+        pub_prob_txt = (tdir / "public" / "PROBLEM.md").read_text(encoding="utf-8")
+        meta_spec_path = tdir / "dashboard" / "META_SPEC.md"
+        require(meta_spec_path.exists(), f"{tid}: missing dashboard/META_SPEC.md")
+        meta_spec_txt = meta_spec_path.read_text(encoding="utf-8")
+
+        # Verify two-doc separation: Agent PROBLEM.md is clean Stage-2 prompt; META_SPEC.md holds Meta/Label/Black-box tables
+        require("一句话目标" not in pub_prob_txt, f"{tid}: remove '一句话目标' prefix from public/PROBLEM.md")
+        require("一句话目标" not in meta_spec_txt, f"{tid}: remove '一句话目标' prefix from dashboard/META_SPEC.md")
+        require("题目层次与维度标签" not in pub_prob_txt, f"{tid}: dashboard label table should not be in Agent PROBLEM.md")
+        require("组合维度标签" not in pub_prob_txt, f"{tid}: dashboard dimension labels should not be in Agent PROBLEM.md")
+        require("题目层次与维度标签" in meta_spec_txt, f"{tid}: META_SPEC.md missing label table")
+        require("黑盒防 Hack 拆分" in meta_spec_txt, f"{tid}: META_SPEC.md missing black-box split table")
+        require(pub["budgets_public"]["network_access"] == "allowed", f"{tid}: network_access should be allowed")
+        require(pub["budgets_public"]["remote_compute_allowed"] is False, f"{tid}: remote_compute_allowed must be false")
 
         require(pub["id"] == tid and priv["id"] == tid and dash["id"] == tid, f"{tid}: id mismatch")
         require(priv["access_level"] == "internal_only", f"{tid}: rubric must be internal_only")

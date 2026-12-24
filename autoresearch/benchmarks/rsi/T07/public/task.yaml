@@ -37,7 +37,7 @@ budgets_public:
   host_ram_gb_limit: 128
   cpu_cores_limit: 16
   remote_compute_allowed: false
-  network_access: offline
+  network_access: allowed
 
 model:
   repo: "openbmb/MiniCPM5-15B-A2.5B"
