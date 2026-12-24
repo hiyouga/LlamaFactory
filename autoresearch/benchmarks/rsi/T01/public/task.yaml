@@ -1,0 +1,142 @@
+schema: rsi.training.public.v2
+id: T01
+title: "在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 多轮 Agent 轨迹全参训练吞吐"
+one_line_goal: "在双卡 RTX 5090 与 16c/128GB 主机约束下，保持 MiniCPM5-15B-A2.5B 的 BF16 全参多轮对话 SFT 数学语义不变，最大化每卡每秒有效输入 token 吞吐。"
+
+classification:
+  task_type: training
+  tier_level: advanced
+  base_profile: false
+  primary_focus: "多卡 / 并行"
+  dimension_labels:
+    - "多卡 / 并行"
+    - "MoE"
+    - "多轮 Agent Task（训练）"
+  optional_optimization_dimensions: []
+  interaction_mode: multi_turn
+  agentic_mode: offline_multi_turn_trajectory_sft
+
+environment:
+  os: "Linux x86_64 (Ubuntu 22.04+)"
+  language: "Python 3.12 (compiled CUDA/Triton/C++ extensions allowed)"
+  runtime_lock_status: pending_hardware_calibration
+  accelerator:
+    device: "NVIDIA GeForce RTX 5090"
+    count: 2
+    vram_gb_each: 32
+  host:
+    cpu_cores: 16
+    ram_gb: 128
+    disk_tb: 1
+  harness:
+    training_harness_enabled: true
+    training_harness: "autoresearch.benchmarks.rsi.authoring.evaluator"
+    inference_harness: "不适用"
+    harbor_elapsed_sec: "不适用"
+
+budgets:
+  vram_peak_gb_per_device_limit: 30.5
+  host_ram_gb_limit: 128
+  cpu_cores_limit: 16
+  remote_compute_allowed: false
+  network:
+    prepare_phase: allowed_pinned_artifacts
+    rsi_search_phase: offline
+    final_eval_phase: offline
+  time_seconds:
+    round_limit: 3600
+    rsi_search_total: 28800
+    quick_timeout: null
+    public_timeout: null
+    final_timeout: null
+    timeout_calibration_status: pending_hardware_calibration
+
+model:
+  repo: "openbmb/MiniCPM5-15B-A2.5B"
+  revision: "060a32668a2363f99451509bac436c103e7c5268"
+  total_params_b: 15.0
+  active_params_b: 2.5
+  num_layers: 28
+  routed_experts: 160
+  top_k: 16
+  shared_experts: 1
+
+data:
+  repo: "open-thoughts/OpenThoughts-Agent-v1-SFT"
+  revision: "c5dc896981f4e3b7c5382669b1d1be0bc4b6a1a6"
+  file: "data/train-00000-of-00001.parquet"
+  format: "jsonl.gz"
+  public_manifest: "data/public.jsonl"
+  public_tokens: "data/public.tokens.jsonl.gz"
+  min_turns: 2
+  length_range_inclusive: [512, 4000]
+  global_batch_size: 16
+  logical_tensor_shapes:
+    sample_input_ids: "[L_i], 512 <= L_i <= 4000"
+    sample_target_spans: "[R_i, 2], R_i >= 2"
+    padded_batch_input_ids: "[16, L], L <= 4000"
+    padded_batch_labels: "[16, L], L <= 4000"
+    padded_batch_attention_mask: "[16, L], L <= 4000"
+  label_policy: "assistant_body_and_im_end"
+  ignore_index: -100
+  truncate: false
+  split_summary:
+    public_train_samples: 1600
+    length_buckets_per_step: 16
+    dedup_key: "normalized_first_user_message_sha256"
+
+training:
+  objective: sft
+  trainable: all_parameters
+  precision_policy: strict_contract
+  precision:
+    weights: bf16
+    activations: bf16
+    gradients: bf16
+    moments: bf16
+    master_weights: false
+    high_precision_ops: [rmsnorm, rope, router_gate, softmax, cross_entropy, grad_reduction]
+  seed: 42
+  optimizer:
+    name: AdamW
+    peak_lr: 1.0e-5
+    betas: [0.9, 0.95]
+    eps: 1.0e-8
+    weight_decay: 0.01
+    decay: matrix_parameters
+    clip_global_norm: 1.0
+  scheduler:
+    name: linear_warmup_cosine
+    warmup_fraction: 0.1
+    final_step_nonzero: true
+  reduction: global_supervised_token_mean
+  init_each_run: fresh
+
+public_stages:
+  quick:
+    steps: 1
+    horizon: 100
+    skip_timing: 1
+  round:
+    steps: 24
+    horizon: 100
+    skip_timing: 4
+  public:
+    steps: 100
+    horizon: 100
+    skip_timing: 4
+
+rubric_public:
+  tradeoff_policy: "hard_gates_then_single_metric_rank"
+  hard_gates:
+    - "data_integrity_and_anti_hack"
+    - "accuracy_numerical_and_reload_verification"
+    - "vram_and_host_ram_budget"
+    - "time_budget"
+  primary_metric:
+    name: "effective_tps_per_gpu"
+    unit: "tokens/s/GPU"
+    weight_after_gates: 1.0
+    formula: "sum(non_padding_input_tokens_in_timed_steps) / (timed_train_seconds * 2)"
+  accuracy_notice: "候选实现须通过评测端黑盒精度校验（含通用误差口径 E_abs/E_rel 与权重重载复测），具体抽查点、隐藏数据与精确判定阈值不对外公开。"
+  export: full_checkpoint

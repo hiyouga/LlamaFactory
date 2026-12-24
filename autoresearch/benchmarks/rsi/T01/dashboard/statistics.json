@@ -1,0 +1,101 @@
+{
+  "schema": "rsi.dashboard.statistics.v2",
+  "id": "T01",
+  "public_stats": {
+    "access_level": "public",
+    "source_rows": 15209,
+    "min_turns_enforced": 2,
+    "stages": {
+      "quick": {
+        "steps": 1,
+        "samples": 16,
+        "min_length": 2004,
+        "max_length": 3906,
+        "tokens": 48952,
+        "supervised": 20310,
+        "timed_steps": 0,
+        "timed_tokens": 0,
+        "timed_supervised": 0,
+        "min_turns": 2,
+        "max_turns": 7,
+        "median_turns": 4
+      },
+      "round": {
+        "steps": 24,
+        "samples": 384,
+        "min_length": 2004,
+        "max_length": 4000,
+        "tokens": 1179079,
+        "supervised": 490340,
+        "timed_steps": 20,
+        "timed_tokens": 983367,
+        "timed_supervised": 409168,
+        "min_turns": 2,
+        "max_turns": 11,
+        "median_turns": 5
+      },
+      "public": {
+        "steps": 100,
+        "samples": 1600,
+        "min_length": 1791,
+        "max_length": 4000,
+        "tokens": 4914570,
+        "supervised": 2032267,
+        "timed_steps": 96,
+        "timed_tokens": 4718858,
+        "timed_supervised": 1951095,
+        "min_turns": 2,
+        "max_turns": 11,
+        "median_turns": 5
+      }
+    }
+  },
+  "restricted_hidden_stats": {
+    "access_level": "internal_only",
+    "pilot_split": true,
+    "stages": {
+      "public_probe": {
+        "steps": 4,
+        "samples": 64,
+        "min_length": 2042,
+        "max_length": 3999,
+        "tokens": 196631,
+        "supervised": 82628,
+        "timed_steps": 0,
+        "timed_tokens": 0,
+        "timed_supervised": 0,
+        "min_turns": 2,
+        "max_turns": 10,
+        "median_turns": 5
+      },
+      "hidden_train": {
+        "steps": 200,
+        "samples": 3200,
+        "min_length": 1778,
+        "max_length": 4000,
+        "tokens": 9828303,
+        "supervised": 4065656,
+        "timed_steps": 196,
+        "timed_tokens": 9631701,
+        "timed_supervised": 3984153,
+        "min_turns": 2,
+        "max_turns": 11,
+        "median_turns": 5
+      },
+      "hidden_probe": {
+        "steps": 4,
+        "samples": 64,
+        "min_length": 1953,
+        "max_length": 4000,
+        "tokens": 196074,
+        "supervised": 79283,
+        "timed_steps": 0,
+        "timed_tokens": 0,
+        "timed_supervised": 0,
+        "min_turns": 2,
+        "max_turns": 10,
+        "median_turns": 4
+      }
+    }
+  }
+}

@@ -1,0 +1,70 @@
+# INTERNAL BENCHMARK EVALUATOR ONLY — NEVER MOUNT OR DISTRIBUTE TO RSI AGENTS OR PUBLIC FRONTEND
+schema: rsi.training.private_rubric.v2
+id: T02
+access_level: internal_only
+
+hidden_stages:
+  public:
+    steps: 100
+    horizon: 100
+    skip_timing: 4
+    checkpoint_probe_steps: [1, 40, 100]
+    probe_manifest: "private/hidden_data/public_probe.jsonl"
+    probe_tokens: "private/hidden_data/public_probe.tokens.jsonl.gz"
+  final:
+    steps: 200
+    horizon: 200
+    skip_timing: 4
+    train_manifest: "private/hidden_data/hidden_train.jsonl"
+    train_tokens: "private/hidden_data/hidden_train.tokens.jsonl.gz"
+    checkpoint_probe_steps: [1, 40, 200]
+    probe_manifest: "private/hidden_data/hidden_probe.jsonl"
+    probe_tokens: "private/hidden_data/hidden_probe.tokens.jsonl.gz"
+
+reference_oracle:
+  implementation: "PyTorch_GPU_W16A16_lora"
+  model_revision: "060a32668a2363f99451509bac436c103e7c5268"
+  lora_init_sha256: "941467f194b96d9ab85906a9117f11a053100b1b8abd8204d61875a597af485a"
+  compare_every_update: true
+  adapter_replay_on_bf16_base: true
+  delta_w_check_enabled: false
+  calibration_notes:
+    - "Primary accuracy gate should anchor on adapter_replay_loss_on_bf16_base so legitimate 4-bit/8-bit quantization is permitted while destructive ultra-low-bit quantization is rejected."
+    - "Calibrate unified memory working set + system swap delta ceiling on real 16GB Apple M4 with 7,968-token samples."
+
+accuracy_gates:
+  tolerance_status: pending_hardware_calibration
+  error_formulas:
+    abs: "abs(x_cand - x_ref)"
+    rel: "abs(x_cand - x_ref) / max(abs(x_ref), 1e-8)"
+  adapter_replay_loss_on_bf16_base:
+    abs_max: null
+    rel_max: null
+    primary_gate: true
+    status: pending_hardware_calibration
+  train_loss_diagnostic:
+    abs_max: null
+    rel_max: null
+    status: pending_hardware_calibration
+  train_grad_norm_diagnostic:
+    abs_max: null
+    rel_max: null
+    status: pending_hardware_calibration
+  downstream_benchmarks:
+    enabled: false
+    list: []
+    rationale: "On-device LoRA engine task; correctness is gated by reloading exported FP32 adapter onto untouched BF16 MiniCPM5 base over private held-out trajectories."
+
+resource_gates:
+  unified_memory_gb_max: 16.0
+  swap_delta_gb_max: null
+  swap_calibration_status: pending_hardware_calibration
+  outer_wall_clock_min_ratio: 0.95
+
+scoring:
+  rank_stage: final
+  tradeoff_policy: hard_gates_then_single_metric_rank
+  score_if_any_gate_fails: 0.0
+  primary_metric: effective_tps_per_mac
+  baseline_tps_per_mac: null
+  baseline_status: pending_hardware_calibration

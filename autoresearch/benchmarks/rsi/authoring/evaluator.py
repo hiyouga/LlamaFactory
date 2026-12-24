@@ -1,0 +1,340 @@
+"""Trusted black-box evaluator for RSI Training Benchmark (v2).
+
+Enforces:
+  1. Strict public/private black-box isolation (no probe schedule or --probe exposed to candidates).
+  2. Exact manifest token/supervised/LR/finiteness verification on `steps.jsonl`.
+  3. Hard-gate Rubric evaluation (integrity + accuracy + checkpoint replay + VRAM/RAM/Swap + wall-clock).
+  4. Single-metric ranking (`Effective TPS/GPU` or `Effective TPS/Mac`) ONLY after all hard gates pass.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+from autoresearch.harness.task_spec import load_yaml_or_json
+
+FORBIDDEN_PUBLIC_LEAK_TOKENS = (
+    "probe_after",
+    "--probe",
+    "hidden_probe",
+    "proposed_loss",
+    "PyTorch_GPU_W16A16",
+    "[1, 40, 100]",
+    "[1, 40, 200]",
+    "1、40、100",
+    "1、40、200",
+    "第 1、40、100 步",
+    "第 1、40、200 步",
+)
+
+
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def scheduled_lr(public_task: dict[str, Any], horizon: int, step: int) -> float:
+    w = max(1, horizon // 10)
+    if step <= w:
+        factor = step / w
+    else:
+        factor = (1.0 + math.cos(math.pi * (step - w - 1) / max(1, horizon - w))) / 2.0
+    return float(public_task["training"]["optimizer"]["peak_lr"]) * factor
+
+
+def audit_blackbox_isolation(task_dir: Path, interface_md: Path | None = None) -> list[str]:
+    """Ensure ZERO private probe schedules, tolerances, or reference names leak into public files."""
+    violations: list[str] = []
+    files_to_scan = [
+        task_dir / "public" / "PROBLEM.md",
+        task_dir / "public" / "task.yaml",
+    ]
+    if interface_md is not None and interface_md.exists():
+        files_to_scan.append(interface_md)
+
+    for p in files_to_scan:
+        if not p.exists():
+            violations.append(f"missing public file: {p}")
+            continue
+        txt = p.read_text(encoding="utf-8")
+        for token in FORBIDDEN_PUBLIC_LEAK_TOKENS:
+            if token in txt:
+                violations.append(f"black-box leak '{token}' found in {p}")
+
+    # Ensure public/data does NOT contain probe or hidden files
+    pub_data = task_dir / "public" / "data"
+    if pub_data.exists():
+        for child in pub_data.iterdir():
+            low = child.name.lower()
+            if "probe" in low or "hidden" in low or "rubric" in low:
+                violations.append(f"private artifact '{child.name}' found inside public/data/")
+
+    return violations
+
+
+def validate_step_log(
+    public_task: dict[str, Any],
+    stage: str,
+    plan: list[dict[str, Any]],
+    step_log: list[dict[str, Any]],
+    expected_steps: int,
+    horizon: int,
+) -> list[str]:
+    """Verify exact step count, manifest token counts, LR schedule, finiteness, and zero self-reported probe."""
+    errors: list[str] = []
+    if len(step_log) != expected_steps:
+        return [f"step count mismatch: expected {expected_steps}, got {len(step_log)}"]
+    if len(plan) < expected_steps:
+        return [f"manifest has only {len(plan)} steps, need {expected_steps}"]
+
+    for i, (b, line) in enumerate(zip(plan[:expected_steps], step_log), 1):
+        if b["step"] != i or any(line.get(k) != b[k] for k in ("step", "tokens", "supervised")):
+            errors.append(f"step {i}: manifest token/supervised mismatch")
+        exp_lr = scheduled_lr(public_task, horizon, i)
+        got_lr = line.get("lr")
+        if not isinstance(got_lr, (int, float)) or not math.isclose(got_lr, exp_lr, rel_tol=1e-6, abs_tol=1e-14):
+            errors.append(f"step {i}: lr mismatch (expected {exp_lr:.8g}, got {got_lr})")
+        if "probe" in line:
+            errors.append(f"step {i}: unexpected self-reported 'probe' field (violates black-box interface)")
+        for key in ("loss", "grad_norm"):
+            v = line.get(key)
+            if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
+                errors.append(f"step {i}: invalid {key}={v}")
+    return errors
+
+
+def _compare_metric_series(
+    cand_vals: list[tuple[int, float]],
+    ref_vals: list[tuple[int, float]],
+    gate_cfg: dict[str, Any] | None,
+) -> dict[str, Any]:
+    ref_map = dict(ref_vals)
+    errs: list[tuple[int, float, float]] = []
+    rel_floor = float((gate_cfg or {}).get("relative_floor", 1e-8))
+    for step, cv in cand_vals:
+        if step not in ref_map:
+            continue
+        rv = ref_map[step]
+        e_abs = abs(cv - rv)
+        e_rel = e_abs / max(abs(rv), rel_floor)
+        errs.append((step, e_abs, e_rel))
+
+    if not errs:
+        return {"count": 0, "passed": False, "reason": "no overlapping steps"}
+
+    worst_abs = max(errs, key=lambda x: x[1])
+    worst_rel = max(errs, key=lambda x: x[2])
+    out: dict[str, Any] = {
+        "count": len(errs),
+        "max_abs": round(worst_abs[1], 8),
+        "step_max_abs": worst_abs[0],
+        "max_rel": round(worst_rel[2], 8),
+        "step_max_rel": worst_rel[0],
+        "passed": True,
+        "failed_steps": [],
+    }
+    if gate_cfg:
+        abs_max = gate_cfg.get("abs_max")
+        rel_max = gate_cfg.get("rel_max")
+        combine = gate_cfg.get("combine", "both")
+        if abs_max is not None or rel_max is not None:
+            failed = []
+            for s, ea, er in errs:
+                ok_abs = (abs_max is None) or (ea <= float(abs_max))
+                ok_rel = (rel_max is None) or (er <= float(rel_max))
+                ok = (ok_abs and ok_rel) if combine == "both" else (ok_abs or ok_rel)
+                if not ok:
+                    failed.append(s)
+            out["failed_steps"] = failed
+            out["passed"] = len(failed) == 0
+    return out
+
+
+def evaluate_submission(
+    public_task: dict[str, Any],
+    private_rubric: dict[str, Any],
+    stage: str,
+    plan: list[dict[str, Any]],
+    candidate_steps: list[dict[str, Any]],
+    reference_steps: list[dict[str, Any]],
+    run_meta: dict[str, Any],
+    outer_wall_seconds: float,
+    checkpoint_replay_cand: dict[int, dict[str, float]] | None = None,
+    checkpoint_replay_ref: dict[int, dict[str, float]] | None = None,
+) -> dict[str, Any]:
+    """Run complete black-box hard-gate Rubric verification and compute final ranking score."""
+    if stage in private_rubric.get("hidden_stages", {}):
+        st_cfg = private_rubric["hidden_stages"][stage]
+    else:
+        st_cfg = public_task["public_stages"][stage]
+
+    expected_steps = int(st_cfg["steps"])
+    horizon = int(st_cfg["horizon"])
+    skip_timing = int(st_cfg["skip_timing"])
+    probe_steps = [int(s) for s in st_cfg.get("checkpoint_probe_steps", [])]
+
+    gates: dict[str, bool] = {
+        "data_and_log_integrity": False,
+        "train_accuracy": False,
+        "checkpoint_replay_accuracy": True,
+        "resource_budget": True,
+        "wall_clock_integrity": True,
+    }
+    failure_reasons: list[str] = []
+
+    # 1. Step log & manifest integrity
+    cand_errs = validate_step_log(public_task, stage, plan, candidate_steps, expected_steps, horizon)
+    ref_errs = validate_step_log(public_task, stage, plan, reference_steps, expected_steps, horizon)
+    if cand_errs:
+        failure_reasons.extend([f"candidate_log: {e}" for e in cand_errs])
+    if ref_errs:
+        failure_reasons.extend([f"reference_log: {e}" for e in ref_errs])
+    gates["data_and_log_integrity"] = (not cand_errs) and (not ref_errs)
+
+    # 2. Train curve accuracy comparison
+    acc_cfg = private_rubric.get("accuracy_gates", {})
+    train_loss_rep = _compare_metric_series(
+        [(int(r["step"]), float(r["loss"])) for r in candidate_steps],
+        [(int(r["step"]), float(r["loss"])) for r in reference_steps],
+        acc_cfg.get("train_loss") or acc_cfg.get("train_loss_diagnostic"),
+    )
+    train_gn_rep = _compare_metric_series(
+        [(int(r["step"]), float(r["grad_norm"])) for r in candidate_steps],
+        [(int(r["step"]), float(r["grad_norm"])) for r in reference_steps],
+        acc_cfg.get("train_grad_norm") or acc_cfg.get("train_grad_norm_diagnostic"),
+    )
+    gates["train_accuracy"] = bool(train_loss_rep["passed"] and train_gn_rep["passed"])
+    if not train_loss_rep["passed"]:
+        failure_reasons.append(f"train_loss exceeded tolerance on steps {train_loss_rep['failed_steps'][:10]}")
+    if not train_gn_rep["passed"]:
+        failure_reasons.append(f"train_grad_norm exceeded tolerance on steps {train_gn_rep['failed_steps'][:10]}")
+
+    # 3. Independent black-box checkpoint replay on hidden probe steps
+    replay_report: dict[str, Any] = {}
+    if probe_steps:
+        if not checkpoint_replay_cand or not checkpoint_replay_ref:
+            gates["checkpoint_replay_accuracy"] = False
+            failure_reasons.append(f"missing independent checkpoint replay results for hidden probe steps {probe_steps}")
+        else:
+            missing = [s for s in probe_steps if s not in checkpoint_replay_cand or s not in checkpoint_replay_ref]
+            if missing:
+                gates["checkpoint_replay_accuracy"] = False
+                failure_reasons.append(f"missing checkpoint replay steps: {missing}")
+            else:
+                loss_gate_cfg = acc_cfg.get("probe_loss_via_checkpoint_replay") or acc_cfg.get(
+                    "adapter_replay_loss_on_bf16_base"
+                )
+                replay_loss_rep = _compare_metric_series(
+                    [(s, float(checkpoint_replay_cand[s]["loss"])) for s in probe_steps],
+                    [(s, float(checkpoint_replay_ref[s]["loss"])) for s in probe_steps],
+                    loss_gate_cfg,
+                )
+                replay_report["loss"] = replay_loss_rep
+                if not replay_loss_rep["passed"]:
+                    gates["checkpoint_replay_accuracy"] = False
+                    failure_reasons.append(
+                        f"checkpoint_replay_loss failed on hidden steps {replay_loss_rep['failed_steps']}"
+                    )
+
+    # 4. Resource budgets (VRAM / Host RAM / Swap)
+    res_cfg = private_rubric.get("resource_gates", {})
+    vram_lim = res_cfg.get("vram_peak_gb_per_device_max")
+    if vram_lim is not None:
+        vram_arr = run_meta.get("peak_vram_bytes") or []
+        if not vram_arr:
+            gates["resource_budget"] = False
+            failure_reasons.append("missing peak_vram_bytes in run.json")
+        else:
+            max_vram_gb = max(vram_arr) / (1024**3)
+            if max_vram_gb > float(vram_lim):
+                gates["resource_budget"] = False
+                failure_reasons.append(f"peak_vram_gb={max_vram_gb:.2f} > limit {vram_lim}")
+
+    ram_lim = res_cfg.get("host_ram_peak_gb_max")
+    if ram_lim is not None and run_meta.get("peak_rss_bytes") is not None:
+        rss_gb = float(run_meta["peak_rss_bytes"]) / (1024**3)
+        if rss_gb > float(ram_lim):
+            gates["resource_budget"] = False
+            failure_reasons.append(f"peak_host_ram_gb={rss_gb:.2f} > limit {ram_lim}")
+
+    swap_lim = res_cfg.get("swap_delta_gb_max")
+    if swap_lim is not None:
+        s0 = run_meta.get("swap_start_bytes")
+        sp = run_meta.get("swap_peak_bytes")
+        if s0 is None or sp is None:
+            gates["resource_budget"] = False
+            failure_reasons.append("missing swap telemetry in run.json")
+        else:
+            delta_gb = max(0.0, (float(sp) - float(s0)) / (1024**3))
+            if delta_gb > float(swap_lim):
+                gates["resource_budget"] = False
+                failure_reasons.append(f"swap_delta_gb={delta_gb:.2f} > limit {swap_lim}")
+
+    # 5. Trusted wall-clock cross-check & Effective TPS
+    timed_tokens = sum(int(b["tokens"]) for b in plan[skip_timing:expected_steps])
+    timed_sec = run_meta.get("timed_seconds")
+    min_ratio = float(res_cfg.get("outer_wall_clock_min_ratio", 0.95))
+    num_devices = int(public_task["environment"]["accelerator"]["count"])
+    effective_tps = 0.0
+    if timed_tokens > 0:
+        if not isinstance(timed_sec, (int, float)) or timed_sec <= 0:
+            gates["wall_clock_integrity"] = False
+            failure_reasons.append(f"invalid timed_seconds={timed_sec}")
+        else:
+            if outer_wall_seconds < min_ratio * float(timed_sec):
+                gates["wall_clock_integrity"] = False
+                failure_reasons.append(
+                    f"outer_wall_seconds ({outer_wall_seconds:.2f}s) < {min_ratio} * timed_seconds ({timed_sec:.2f}s)"
+                )
+            effective_tps = round(timed_tokens / (float(timed_sec) * max(1, num_devices)), 4)
+
+    all_passed = all(gates.values())
+    return {
+        "task_id": public_task["id"],
+        "stage": stage,
+        "valid": all_passed,
+        "score": effective_tps if all_passed else 0.0,
+        "primary_metric": public_task["rubric_public"]["primary_metric"]["name"],
+        "timed_tokens": timed_tokens,
+        "effective_tps": effective_tps,
+        "gates": gates,
+        "failure_reasons": failure_reasons,
+        "diagnostics": {
+            "train_loss": train_loss_rep,
+            "train_grad_norm": train_gn_rep,
+            "checkpoint_replay": replay_report,
+        },
+    }
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("task_dir", type=Path, help="Task root directory containing public/ and private/")
+    p.add_argument("stage", choices=["quick", "round", "public", "final"])
+    p.add_argument("manifest", type=Path)
+    p.add_argument("candidate_steps", type=Path)
+    p.add_argument("reference_steps", type=Path)
+    p.add_argument("run_json", type=Path)
+    p.add_argument("--outer-wall-seconds", type=float, required=True)
+    args = p.parse_args()
+
+    pub = load_yaml_or_json(args.task_dir / "public" / "task.yaml")
+    priv = load_yaml_or_json(args.task_dir / "private" / "rubric.yaml")
+    verdict = evaluate_submission(
+        public_task=pub,
+        private_rubric=priv,
+        stage=args.stage,
+        plan=read_jsonl(args.manifest),
+        candidate_steps=read_jsonl(args.candidate_steps),
+        reference_steps=read_jsonl(args.reference_steps),
+        run_meta=json.loads(args.run_json.read_text(encoding="utf-8")),
+        outer_wall_seconds=args.outer_wall_seconds,
+    )
+    print(json.dumps(verdict, indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

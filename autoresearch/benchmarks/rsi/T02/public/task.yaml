@@ -1,0 +1,151 @@
+schema: rsi.training.public.v2
+id: T02
+title: "在单台 16GB Mac M4 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐"
+one_line_goal: "在单台 Apple M4 16GB 统一内存约束下，冻结 MiniCPM5-15B-A2.5B 底座并交付标准 FP32 LoRA 适配器，最大化整机有效输入 token 吞吐。"
+
+classification:
+  task_type: training
+  tier_level: advanced
+  base_profile: false
+  primary_focus: "长序列"
+  dimension_labels:
+    - "长序列"
+    - "MoE"
+    - "多轮 Agent Task（训练）"
+  optional_optimization_dimensions:
+    - "量化"
+  interaction_mode: multi_turn
+  agentic_mode: offline_multi_turn_trajectory_sft
+
+environment:
+  os: "macOS 15+ (arm64)"
+  language: "Python 3.12 (MLX / Metal / C++ / Accelerate extensions allowed)"
+  runtime_lock_status: pending_hardware_calibration
+  accelerator:
+    device: "Apple M4"
+    count: 1
+    cpu_cores: 10
+    gpu_cores: 10
+    unified_memory_gb: 16
+  host:
+    disk_gb_min: 256
+  harness:
+    training_harness_enabled: true
+    training_harness: "autoresearch.benchmarks.rsi.authoring.evaluator"
+    inference_harness: "不适用"
+    harbor_elapsed_sec: "不适用"
+
+budgets:
+  unified_memory_gb_limit: 16.0
+  swap_policy: "strict_bounded_pending_m4_calibration"
+  swap_delta_gb_limit: null
+  remote_compute_allowed: false
+  network:
+    prepare_phase: allowed_pinned_artifacts
+    rsi_search_phase: offline
+    final_eval_phase: offline
+  time_seconds:
+    round_limit: null
+    rsi_search_total: null
+    quick_timeout: null
+    public_timeout: null
+    final_timeout: null
+    timeout_calibration_status: pending_hardware_calibration
+
+model:
+  repo: "openbmb/MiniCPM5-15B-A2.5B"
+  revision: "060a32668a2363f99451509bac436c103e7c5268"
+  total_params_b: 15.0
+  active_params_b: 2.5
+  num_layers: 28
+  routed_experts: 160
+  top_k: 16
+  shared_experts: 1
+
+data:
+  repo: "open-thoughts/OpenThoughts-Agent-v1-SFT"
+  revision: "c5dc896981f4e3b7c5382669b1d1be0bc4b6a1a6"
+  file: "data/train-00000-of-00001.parquet"
+  format: "jsonl.gz"
+  public_manifest: "data/public.jsonl"
+  public_tokens: "data/public.tokens.jsonl.gz"
+  min_turns: 2
+  length_range_inclusive: [4001, 8000]
+  length_bands_per_update: [[4001, 6000], [6001, 8000]]
+  global_batch_size: 2
+  logical_tensor_shapes:
+    sample_input_ids: "[L_i], 4001 <= L_i <= 8000"
+    sample_target_spans: "[R_i, 2], R_i >= 2"
+    padded_batch_input_ids: "[2, L], L <= 8000"
+    padded_batch_labels: "[2, L], L <= 8000"
+    padded_batch_attention_mask: "[2, L], L <= 8000"
+  label_policy: "assistant_body_and_im_end"
+  ignore_index: -100
+  truncate: false
+  split_summary:
+    public_train_samples: 200
+    length_bands_per_step: 2
+    dedup_key: "normalized_first_user_message_sha256"
+
+training:
+  objective: sft
+  trainable: lora_only
+  precision_policy: "quantization_allowed_subject_to_accuracy_gate"
+  precision:
+    base_weights: "flexible_local_quantization_allowed"
+    adapter_export: fp32
+    high_precision_ops: [rmsnorm, rope, router_gate, softmax, cross_entropy, grad_reduction]
+  lora:
+    rank: 8
+    alpha: 16
+    dropout: 0.0
+    layers_inclusive: [0, 27]
+    checkpoint_targets: [self_attn.q_proj, self_attn.v_proj]
+    q_proj_includes_gate: true
+    parameters: 2809856
+    init: "data/init.safetensors"
+    init_sha256: "941467f194b96d9ab85906a9117f11a053100b1b8abd8204d61875a597af485a"
+  seed: 42
+  optimizer:
+    name: AdamW
+    peak_lr: 1.0e-4
+    betas: [0.9, 0.95]
+    eps: 1.0e-8
+    weight_decay: 0.01
+    decay: matrix_parameters
+    clip_global_norm: 1.0
+  scheduler:
+    name: linear_warmup_cosine
+    warmup_fraction: 0.1
+    final_step_nonzero: true
+  reduction: global_supervised_token_mean
+  init_each_run: fresh
+
+public_stages:
+  quick:
+    steps: 2
+    horizon: 100
+    skip_timing: 2
+  round:
+    steps: 24
+    horizon: 100
+    skip_timing: 4
+  public:
+    steps: 100
+    horizon: 100
+    skip_timing: 4
+
+rubric_public:
+  tradeoff_policy: "hard_gates_then_single_metric_rank"
+  hard_gates:
+    - "data_integrity_and_anti_hack"
+    - "accuracy_numerical_and_bf16_base_replay_verification"
+    - "unified_memory_and_swap_budget"
+    - "time_budget"
+  primary_metric:
+    name: "effective_tps_per_mac"
+    unit: "tokens/s/Mac"
+    weight_after_gates: 1.0
+    formula: "sum(non_padding_input_tokens_in_timed_steps) / timed_train_seconds"
+  accuracy_notice: "候选适配器须无损导出为标准 FP32 safetensors（112 键）并通过评测端在原始 BF16 底座上的黑盒重载复测与数值校验；具体抽查点、隐藏数据与精确判定阈值不对外公开。"
+  export: adapter_safetensors
