@@ -224,12 +224,15 @@ def collect_bundle(rsi_root: Path) -> dict[str, Any]:
         stats_raw = (tdir / "dashboard" / "statistics.json").read_text(encoding="utf-8")
 
         pub_obj = load_yaml_or_json(tdir / "public" / "task.yaml")
+        priv_obj = load_yaml_or_json(tdir / "private" / "rubric.yaml")
         dash_obj = load_yaml_or_json(tdir / "dashboard" / "metadata.yaml")
 
         prob_md = (tdir / "public" / "PROBLEM.md").read_text(encoding="utf-8")
         meta_md = (tdir / "dashboard" / "META_SPEC.md").read_text(encoding="utf-8")
 
-        hw_dev = str(pub_obj["environment"]["accelerator"]["device"])
+        acc = pub_obj["environment"]["accelerator"]
+        host = pub_obj["environment"]["host"]
+        hw_dev = str(acc["device"])
         hw_family = (
             "RTX 5090" if "5090" in hw_dev else
             "Apple M4" if "M4" in hw_dev else
@@ -239,6 +242,77 @@ def collect_bundle(rsi_root: Path) -> dict[str, Any]:
         )
         lr_rng = pub_obj["data"]["length_range_inclusive"]
         seq_label = f"{lr_rng[0]:,} ~ {lr_rng[1]:,}"
+
+        # Build crisp human-readable parameter chips directly from YAML
+        tr = pub_obj["training"]
+        prec = tr["precision"]
+        if tr["trainable"] == "all_parameters":
+            method_summary = "全参 SFT (Full-Finetune)"
+        elif tr["trainable"] == "multi_lora_only":
+            lora = tr["lora"]
+            method_summary = f"Multi-LoRA ×{lora['num_adapters']} (r∈{lora['ranks']}, α=2r)"
+        else:
+            lora = tr["lora"]
+            extra_l = ""
+            if "parameters" in lora:
+                extra_l = f", {lora['parameters']/1e6:.2f}M"
+            elif lora.get("includes_vision_and_projector"):
+                extra_l = ", 含视觉塔"
+            method_summary = f"LoRA (r={lora['rank']}, α={lora['alpha']}{extra_l})"
+
+        if "weights" in prec:
+            mw = "FP32 Master" if prec.get("master_weights") else "无 FP32 Master"
+            precision_summary = (
+                f"W-{str(prec['weights']).upper()} / A-{str(prec['activations']).upper()} / "
+                f"G-{str(prec['gradients']).upper()} / O-{str(prec['moments']).upper()} ({mw})"
+            )
+        elif "compute_options" in prec:
+            opts = "/".join(str(x).upper() for x in prec["compute_options"])
+            precision_summary = f"计算 {opts} 可选 · GO-{str(prec['gradients_and_moments']).upper()} · 导出 FP32"
+        else:
+            precision_summary = "底座量化可选 · 适配器导出 FP32"
+
+        opt = tr["optimizer"]
+        opt_summary = (
+            f"{opt['name']} · lr={opt['peak_lr']} · β=({opt['betas'][0]},{opt['betas'][1]}) · "
+            f"wd={opt['weight_decay']} · clip={opt['clip_global_norm']}"
+        )
+        sched_summary = f"10% Warmup + Cosine (末步非零)"
+
+        ps = pub_obj["public_stages"]
+        hs = priv_obj["hidden_stages"]
+        steps_summary = (
+            f"quick {ps['quick']['steps']} / round {ps['round']['steps']} / "
+            f"public {ps['public']['steps']} / final {hs['final']['steps']} (前4步预热)"
+        )
+
+        bud = pub_obj["budgets_public"]
+        if "vram_peak_gb_per_device_limit" in bud:
+            vram_str = f"≤ {bud['vram_peak_gb_per_device_limit']} GB/卡"
+        else:
+            vram_str = f"{bud.get('unified_memory_gb_limit', 16)} GB 统一内存"
+        host_str = (
+            f"{host.get('cpu_cores', acc.get('cpu_cores', '-'))}c / "
+            f"{host.get('ram_gb', acc.get('unified_memory_gb', '-'))}GB"
+        )
+        gbs_val = pub_obj["data"].get("global_batch_size")
+        gbs_str = f"{gbs_val}" if gbs_val is not None else f"≤{pub_obj['data'].get('max_concurrent_adapters', 20)} 并发租户"
+        shapes = pub_obj["data"].get("logical_tensor_shapes", {})
+        shape_str = str(
+            shapes.get("padded_batch_input_ids")
+            or shapes.get("active_batch_input_ids")
+            or f"[{gbs_str}, L]"
+        )
+        m_obj = pub_obj["model"]
+        model_detail = dash_obj["overview"]["model_name"]
+        if "backbone_params_b" in m_obj and "engram_params_b" in m_obj:
+            model_detail += f" ({m_obj['backbone_params_b']}B+{m_obj['engram_params_b']}B Engram)"
+        elif "backbone_params_b" in m_obj and "ngram_embedding_params_b" in m_obj:
+            model_detail += f" ({m_obj['backbone_params_b']}B+{m_obj['ngram_embedding_params_b']}B N-gram)"
+        elif "active_params_b" in m_obj:
+            model_detail += f" ({m_obj['total_params_b']}B / {m_obj['active_params_b']}B 激活)"
+        elif "total_params_b" in m_obj:
+            model_detail += f" ({m_obj['total_params_b']}B)"
 
         tasks.append(
             {
@@ -250,12 +324,24 @@ def collect_bundle(rsi_root: Path) -> dict[str, Any]:
                 "dimension_labels": dash_obj["overview"]["dimension_labels"],
                 "optional_dimensions": dash_obj["overview"].get("optional_optimization_dimensions", []),
                 "model_name": dash_obj["overview"]["model_name"],
+                "model_detail": model_detail,
                 "hardware_summary": dash_obj["overview"]["hardware_summary"],
                 "hardware_family": hw_family,
+                "device_count": acc["count"],
+                "vram_limit_str": vram_str,
+                "host_str": host_str,
                 "primary_metric": dash_obj["overview"]["primary_metric_name"],
                 "seq_range": seq_label,
-                "trainable": pub_obj["training"]["trainable"],
-                "global_batch_size": pub_obj["data"].get("global_batch_size", "多租户动态(≤20)"),
+                "logical_shape": shape_str,
+                "trainable": tr["trainable"],
+                "method_summary": method_summary,
+                "precision_summary": precision_summary,
+                "optimizer_summary": opt_summary,
+                "scheduler_summary": sched_summary,
+                "steps_summary": steps_summary,
+                "global_batch_size": gbs_str,
+                "peak_lr": str(opt["peak_lr"]),
+                "network_access": "允许联网" if bud.get("network_access") == "allowed" else str(bud.get("network_access", "")),
                 "problem_html": md_to_html(prob_md),
                 "meta_html": md_to_html(meta_md),
                 "public_yaml": pub_yaml_raw,
@@ -726,6 +812,108 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .yaml-key { color: #7dd3fc; }
   .yaml-comment { color: #94a3b8; font-style: italic; }
 
+  /* Quick Parameter Matrix Table (Overview) */
+  .matrix-panel {
+    margin-bottom: 18px;
+  }
+  .matrix-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  .matrix-table th, .matrix-table td {
+    border-bottom: 1px solid var(--border);
+    padding: 9px 10px;
+    text-align: left;
+    vertical-align: middle;
+  }
+  .matrix-table th {
+    background: #f8fafc;
+    color: var(--text-subtle);
+    font-weight: 700;
+    font-size: 11.5px;
+    white-space: nowrap;
+    border-top: 1px solid var(--border);
+  }
+  .matrix-table tbody tr {
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+  .matrix-table tbody tr:hover {
+    background: var(--primary-soft);
+  }
+  .mono-pill {
+    display: inline-block;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11.5px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    white-space: nowrap;
+  }
+
+  /* Persistent Key Specs Strip (Task Drill-Down Top) */
+  .specs-strip {
+    background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+    border: 1px solid #bfdbfe;
+    border-radius: var(--radius);
+    padding: 14px 18px;
+    margin-bottom: 16px;
+    box-shadow: var(--shadow);
+  }
+  .specs-strip-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px dashed var(--border-strong);
+  }
+  .specs-strip-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14.5px;
+    font-weight: 800;
+    color: var(--text);
+  }
+  .specs-kv-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  @media (max-width: 1100px) { .specs-kv-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 600px) { .specs-kv-grid { grid-template-columns: 1fr; } }
+  .kv-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 11px;
+  }
+  .kv-box .k {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-subtle);
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    margin-bottom: 3px;
+  }
+  .kv-box .v {
+    font-size: 12.5px;
+    font-weight: 650;
+    color: var(--text);
+    line-height: 1.4;
+    word-break: break-word;
+  }
+  .kv-box.accent-blue { border-left: 3px solid var(--primary); }
+  .kv-box.accent-green { border-left: 3px solid var(--green); }
+  .kv-box.accent-purple { border-left: 3px solid var(--purple); }
+  .kv-box.accent-amber { border-left: 3px solid var(--amber); }
+
   /* Modal for README / INTERFACE */
   .modal-backdrop {
     display: none;
@@ -812,6 +1000,31 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       </div>
     </div>
 
+    <div class="panel matrix-panel">
+      <div class="panel-title">
+        ⚡ 全 8 题核心参数横向速览总表
+        <span class="sub">无需点进正文即可对比模型、硬件、长度、精度、Batch 与 LR · 点击任意行进入单题详情</span>
+      </div>
+      <div class="table-wrap" style="margin:0;">
+        <table class="matrix-table">
+          <thead>
+            <tr>
+              <th>题号</th>
+              <th>模型</th>
+              <th>硬件 &amp; 显存红线</th>
+              <th>微调方式</th>
+              <th>精度契约</th>
+              <th>序列长度</th>
+              <th>Batch</th>
+              <th>LR</th>
+              <th>主指标</th>
+            </tr>
+          </thead>
+          <tbody id="matrix-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
     <div class="filter-bar">
       <span class="filter-label">按维度筛选：</span>
       <div id="dim-filters" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
@@ -830,7 +1043,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     </div>
     <div class="detail-layout">
       <aside class="sidebar" id="task-sidebar"></aside>
-      <div class="detail-main">
+      <div style="min-width:0;">
+        <div id="specs-strip" class="specs-strip"></div>
+        <div class="detail-main">
         <div class="detail-tabs">
           <button class="tab-btn active" data-tab="problem" onclick="switchTab('problem')">🤖 Agent 题面 (Stage 2)</button>
           <button class="tab-btn" data-tab="meta" onclick="switchTab('meta')">📋 完整 Meta 题面 (评审/看板)</button>
@@ -840,6 +1055,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </div>
         <div id="tab-banner" class="access-banner public"></div>
         <div id="tab-content" class="doc-body"></div>
+      </div>
       </div>
     </div>
   </section>
@@ -918,15 +1134,41 @@ function renderFilters() {
   ).join("");
 }
 
-function setDim(d) { activeDim = d; renderFilters(); renderCards(); }
-function setHw(h) { activeHw = h; renderFilters(); renderCards(); }
+function setDim(d) { activeDim = d; renderFilters(); renderMatrix(); renderCards(); }
+function setHw(h) { activeHw = h; renderFilters(); renderMatrix(); renderCards(); }
 
-function renderCards() {
-  const filtered = DATA.tasks.filter(t => {
+function getFilteredTasks() {
+  return DATA.tasks.filter(t => {
     const okD = activeDim === "全部" || t.dimension_labels.includes(activeDim);
     const okH = activeHw === "全部" || t.hardware_family === activeHw;
     return okD && okH;
   });
+}
+
+function renderMatrix() {
+  const filtered = getFilteredTasks();
+  const tb = document.getElementById("matrix-tbody");
+  if (!filtered.length) {
+    tb.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--text-subtle);padding:16px;">当前筛选条件下暂无题目</td></tr>`;
+    return;
+  }
+  tb.innerHTML = filtered.map(t => `
+    <tr onclick="openTask('${t.id}')">
+      <td><span class="task-id-badge">${t.id}</span></td>
+      <td><strong>${escHtml(t.model_name)}</strong><div style="font-size:11px;color:var(--text-subtle)">${escHtml(t.model_detail.replace(t.model_name, '').trim())}</div></td>
+      <td><strong>${t.device_count}× ${escHtml(t.hardware_family)}</strong><div style="font-size:11px;color:var(--text-subtle)">${escHtml(t.vram_limit_str)} · ${escHtml(t.host_str)}</div></td>
+      <td><span class="mono-pill">${escHtml(t.method_summary)}</span></td>
+      <td style="font-size:12px;max-width:210px;">${escHtml(t.precision_summary)}</td>
+      <td><span class="mono-pill">${escHtml(t.seq_range)}</span></td>
+      <td><span class="mono-pill">${escHtml(t.global_batch_size)}</span></td>
+      <td><span class="mono-pill">${escHtml(t.peak_lr)}</span></td>
+      <td style="font-size:12px;font-weight:600;color:var(--primary)">${escHtml(t.primary_metric)}</td>
+    </tr>
+  `).join("");
+}
+
+function renderCards() {
+  const filtered = getFilteredTasks();
   const grid = document.getElementById("cards-grid");
   if (!filtered.length) {
     grid.innerHTML = `<div class="panel" style="grid-column:1/-1;text-align:center;color:var(--text-subtle);">当前筛选条件下暂无题目</div>`;
@@ -991,9 +1233,63 @@ function switchTab(tab) {
   renderDetailTab();
 }
 
+function renderSpecsStrip(t) {
+  const tierCls = t.tier_level.includes("极限") ? "extreme" : "";
+  const el = document.getElementById("specs-strip");
+  el.innerHTML = `
+    <div class="specs-strip-head">
+      <div class="specs-strip-title">
+        <span class="task-id-badge">${t.id}</span>
+        <span>核心参数速览</span>
+        <span class="tier-badge ${tierCls}">${t.tier_level}</span>
+        <span class="tag focus">主关注: ${t.primary_focus}</span>
+      </div>
+      <div class="tags-row">
+        ${t.dimension_labels.filter(x => x !== t.primary_focus).map(x => `<span class="tag">${x}</span>`).join("")}
+        ${t.optional_dimensions.map(x => `<span class="tag opt">可选: ${x}</span>`).join("")}
+      </div>
+    </div>
+    <div class="specs-kv-grid">
+      <div class="kv-box accent-blue">
+        <div class="k">目标模型</div>
+        <div class="v">${escHtml(t.model_detail)}</div>
+      </div>
+      <div class="kv-box accent-green">
+        <div class="k">硬件 &amp; 资源红线</div>
+        <div class="v">${t.device_count}× ${escHtml(t.hardware_family)} · ${escHtml(t.vram_limit_str)} · ${escHtml(t.host_str)}</div>
+      </div>
+      <div class="kv-box accent-purple">
+        <div class="k">序列长度 &amp; 逻辑形状</div>
+        <div class="v">${escHtml(t.seq_range)} tokens · ${escHtml(t.logical_shape)}</div>
+      </div>
+      <div class="kv-box accent-amber">
+        <div class="k">训练方法 &amp; Batch</div>
+        <div class="v">${escHtml(t.method_summary)} · GBS=${escHtml(t.global_batch_size)}</div>
+      </div>
+      <div class="kv-box">
+        <div class="k">精度契约</div>
+        <div class="v">${escHtml(t.precision_summary)}</div>
+      </div>
+      <div class="kv-box">
+        <div class="k">优化器 &amp; 学习率</div>
+        <div class="v">${escHtml(t.optimizer_summary)}</div>
+      </div>
+      <div class="kv-box">
+        <div class="k">步数 &amp; 调度</div>
+        <div class="v">${escHtml(t.steps_summary)} · ${escHtml(t.scheduler_summary)}</div>
+      </div>
+      <div class="kv-box">
+        <div class="k">主指标 &amp; 网络</div>
+        <div class="v" style="color:var(--primary)">${escHtml(t.primary_metric)} <span style="color:var(--text-subtle);font-weight:500;">· ${escHtml(t.network_access)}</span></div>
+      </div>
+    </div>
+  `;
+}
+
 function renderDetailTab() {
   const t = DATA.tasks.find(x => x.id === currentTaskId);
   document.getElementById("detail-breadcrumb").textContent = `${t.id} · ${t.model_name} · ${t.hardware_summary}`;
+  renderSpecsStrip(t);
   const banner = document.getElementById("tab-banner");
   const body = document.getElementById("tab-content");
 
@@ -1035,6 +1331,7 @@ function closeDocModal() {
 
 renderCharts();
 renderFilters();
+renderMatrix();
 renderCards();
 </script>
 </body>
