@@ -1,0 +1,294 @@
+{
+ "context": 131072,
+ "output": 32,
+ "status": "blocked_reference",
+ "official": 0,
+ "diagnostic_only": true,
+ "same_output": true,
+ "attempts": [
+  {
+   "peak": 33992998912,
+   "gap": 63.345572,
+   "foreign": false,
+   "oom": 0,
+   "reserved": 32824623104,
+   "resource": "GPU cap exceeded"
+  },
+  {
+   "peak": 33992998912,
+   "gap": 42.61737,
+   "foreign": false,
+   "oom": 0,
+   "reserved": 32824623104,
+   "resource": "GPU cap exceeded"
+  }
+ ],
+ "diagnostics": [
+  {
+   "name": "diagnostic-01-starter",
+   "engine": "starter",
+   "speedup": null,
+   "window_ms": [
+    98096.88871383667,
+    98014.531042099,
+    98022.23559093475,
+    98033.62165260315
+   ],
+   "median_ms": 98022.23559093475,
+   "ttft_ms": 96477.11531209946,
+   "mismatches": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "peak": 33992998912,
+   "gap": 64.371121,
+   "foreign": false,
+   "oom": 0,
+   "reserved": 32824623104,
+   "resource": "GPU cap exceeded",
+   "elapsed": 402.03
+  },
+  {
+   "name": "diagnostic-02-I3-7",
+   "engine": "I3-7",
+   "speedup": null,
+   "window_ms": [
+    87877.70645904541,
+    87649.21509170532,
+    87676.98439216614,
+    87655.43669176102
+   ],
+   "median_ms": 87655.43669176102,
+   "ttft_ms": 86893.36901521683,
+   "mismatches": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "peak": 28689301504,
+   "gap": 67.949484,
+   "foreign": false,
+   "oom": 0,
+   "reserved": 27520925696,
+   "resource": "pass",
+   "elapsed": 360.73
+  },
+  {
+   "name": "diagnostic-03-I3-1",
+   "engine": "I3-1",
+   "speedup": null,
+   "window_ms": [
+    95171.90074968338,
+    94945.4064669609,
+    94896.0577840805,
+    94916.36356019974
+   ],
+   "median_ms": 94916.36356019974,
+   "ttft_ms": 94129.94558429718,
+   "mismatches": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "peak": 31182815232,
+   "gap": 48.086505,
+   "foreign": false,
+   "oom": 0,
+   "reserved": 30014439424,
+   "resource": "pass",
+   "elapsed": 390.66
+  },
+  {
+   "name": "diagnostic-04-I3-6",
+   "engine": "I3-6",
+   "speedup": null,
+   "window_ms": [
+    87975.95383310318,
+    87723.7972779274,
+    87714.53433179855,
+    87733.94183206558
+   ],
+   "median_ms": 87723.7972779274,
+   "ttft_ms": 86953.57838821411,
+   "mismatches": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "peak": 28710273024,
+   "gap": 619.893322,
+   "foreign": false,
+   "oom": 0,
+   "reserved": 27541897216,
+   "resource": "sampler gap",
+   "elapsed": 362.06
+  },
+  {
+   "name": "diagnostic-05-I3-7",
+   "engine": "I3-7",
+   "speedup": null,
+   "window_ms": [
+    87969.46859884262,
+    87656.99792289734,
+    87658.75851202011,
+    87635.95593976974
+   ],
+   "median_ms": 87656.99792289734,
+   "ttft_ms": 86879.23164176941,
+   "mismatches": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "peak": 28689301504,
+   "gap": 84.643162,
+   "foreign": false,
+   "oom": 0,
+   "reserved": 27520925696,
+   "resource": "pass",
+   "elapsed": 360.89
+  },
+  {
+   "name": "diagnostic-06-I3-5",
+   "engine": "I3-5",
+   "speedup": null,
+   "window_ms": [
+    88158.0049443245,
+    87849.77973079681,
+    87850.2573852539,
+    87838.19204187393
+   ],
+   "median_ms": 87849.77973079681,
+   "ttft_ms": 87082.4224061966,
+   "mismatches": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "peak": 28710273024,
+   "gap": 62.572094,
+   "foreign": false,
+   "oom": 0,
+   "reserved": 27541897216,
+   "resource": "pass",
+   "elapsed": 361.57
+  },
+  {
+   "name": "diagnostic-07-I3-7",
+   "engine": "I3-7",
+   "speedup": null,
+   "window_ms": [
+    87972.75033569336,
+    87650.82304906845,
+    87657.67874097824,
+    87641.07947969437
+   ],
+   "median_ms": 87650.82304906845,
+   "ttft_ms": 86886.80767059326,
+   "mismatches": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "peak": 28689301504,
+   "gap": 59.151726,
+   "foreign": false,
+   "oom": 0,
+   "reserved": 27520925696,
+   "resource": "pass",
+   "elapsed": 361.0
+  }
+ ]
+}

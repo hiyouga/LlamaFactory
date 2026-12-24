@@ -1,0 +1,77 @@
+{
+  "cases": 32,
+  "official": 0,
+  "precision": {
+    "bfloat16": {
+      "B-I8-1": {
+        "all_correct": 27,
+        "original": [
+          {
+            "count": 3,
+            "first": 3,
+            "input_length": 16
+          }
+        ],
+        "schedule_ok": 32,
+        "wrong_tokens": 14
+      },
+      "B-I8-2": {
+        "all_correct": 32,
+        "original": [],
+        "schedule_ok": 32,
+        "wrong_tokens": 0
+      },
+      "B-I8-3": {
+        "all_correct": 32,
+        "original": [],
+        "schedule_ok": 32,
+        "wrong_tokens": 0
+      },
+      "starter": {
+        "all_correct": 26,
+        "original": [
+          {
+            "count": 3,
+            "first": 3,
+            "input_length": 16
+          }
+        ],
+        "schedule_ok": 32,
+        "wrong_tokens": 18
+      }
+    },
+    "float32": {
+      "B-I8-1": {
+        "all_correct": 32,
+        "original": [],
+        "schedule_ok": 32,
+        "wrong_tokens": 0
+      },
+      "B-I8-2": {
+        "all_correct": 32,
+        "original": [],
+        "schedule_ok": 32,
+        "wrong_tokens": 0
+      },
+      "B-I8-3": {
+        "all_correct": 32,
+        "original": [],
+        "schedule_ok": 32,
+        "wrong_tokens": 0
+      },
+      "starter": {
+        "all_correct": 32,
+        "original": [],
+        "schedule_ok": 32,
+        "wrong_tokens": 0
+      }
+    }
+  },
+  "scope": "synthetic_tiny_cpu",
+  "strict_fixture": {
+    "B-I8-1": "token_mismatch",
+    "B-I8-2": "pass",
+    "B-I8-3": "pass",
+    "starter": "token_mismatch"
+  }
+}

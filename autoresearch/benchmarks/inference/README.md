@@ -1,5 +1,7 @@
 # Inference AutoResearch
 
+[December 2026 experiments](experiments/2026-12/README.md) cover I0–I9, with measured engines, development results and offline checks.
+
 | Task | Model | Submission | Evaluation |
 |---|---|---|---|
 | [I1 · Multi-turn market queries](i1_qwen4_stock/PROBLEM.md) | Qwen4-35B-A3B | Engine.step in engine.py | PH tool use, replay KL, TTFT, decode and wall time |

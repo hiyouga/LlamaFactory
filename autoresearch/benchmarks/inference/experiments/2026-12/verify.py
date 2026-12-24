@@ -125,7 +125,10 @@ def i1():
     flags = [x for x in data if float(x["exact_kl"]) >= 0.01]
     require(len(flags) == 3 and all(float(x["FP32_host_experts_kl"]) < 0.01 for x in flags), "KL flags")
     peak_mean = max(mean(float(x["exact_kl"]) for x in data if x["request"] == str(i)) for i in range(8))
-    print(f"I1 calibration: {len(flags)}/484 over gate, max {max(kl):.7f}, max request mean {peak_mean:.7f}")
+    print(
+        f"I1 calibration: {len(flags)}/484 positions >= 0.01, "
+        f"max {max(kl):.7f}, max request mean {peak_mean:.7f}"
+    )
 
 
 def pilot(name):
@@ -288,7 +291,10 @@ def night(root=ROOT / "i9_quant"):
 
 
 if __name__ == "__main__":
+    from service_results import main as service_report
+
     i1()
     i5()
     i9()
     night()
+    service_report()

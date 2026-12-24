@@ -1,0 +1,28 @@
+id,task,variant,phase,engine,gate,objective,value,peak_B,gap_ms,control,ratio,comparison,reason
+I2/002-I2-0-base,I2,0,control,starter,blocked_or_invalid,,,34138619904,53.609242,,,,GPU cap exceeded
+I2/003-I2-0-control,I2,0,control,starter,blocked_or_invalid,,,34138619904,71.704335,,,,GPU cap exceeded
+I2/004-I2-0-trial,I2,0,development,I2-1,blocked_or_invalid,,,,,,,,incompatible cache crop API
+I2/005-I2-0-control,I2,0,control,starter,blocked_or_invalid,,,34138619904,67.640501,,,,GPU cap exceeded
+I2/006-I2-0-trial,I2,0,development,I2-2,pass,makespan_ms,37776.26092004776,30762205184,70.263094,,,,
+I2/007-I2-0-repeat,I2,0,development,I2-2,pass,makespan_ms,37829.56167221069,30762205184,48.5925,,,,
+I2/008-I2-0-control,I2,0,control,starter,blocked_or_invalid,,,34138619904,533.25725,,,,GPU cap exceeded
+I2/009-I2-0-trial,I2,0,development,I2-4,pass,makespan_ms,35802.7813501358,29317267456,51.97106,,,,
+I2/010-I2-0-repeat,I2,0,development,I2-4,pass,makespan_ms,35808.15405130386,29317267456,55.666536,,,,
+I2/011-I2-0-trial,I2,0,development,I2-5,pass,makespan_ms,35743.4290471077,29317267456,60.920944,,,,
+I2/012-I2-0-trial,I2,0,development,I2-6,pass,makespan_ms,35272.74925994873,29317267456,78.419282,,,,
+I2/013-I2-0-repeat,I2,0,development,I2-6,pass,makespan_ms,35312.32116603851,29317267456,61.143518,,,,
+I2/014-I2-0-trial,I2,0,development,I2-7,pass,makespan_ms,33309.78671979904,28813950976,40.322342,,,,
+I2/015-I2-0-repeat,I2,0,development,I2-7,pass,makespan_ms,33338.33456707001,28813950976,59.998429,,,,
+I2/016-I2-0-trial,I2,0,development,I2-9,pass,makespan_ms,33172.94164323807,28834922496,52.662649,,,,
+I2/017-I2-0-control,I2,0,control,starter,blocked_or_invalid,,,34138619904,51.825995,,,,GPU cap exceeded
+I2/118-I2-0-bcheck,I2,0,development,B-I2-3,blocked_or_invalid,,,29566828544,619.896451,,,,sampler gap
+I2/119-I2-0-bcheck,I2,0,development,B-I2-1,blocked_or_invalid,,,29736697856,276.619591,,,,sampler gap
+I2/120-I2-0-confirm,I2,0,development,I2-9,pass,makespan_ms,33203.64989376068,28834922496,42.996233,,,,
+I2/122-I2-0-hold01-base,I2,0,validation,starter,blocked_or_invalid,,,34138619904,52.942199,,,,GPU cap exceeded
+I2/123-I2-0-hold01-test,I2,0,validation,I2-9,pass,makespan_ms,33203.29490804672,28834922496,41.363093,,,,
+I2/125-I2-0-hold02-base,I2,0,validation,starter,blocked_or_invalid,,,34138619904,60.963462,,,,GPU cap exceeded
+I2/126-I2-0-hold02-test,I2,0,validation,I2-9,pass,makespan_ms,33184.387948036194,28834922496,40.986519,,,,
+I2/128-I2-0-hold03-base,I2,0,validation,starter,blocked_or_invalid,,,34138619904,50.838118,,,,GPU cap exceeded
+I2/129-I2-0-hold03-test,I2,0,validation,I2-9,pass,makespan_ms,33172.31852912903,28834922496,76.067738,,,,
+I2/130-I2-0-hold03-test,I2,0,validation,I2-7,pass,makespan_ms,33383.03582191467,28813950976,61.552475,,,,
+I2/131-I2-0-confirm,I2,0,development,I2-9,blocked_or_invalid,,,28834922496,139.207759,,,,sampler gap
