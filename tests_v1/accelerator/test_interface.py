@@ -15,9 +15,11 @@
 import os
 
 import pytest
+import torch
+import torch.distributed as dist
 import torch.multiprocessing as mp
 
-from llamafactory.v1.accelerator.helper import ReduceOp
+from llamafactory.v1.accelerator.helper import ReduceOp, all_gather
 from llamafactory.v1.accelerator.interface import DistributedInterface
 from llamafactory.v1.utils.env import find_available_port
 from llamafactory.v1.utils.pytest import dist_env
@@ -43,6 +45,24 @@ def _all_reduce_tests(local_rank: int, world_size: int, master_port: int):
 
         z = DistributedInterface().broadcast(rank + 1.0)
         assert z == pytest.approx(1.0)
+
+
+def _all_gather_subgroup(local_rank: int, world_size: int, master_port: int):
+    with dist_env(local_rank, world_size, master_port):
+        dist.init_process_group("gloo")
+        try:
+            tensor = torch.tensor([local_rank])
+            torch.testing.assert_close(all_gather(tensor), torch.arange(world_size).view(-1, 1))
+            group = dist.new_group(ranks=[0])
+            if local_rank == 0:
+                torch.testing.assert_close(all_gather(tensor, group), tensor.unsqueeze(0))
+        finally:
+            dist.destroy_process_group()
+
+
+@pytest.mark.skipif(not dist.is_gloo_available(), reason="requires Gloo")
+def test_all_gather_subgroup():
+    mp.spawn(_all_gather_subgroup, args=(2, find_available_port()), nprocs=2)
 
 
 def test_all_device():
