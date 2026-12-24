@@ -423,7 +423,15 @@ class NpuFusedMoEKernel(BaseKernel):
     def _get_patch_forward(model_type: str, module: torch.nn.Module):
         """Return the version-specific NPU forward function for a matched MoE module."""
         model_patches = _MODEL_TYPE_TO_PATCHES.get(model_type, {})
-        return model_patches.get(module.__class__.__name__)
+        patch_forward = model_patches.get(module.__class__.__name__)
+        if patch_forward in (NpuMoeFusedV4.sparse_block_forward, NpuMoeFusedV4.shared_sparse_block_forward):
+            from peft.tuners.lora import LoraLayer
+
+            # The fused path reads projection weights directly, bypassing the experts' LoRA updates.
+            if any(isinstance(layer, LoraLayer) for layer in module.experts.modules()):
+                return None
+
+        return patch_forward
 
     @staticmethod
     def _apply(**kwargs) -> HFModel:
