@@ -17,6 +17,7 @@ from functools import partial
 from unittest.mock import MagicMock, patch
 
 import pytest
+import torch
 import torch.multiprocessing as mp
 from torch import nn
 from transformers import AutoModelForCausalLM
@@ -85,6 +86,41 @@ def _apply_all_kernels(rank) -> None:
 
         assert model.model.layers[0].input_layernorm.forward.__func__ is not original_rmsnorm_forward.__func__
         assert model.model.layers[0].mlp.forward.__func__ is not original_swiglu_forward.__func__
+
+
+def test_npu_fused_moe_preserves_expert_lora():
+    from peft import LoraConfig, get_peft_model
+    from transformers import Qwen3MoeConfig, Qwen3MoeForCausalLM
+
+    from llamafactory.v1.plugins.model_plugins.kernels.ops.mlp.npu_fused_moe import NpuFusedMoEKernel, NpuMoeFusedV4
+    from llamafactory.v1.utils.packages import is_transformers_version_greater_than
+
+    if is_transformers_version_greater_than("5.0.0"):
+        pytest.skip("Transformers v5 uses stacked expert weights.")
+
+    config = Qwen3MoeConfig(
+        vocab_size=32,
+        hidden_size=16,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        head_dim=8,
+        moe_intermediate_size=8,
+        num_experts=2,
+        num_experts_per_tok=2,
+    )
+    model = Qwen3MoeForCausalLM(config)
+    adapted, plain = (layer.mlp for layer in model.model.layers)
+    model = get_peft_model(model, LoraConfig(r=2, target_modules=["layers.0.mlp.experts.1.down_proj"]))
+    original = adapted.forward
+
+    NpuFusedMoEKernel._apply(model=model)
+
+    assert plain.forward.__func__ is NpuMoeFusedV4.sparse_block_forward
+    assert adapted.forward == original
+    output, _ = adapted(torch.randn(1, 4, config.hidden_size))
+    output.sum().backward()
+    assert adapted.experts[1].down_proj.lora_B["default"].weight.grad is not None
 
 
 def test_apply_kernel():
