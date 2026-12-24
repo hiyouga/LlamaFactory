@@ -1,6 +1,6 @@
 # 在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 高并发 Multi-LoRA 训练吞吐
 
-在 **2 × RTX 5090 (32 GB × 2)** 与 `16 核 CPU / 128 GB 主机内存` 约束下，共享同一 `MiniCPM5-15B-A2.5B` 冻结底座并发训练 **20 个异构租户的独立 LoRA 任务**（混合 Rank `8 / 16 / 32 / 64`、变长 `512 ~ 8,000` tokens、按确定性时间表异步到达），在保证全部 20 个适配器各自精度达标的前提下，最大化系统整体每卡有效输入吞吐（`Effective Token/s/GPU`）。
+在 **2 × RTX 5090 (32 GB × 2)** 与 `16 核 CPU / 128 GB 主机内存` 约束下，共享同一 `MiniCPM5-15B-A2.5B` 冻结底座并发训练 **20 个异构租户的独立 LoRA 任务**（混合 Rank `8 / 16 / 32 / 64`、变长最长 `8,000` tokens、按确定性时间表异步到达），在保证全部 20 个适配器各自精度达标的前提下，最大化系统整体每卡有效输入吞吐（`Effective Token/s/GPU`）。
 
 ---
 
@@ -24,7 +24,7 @@
 - **租户异构分布**：
   - 20 个租户按 `5 / 5 / 5 / 5` 分别配置 `rank ∈ {8, 16, 32, 64}`（`alpha = 2 * rank`，`dropout = 0.0`）；
   - 每个租户拥有独立的初始权重文件、独立的数据量、独立的学习率调度、独立的梯度与 AdamW 优化器状态；
-  - 单条样本形状：`input_ids` 为 `[L_i]`（`512 <= L_i <= 8000`），`target_spans` 为 `[R_i, 2]`，并附带 `adapter_id`、`tenant_step` 与 `arrival_step`；
+  - 单条样本形状：`input_ids` 为 `[L_i]`（`L_i <= 8000`），`target_spans` 为 `[R_i, 2]`，并附带 `adapter_id`、`tenant_step` 与 `arrival_step`；
   - **逻辑混合 Batch 形态**：每个全局服务步最多同时激活高达 **20 个并发租户**的样本，逻辑形状为 `input_ids: [B_active, L]`、`adapter_indices: [B_active]`（`B_active <= 20`，`L <= 8000`）。严禁将不同租户的梯度混算，也严禁提前消费尚未到达（`arrival_step` 未到）的租户样本。
 
 ### 2.2 样本组织与数据划分原则

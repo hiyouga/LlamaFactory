@@ -28,7 +28,7 @@ public_drilldown:
     interaction_mode: "20 租户异构多轮对话（Rank 8/16/32/64 混合，异步到达）"
     agentic_mode: "离线多租户微调服务模拟"
     logical_tensor_shapes:
-      active_batch_input_ids: "[B_active, L], B_active <= 20, 512 <= L <= 8000"
+      active_batch_input_ids: "[B_active, L], B_active <= 20, L <= 8000"
       active_batch_adapter_ids: "[B_active], values in 0..19"
     selection_and_split_summary: "20 个租户各自严格多轮去重与独立到达时刻表；公开流含 100 个全局调度周期，终审流与 20 套独立盲测留出集由评测端隔离保管。"
   environment_and_budgets:

@@ -54,11 +54,10 @@ data:
   public_manifest: "data/public.jsonl"
   public_tokens: "data/public.tokens.jsonl.gz"
   min_turns: 2
-  length_range_inclusive: [4001, 8000]
-  length_bands_per_update: [[4001, 6000], [6001, 8000]]
+  max_seq_len: 8000
   global_batch_size: 2
   logical_tensor_shapes:
-    sample_input_ids: "[L_i], 4001 <= L_i <= 8000"
+    sample_input_ids: "[L_i], L_i <= 8000"
     sample_target_spans: "[R_i, 2], R_i >= 2"
     padded_batch_input_ids: "[2, L], L <= 8000"
     padded_batch_labels: "[2, L], L <= 8000"
@@ -67,7 +66,6 @@ data:
   ignore_index: -100
   truncate: false
   public_train_samples: 200
-  length_bands_per_step: 2
 
 training:
   objective: sft

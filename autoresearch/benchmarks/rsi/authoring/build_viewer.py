@@ -240,8 +240,8 @@ def collect_bundle(rsi_root: Path) -> dict[str, Any]:
             "A100 80GB" if "A100" in hw_dev else
             "Ascend 910C" if "910C" in hw_dev else hw_dev
         )
-        lr_rng = pub_obj["data"]["length_range_inclusive"]
-        seq_label = f"{lr_rng[0]:,} ~ {lr_rng[1]:,}"
+        max_seq = int(pub_obj["data"]["max_seq_len"])
+        seq_label = f"≤ {max_seq:,}"
 
         # Build crisp human-readable parameter chips directly from YAML
         tr = pub_obj["training"]
@@ -1014,7 +1014,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               <th>硬件 &amp; 显存红线</th>
               <th>微调方式</th>
               <th>精度契约</th>
-              <th>序列长度</th>
+              <th>最大序列长度</th>
               <th>Batch</th>
               <th>LR</th>
               <th>主指标</th>
@@ -1259,7 +1259,7 @@ function renderSpecsStrip(t) {
         <div class="v">${t.device_count}× ${escHtml(t.hardware_family)} · ${escHtml(t.vram_limit_str)} · ${escHtml(t.host_str)}</div>
       </div>
       <div class="kv-box accent-purple">
-        <div class="k">序列长度 &amp; 逻辑形状</div>
+        <div class="k">最大序列长度 &amp; 逻辑形状</div>
         <div class="v">${escHtml(t.seq_range)} tokens · ${escHtml(t.logical_shape)}</div>
       </div>
       <div class="kv-box accent-amber">

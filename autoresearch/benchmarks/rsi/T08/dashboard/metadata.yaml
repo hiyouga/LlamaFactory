@@ -27,10 +27,10 @@ public_drilldown:
     interaction_mode: "多轮（>=2 轮）"
     agentic_mode: "离线多轮指令监督微调"
     logical_tensor_shapes:
-      input_ids: "[4, L], 512 <= L <= 8000"
-      labels: "[4, L], 512 <= L <= 8000"
-      attention_mask: "[4, L], 512 <= L <= 8000"
-    selection_and_split_summary: "严格多轮、去重、长度 512~8000 分桶配比；公开输入 400 条（100 步），终审与盲测集由评测端严格互斥保管。"
+      input_ids: "[4, L], L <= 8000"
+      labels: "[4, L], L <= 8000"
+      attention_mask: "[4, L], L <= 8000"
+    selection_and_split_summary: "严格多轮、去重、最大长度 8,000 不截断；公开输入 400 条（100 步），终审与盲测集由评测端严格互斥保管。"
   environment_and_budgets:
     gpu: "2 × Ascend 910C（2 个 64 GB HBM 逻辑 NPU 设备）"
     cpu_and_ram: "32 核 CPU / 512 GB 主机内存 / 4 TB 本地 NVMe"

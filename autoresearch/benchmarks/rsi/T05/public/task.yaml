@@ -1,7 +1,7 @@
 schema: rsi.training.public.v2.1
 id: T05
 title: "在双卡昇腾 910C 64GB 上优化 Qwen4-35B-A3B 多模态长上下文 LoRA 训练吞吐"
-one_line_goal: "在双卡昇腾 910C（2×64GB 逻辑 NPU）上完成 Qwen4-35B-A3B 16K~32K 图文联合 LoRA 微调，保持 BF16 主计算与 FP32 LoRA 梯度/优化器语义，最大化每卡有效多模态吞吐。"
+one_line_goal: "在双卡昇腾 910C（2×64GB 逻辑 NPU）上完成 Qwen4-35B-A3B 最长 32K 图文联合 LoRA 微调，保持 BF16 主计算与 FP32 LoRA 梯度/优化器语义，最大化每卡有效多模态吞吐。"
 
 classification:
   task_type: training
@@ -53,10 +53,10 @@ data:
   public_manifest: "data/public.jsonl"
   public_tokens: "data/public.tokens.jsonl.gz"
   images_per_sample_inclusive: [1, 8]
-  length_range_inclusive: [2048, 32768]
+  max_seq_len: 32768
   global_batch_size: 4
   logical_tensor_shapes:
-    sample_input_ids: "[L_i], 2048 <= L_i <= 32768"
+    sample_input_ids: "[L_i], L_i <= 32768"
     sample_pixel_values: "[N_patches_i, D_patch]"
     sample_image_grid_thw: "[N_images_i, 3], 1 <= N_images_i <= 8"
     padded_batch_input_ids: "[4, L], L <= 32768"

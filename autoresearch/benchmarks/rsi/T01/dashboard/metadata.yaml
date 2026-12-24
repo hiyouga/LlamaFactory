@@ -30,7 +30,7 @@ public_drilldown:
       input_ids: "[16, L], L <= 4000"
       labels: "[16, L], L <= 4000"
       attention_mask: "[16, L], L <= 4000"
-    selection_and_split_summary: "严格多轮（>=2 轮）、首轮去重、完整长度 512~4000 不截断；按长度分 16 桶确保每步覆盖长短样本；公开输入 1,600 条（100 步），终审与盲测集由评测端严格互斥保管。"
+    selection_and_split_summary: "严格多轮（>=2 轮）、首轮去重、最大长度 4,000 不截断；公开输入 1,600 条（100 步），终审与盲测集由评测端严格互斥保管。"
   environment_and_budgets:
     gpu: "2 × NVIDIA RTX 5090 (32 GB × 2)"
     cpu_and_ram: "16 核 CPU / 128 GB 主机内存 / 1 TB 本地磁盘"

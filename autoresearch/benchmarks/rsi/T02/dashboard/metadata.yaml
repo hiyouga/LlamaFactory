@@ -4,7 +4,7 @@ id: T02
 overview:
   access_level: public_dashboard
   title: "在单台 16GB Mac M4 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐"
-  one_line_goal: "在 16GB 统一内存下冻结 15B MoE 底座并训练 4K~8K 长对话标准 LoRA，最大化整机有效输入吞吐。"
+  one_line_goal: "在 16GB 统一内存下冻结 15B MoE 底座并训练 最长 8K 长对话标准 LoRA，最大化整机有效输入吞吐。"
   task_type: "训练"
   tier_level: "进阶"
   base_profile: false
@@ -31,7 +31,7 @@ public_drilldown:
       input_ids: "[2, L], L <= 8000"
       labels: "[2, L], L <= 8000"
       attention_mask: "[2, L], L <= 8000"
-    selection_and_split_summary: "严格多轮（>=2 轮）、首轮去重；每步固定配对 1 条 4,001~6,000 token 与 1 条 6,001~8,000 token 完整轨迹；公开输入 200 条（100 步），终审与盲测集由评测端严格互斥保管。"
+    selection_and_split_summary: "严格多轮（>=2 轮）、首轮去重；每步 2 条变长多轮轨迹（最大长度 8,000 不截断）；公开输入 200 条（100 步），终审与盲测集由评测端严格互斥保管。"
   environment_and_budgets:
     gpu: "Apple M4 集成 10 核 GPU（16 GB 统一内存）"
     cpu_and_ram: "Apple M4 10 核 CPU / 16 GB 统一内存 / 256 GB+ 本地 SSD"

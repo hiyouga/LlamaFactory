@@ -54,11 +54,10 @@ data:
   public_manifest: "data/public.jsonl"
   public_tokens: "data/public.tokens.jsonl.gz"
   min_turns: 2
-  length_range_inclusive: [16384, 64000]
-  length_bands_per_update: [[16384, 36000], [36001, 64000]]
+  max_seq_len: 64000
   global_batch_size: 2
   logical_tensor_shapes:
-    sample_input_ids: "[L_i], 16384 <= L_i <= 64000"
+    sample_input_ids: "[L_i], L_i <= 64000"
     sample_target_spans: "[R_i, 2], R_i >= 2"
     padded_batch_input_ids: "[2, L], L <= 64000"
     padded_batch_labels: "[2, L], L <= 64000"

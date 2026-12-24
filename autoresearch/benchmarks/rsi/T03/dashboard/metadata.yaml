@@ -30,7 +30,7 @@ public_drilldown:
       input_ids: "[4, L], L <= 8000"
       labels: "[4, L], L <= 8000"
       attention_mask: "[4, L], L <= 8000"
-    selection_and_split_summary: "严格多轮、首轮去重、长度 512~8000 分桶配比；公开输入 400 条（100 步），终审与盲测集由评测端严格互斥保管。"
+    selection_and_split_summary: "严格多轮、首轮去重、最大长度 8,000 不截断；公开输入 400 条（100 步），终审与盲测集由评测端严格互斥保管。"
   environment_and_budgets:
     gpu: "1 × NVIDIA RTX 3070 (8 GB, sm_86)"
     cpu_and_ram: "8 核 CPU / 32 GB 主机内存 / 512 GB 本地 SSD"

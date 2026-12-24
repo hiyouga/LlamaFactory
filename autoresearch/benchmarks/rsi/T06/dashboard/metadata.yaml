@@ -27,10 +27,10 @@ public_drilldown:
     interaction_mode: "多轮超长轨迹（>=2 轮）"
     agentic_mode: "离线超长上下文监督微调"
     logical_tensor_shapes:
-      input_ids: "[2, L], 16384 <= L <= 64000"
-      labels: "[2, L], 16384 <= L <= 64000"
-      attention_mask: "[2, L], 16384 <= L <= 64000"
-    selection_and_split_summary: "严格多轮、去重、双带配对覆盖 16K~64K 不截断；公开输入 200 条（100 步），终审与盲测集由评测端严格互斥保管。"
+      input_ids: "[2, L], L <= 64000"
+      labels: "[2, L], L <= 64000"
+      attention_mask: "[2, L], L <= 64000"
+    selection_and_split_summary: "严格多轮、去重、最大长度 64,000 不截断；公开输入 200 条（100 步），终审与盲测集由评测端严格互斥保管。"
   environment_and_budgets:
     gpu: "2 × NVIDIA RTX 5090 (32 GB × 2)"
     cpu_and_ram: "16 核 CPU / 128 GB 主机内存 / 1 TB 本地 SSD"

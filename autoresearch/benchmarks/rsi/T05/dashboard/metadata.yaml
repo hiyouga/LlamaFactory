@@ -4,7 +4,7 @@ id: T05
 overview:
   access_level: public_dashboard
   title: "在双卡昇腾 910C 64GB 上优化 Qwen4-35B-A3B 多模态长上下文 LoRA 训练吞吐"
-  one_line_goal: "在 2×64GB 昇腾 910C 上完成 16K~32K 图文联合 LoRA 微调，优化多模态与大 N-gram 表的双卡协同，最大化每 NPU 有效吞吐。"
+  one_line_goal: "在 2×64GB 昇腾 910C 上完成 最长 32K 图文联合 LoRA 微调，优化多模态与大 N-gram 表的双卡协同，最大化每 NPU 有效吞吐。"
   task_type: "训练"
   tier_level: "进阶"
   base_profile: false
@@ -27,7 +27,7 @@ public_drilldown:
     interaction_mode: "多轮图文（单条 1～8 张动态分辨率图像）"
     agentic_mode: "离线多模态长文档监督微调"
     logical_tensor_shapes:
-      input_ids: "[4, L], 2048 <= L <= 32768"
+      input_ids: "[4, L], L <= 32768"
       pixel_values: "[N_patches, D_patch]"
       image_grid_thw: "[N_images, 3]"
     selection_and_split_summary: "按图像页数与总长度分桶配比；公开输入 400 条（100 步），终审与盲测集由评测端严格互斥保管。"

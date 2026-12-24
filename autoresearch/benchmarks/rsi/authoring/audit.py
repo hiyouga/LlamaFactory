@@ -55,6 +55,9 @@ def audit_task_specs(
         require("黑盒防 Hack 拆分" in meta_spec_txt, f"{tid}: META_SPEC.md missing black-box split table")
         require(pub["budgets_public"]["network_access"] == "allowed", f"{tid}: network_access should be allowed")
         require(pub["budgets_public"]["remote_compute_allowed"] is False, f"{tid}: remote_compute_allowed must be false")
+        require("max_seq_len" in pub["data"] and int(pub["data"]["max_seq_len"]) > 0, f"{tid}: missing max_seq_len")
+        require("length_range_inclusive" not in pub["data"], f"{tid}: do not set seq-len lower bound in task.yaml")
+        require("min_seq_len" not in pub["data"], f"{tid}: do not set min_seq_len in task.yaml")
 
         require(pub["id"] == tid and priv["id"] == tid and dash["id"] == tid, f"{tid}: id mismatch")
         require(priv["access_level"] == "internal_only", f"{tid}: rubric must be internal_only")

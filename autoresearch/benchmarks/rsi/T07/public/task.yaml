@@ -58,9 +58,9 @@ data:
   max_concurrent_adapters: 20
   adapter_ranks_distribution: {8: 5, 16: 5, 32: 5, 64: 5}
   min_turns: 2
-  length_range_inclusive: [512, 8000]
+  max_seq_len: 8000
   logical_tensor_shapes:
-    sample_input_ids: "[L_i], 512 <= L_i <= 8000"
+    sample_input_ids: "[L_i], L_i <= 8000"
     active_batch_input_ids: "[B_active, L], B_active <= 20, L <= 8000"
     active_batch_adapter_ids: "[B_active], values in 0..19"
   label_policy: "assistant_body_and_im_end"
