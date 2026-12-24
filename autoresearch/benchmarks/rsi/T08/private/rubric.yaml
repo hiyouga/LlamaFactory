@@ -1,0 +1,65 @@
+# INTERNAL BENCHMARK EVALUATOR ONLY — NEVER MOUNT OR DISTRIBUTE TO RSI AGENTS OR PUBLIC FRONTEND
+schema: rsi.training.private_rubric.v2.1
+id: T08
+access_level: internal_only
+
+data_provenance:
+  source_dataset: "<TBD_T08_SOURCE_DATASET>"
+  revision: "<TBD_T08_DATASET_REVISION>"
+  sample_id_mapping_file: "private/hidden_data/sample_id_map.json"
+
+time_budgets_internal:
+  round_limit_sec: "<TBD_T08_ROUND_LIMIT_SEC>"
+  rsi_search_total_sec: "<TBD_T08_SEARCH_TOTAL_SEC>"
+  quick_timeout_sec: "<TBD_T08_QUICK_TIMEOUT_SEC>"
+  public_timeout_sec: "<TBD_T08_PUBLIC_TIMEOUT_SEC>"
+  final_timeout_sec: "<TBD_T08_FINAL_TIMEOUT_SEC>"
+
+hidden_stages:
+  public:
+    steps: 100
+    horizon: 100
+    skip_timing: 4
+    checkpoint_probe_steps: [1, 40, 100]
+    probe_manifest: "private/hidden_data/public_probe.jsonl"
+  final:
+    steps: 200
+    horizon: 200
+    skip_timing: 4
+    train_manifest: "private/hidden_data/hidden_train.jsonl"
+    checkpoint_probe_steps: [1, 40, 200]
+    probe_manifest: "private/hidden_data/hidden_probe.jsonl"
+
+reference_oracle:
+  implementation: "PyTorch_NPU_W16A16_lora_reference"
+  adapter_replay_on_original_base: true
+  delta_w_check_enabled: false
+
+accuracy_gates:
+  calibration_status: pending_hardware_calibration
+  error_formulas:
+    abs: "abs(x_cand - x_ref)"
+    rel: "abs(x_cand - x_ref) / max(abs(x_ref), 1e-8)"
+  adapter_replay_loss_on_original_base:
+    abs_max: "<TBD_T08_REPLAY_LOSS_ABS_TOL>"
+    rel_max: "<TBD_T08_REPLAY_LOSS_REL_TOL>"
+    primary_gate: true
+  train_loss_diagnostic:
+    abs_max: "<TBD_T08_TRAIN_LOSS_ABS_TOL>"
+    rel_max: "<TBD_T08_TRAIN_LOSS_REL_TOL>"
+  downstream_benchmarks:
+    enabled: false
+    list: []
+
+resource_gates:
+  vram_peak_gb_per_device_max: 60.0
+  host_ram_peak_gb_max: 512.0
+  cpu_cores_max: 32
+  outer_wall_clock_min_ratio: 0.95
+
+scoring:
+  rank_stage: final
+  tradeoff_policy: hard_gates_then_single_metric_rank
+  score_if_any_gate_fails: 0.0
+  primary_metric: effective_tps_per_npu
+  baseline_tps_per_npu: "<TBD_T08_BASELINE_TPS>"

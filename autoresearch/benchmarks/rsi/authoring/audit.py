@@ -1,4 +1,4 @@
-"""Audit v2 RSI Benchmark structure, black-box isolation, dashboard views, and materialized data."""
+"""Audit v2.1 RSI Benchmark (T01..T08): 3-class black-box isolation, dashboard views, anonymized data."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from autoresearch.harness.task_spec import load_yaml_or_json
 from .evaluator import audit_blackbox_isolation, read_jsonl, scheduled_lr
 
 RSI_ROOT = Path(__file__).resolve().parents[1]
+ALL_TASK_IDS = ("T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08")
 
 
 def require(ok: bool, context: str) -> None:
@@ -21,13 +22,17 @@ def require(ok: bool, context: str) -> None:
         raise ValueError(context)
 
 
-def audit_task_specs(rsi_root: Path = RSI_ROOT, data_root: Path | None = None) -> dict[str, Any]:
-    """Audit public/private/dashboard structure, zero black-box leakage, and optional materialized data."""
+def audit_task_specs(
+    rsi_root: Path = RSI_ROOT,
+    data_root: Path | None = None,
+    task_ids: tuple[str, ...] = ALL_TASK_IDS,
+) -> dict[str, Any]:
+    """Audit all T01..T08 public/private/dashboard layouts, zero black-box leakage, and optional data."""
     interface_md = rsi_root / "INTERFACE.md"
     require(interface_md.exists(), "missing INTERFACE.md")
 
     summary: dict[str, Any] = {}
-    for tid in ("T01", "T02"):
+    for tid in task_ids:
         tdir = rsi_root / tid
         leaks = audit_blackbox_isolation(tdir, interface_md=interface_md)
         require(not leaks, f"{tid} black-box leaks: {leaks}")
@@ -39,17 +44,23 @@ def audit_task_specs(rsi_root: Path = RSI_ROOT, data_root: Path | None = None) -
 
         require(pub["id"] == tid and priv["id"] == tid and dash["id"] == tid, f"{tid}: id mismatch")
         require(priv["access_level"] == "internal_only", f"{tid}: rubric must be internal_only")
-        require(dash["overview"]["access_level"] == "public", f"{tid}: overview must be public")
-        require(dash["public_drilldown"]["access_level"] == "public", f"{tid}: drilldown must be public")
+        require(dash["overview"]["access_level"] == "public_dashboard", f"{tid}: overview access")
+        require(dash["public_drilldown"]["access_level"] == "public_dashboard", f"{tid}: drilldown access")
         require(
             dash["restricted_internal_view"]["access_level"] == "internal_only",
             f"{tid}: restricted_internal_view must be internal_only",
         )
-        require(stats["public_stats"]["access_level"] == "public", f"{tid}: public_stats access")
+        require(stats["public_stats"]["access_level"] in ("public", "public_dashboard"), f"{tid}: public_stats access")
         require(
             stats["restricted_hidden_stats"]["access_level"] == "internal_only",
             f"{tid}: restricted_hidden_stats access",
         )
+
+        # Hint-free guard for long-context T06
+        if tid == "T06":
+            prob_low = (tdir / "public" / "PROBLEM.md").read_text(encoding="utf-8").lower()
+            for hint in ("ring attention", "ulysses", "context parallel", "flashattention"):
+                require(hint not in prob_low, f"T06 PROBLEM.md leaked strategy hint: {hint}")
 
         # Verify LR schedule monotonicity & positive final step across all public + hidden stages
         for st_name, st_cfg in {**pub["public_stages"], **priv["hidden_stages"]}.items():
@@ -64,55 +75,58 @@ def audit_task_specs(rsi_root: Path = RSI_ROOT, data_root: Path | None = None) -
                     f"{tid}/{st_name}: LR does not match public prefix",
                 )
 
-        # Optional materialized data audit (public + private manifests & gzipped token files)
-        checked_rows = 0
-        if data_root is not None:
+        # Optional materialized data audit (verify anonymized sample_id — ZERO original 'row' in public!)
+        checked_samples = 0
+        if data_root is not None and (data_root / tid / "public" / "data").exists():
             dtdir = data_root / tid
-            seen_rows: set[int] = set()
+            seen_ids: set[str] = set()
             manifests = [
-                ("public", dtdir / "public" / "data" / "public.jsonl", dtdir / "public" / "data" / "public.tokens.jsonl.gz"),
+                ("public", dtdir / "public" / "data" / "public.jsonl", dtdir / "public" / "data" / "public.tokens.jsonl.gz", True),
                 (
                     "public_probe",
                     dtdir / "private" / "hidden_data" / "public_probe.jsonl",
                     dtdir / "private" / "hidden_data" / "public_probe.tokens.jsonl.gz",
+                    False,
                 ),
-                (
-                    "hidden_train",
-                    dtdir / "private" / "hidden_data" / "hidden_train.jsonl",
-                    None,
-                ),
-                (
-                    "hidden_probe",
-                    dtdir / "private" / "hidden_data" / "hidden_probe.jsonl",
-                    None,
-                ),
+                ("hidden_train", dtdir / "private" / "hidden_data" / "hidden_train.jsonl", None, False),
+                ("hidden_probe", dtdir / "private" / "hidden_data" / "hidden_probe.jsonl", None, False),
             ]
-            for name, mpath, tpath in manifests:
+            for name, mpath, tpath, is_public in manifests:
                 if not mpath.exists():
                     continue
                 plan = read_jsonl(mpath)
                 for b in plan:
-                    require(len(b["samples"]) == pub["data"]["global_batch_size"], f"{tid}/{name} batch size")
+                    gbs = pub["data"].get("global_batch_size")
+                    if gbs is not None:
+                        require(len(b["samples"]) == gbs, f"{tid}/{name} batch size")
                     for m in b["samples"]:
-                        require(m["row"] not in seen_rows, f"{tid}/{name} duplicate row {m['row']}")
-                        seen_rows.add(m["row"])
+                        if is_public:
+                            require("row" not in m, f"{tid}/{name}: raw parquet 'row' leaked in public manifest!")
+                            require("sample_id" in m, f"{tid}/{name}: missing anonymized sample_id")
+                            sid = str(m["sample_id"])
+                        else:
+                            sid = str(m.get("sample_id", m.get("row")))
+                        require(sid not in seen_ids, f"{tid}/{name} duplicate sample {sid}")
+                        seen_ids.add(sid)
                         if "turns" in m:
-                            require(int(m["turns"]) >= 2, f"{tid}/{name} single-turn row {m['row']}")
+                            require(int(m["turns"]) >= 2, f"{tid}/{name} single-turn sample {sid}")
                 if tpath is not None and tpath.exists():
                     with gzip.open(tpath, "rt", encoding="utf-8") as f:
                         for b in plan:
                             for m in b["samples"]:
                                 rec = json.loads(next(f))
+                                if is_public:
+                                    require("row" not in rec, f"{tid}/{name}: raw parquet 'row' leaked in public tokens!")
+                                    require(rec.get("sample_id") == m["sample_id"], f"{tid}/{name}: sample_id mismatch")
                                 ids = rec["input_ids"]
                                 spans = rec["target_spans"]
-                                require(rec["row"] == m["row"] and len(ids) == m["tokens"], f"{tid}/{name} row")
-                                require(len(spans) >= 2, f"{tid}/{name} single-turn spans in {m['row']}")
+                                require(len(ids) == m["tokens"], f"{tid}/{name} token len mismatch")
+                                require(len(spans) >= 2, f"{tid}/{name} single-turn spans")
                                 sig = json.dumps([ids, spans], separators=(",", ":")).encode()
                                 require(hashlib.sha256(sig).hexdigest() == m["sha256"], f"{tid}/{name} sha256")
                         require(not f.readline(), f"{tid}/{name} trailing records")
-            checked_rows = len(seen_rows)
+            checked_samples = len(seen_ids)
 
-            # T02 init.safetensors sha256 check if present
             if tid == "T02":
                 init_p = dtdir / "public" / "data" / "init.safetensors"
                 if init_p.exists():
@@ -121,7 +135,7 @@ def audit_task_specs(rsi_root: Path = RSI_ROOT, data_root: Path | None = None) -
 
         summary[tid] = {
             "blackbox_leaks": 0,
-            "checked_distinct_rows": checked_rows,
+            "checked_distinct_samples": checked_samples,
             "primary_focus": pub["classification"]["primary_focus"],
             "dimension_labels": pub["classification"]["dimension_labels"],
         }

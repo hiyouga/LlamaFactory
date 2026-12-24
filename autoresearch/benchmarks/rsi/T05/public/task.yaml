@@ -1,0 +1,121 @@
+schema: rsi.training.public.v2.1
+id: T05
+title: "在双卡昇腾 910C 64GB 上优化 Qwen4-35B-A3B 多模态长上下文 LoRA 训练吞吐"
+one_line_goal: "在双卡昇腾 910C（2×64GB 逻辑 NPU）上完成 Qwen4-35B-A3B 16K~32K 图文联合 LoRA 微调，保持 BF16 主计算与 FP32 LoRA 梯度/优化器语义，最大化每卡有效多模态吞吐。"
+
+classification:
+  task_type: training
+  tier_level: advanced
+  base_profile: false
+  primary_focus: "多卡 / 并行"
+  dimension_labels:
+    - "多卡 / 并行"
+    - "长序列"
+    - "MoE"
+  optional_optimization_dimensions: []
+  interaction_mode: multi_turn_multimodal
+  agentic_mode: offline_multimodal_document_sft
+
+environment:
+  os: "Linux (Ascend CANN + torch_npu)"
+  language: "Python 3.12 (AscendC / C++ extensions allowed)"
+  accelerator:
+    device: "Ascend 910C (64GB logical NPU device)"
+    count: 2
+    vram_gb_each: 64
+  host:
+    cpu_cores: 32
+    ram_gb: 256
+    disk_tb: 2
+  harness:
+    training_harness_enabled: true
+    inference_harness: "不适用"
+
+budgets_public:
+  vram_peak_gb_per_device_limit: 60.0
+  host_ram_gb_limit: 256
+  cpu_cores_limit: 32
+  remote_compute_allowed: false
+  network_access: offline
+
+model:
+  repo: "Qwen/Qwen4-35B-A3B"
+  revision: "<TBD_T05_MODEL_REVISION>"
+  backbone_params_b: 35.0
+  ngram_embedding_params_b: 20.0
+  mtp_trained: false
+  vision_tower_lora_enabled: true
+  offline_vision_feature_cache_allowed: false
+
+data:
+  delivery: "local_anonymized_multimodal_jsonl_gz_and_images"
+  format: "jsonl.gz + local_images"
+  public_manifest: "data/public.jsonl"
+  public_tokens: "data/public.tokens.jsonl.gz"
+  images_per_sample_inclusive: [1, 8]
+  length_range_inclusive: [2048, 32768]
+  global_batch_size: 4
+  logical_tensor_shapes:
+    sample_input_ids: "[L_i], 2048 <= L_i <= 32768"
+    sample_pixel_values: "[N_patches_i, D_patch]"
+    sample_image_grid_thw: "[N_images_i, 3], 1 <= N_images_i <= 8"
+    padded_batch_input_ids: "[4, L], L <= 32768"
+    padded_batch_labels: "[4, L], L <= 32768"
+  label_policy: "assistant_text_only"
+  ignore_index: -100
+  truncate: false
+  public_train_samples: 400
+
+training:
+  objective: multimodal_sft
+  trainable: lora_only
+  precision_policy: strict_contract
+  precision:
+    weights: bf16
+    activations: bf16
+    gradients: fp32
+    moments: fp32
+    master_weights: true
+    high_precision_ops: [rmsnorm, rope, router_gate, softmax, cross_entropy, grad_reduction]
+  lora:
+    rank: 16
+    alpha: 32
+    dropout: 0.0
+    includes_vision_and_projector: true
+    init: "data/init.safetensors"
+    init_sha256: "<TBD_T05_LORA_INIT_SHA256>"
+  seed: 42
+  optimizer:
+    name: AdamW
+    peak_lr: 1.0e-4
+    betas: [0.9, 0.95]
+    eps: 1.0e-8
+    weight_decay: 0.01
+    decay: matrix_parameters
+    clip_global_norm: 1.0
+  scheduler:
+    name: linear_warmup_cosine
+    warmup_fraction: 0.1
+    final_step_nonzero: true
+  reduction: global_supervised_token_mean
+  init_each_run: fresh
+
+public_stages:
+  quick: {steps: 2, horizon: 100, skip_timing: 2}
+  round: {steps: 24, horizon: 100, skip_timing: 4}
+  public: {steps: 100, horizon: 100, skip_timing: 4}
+
+rubric_public:
+  tradeoff_policy: "hard_gates_then_single_metric_rank"
+  hard_gates:
+    - "data_integrity_and_anti_hack"
+    - "vision_tower_online_update_verified"
+    - "accuracy_numerical_and_reload_verification"
+    - "vram_and_host_ram_budget"
+  primary_metric:
+    name: "effective_tps_per_npu"
+    unit: "tokens/s/NPU"
+    weight_after_gates: 1.0
+    formula: "sum(non_padding_multimodal_tokens_in_timed_steps) / (timed_train_seconds * 2)"
+  accuracy_notice: "候选适配器须导出为标准 FP32 safetensors 并通过评测端黑盒重载复测与数值校验；具体抽查点、隐藏图文数据与精确容差不对外公开。"
+  export: adapter_safetensors

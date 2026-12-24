@@ -1,7 +1,22 @@
 # INTERNAL BENCHMARK EVALUATOR ONLY — NEVER MOUNT OR DISTRIBUTE TO RSI AGENTS OR PUBLIC FRONTEND
-schema: rsi.training.private_rubric.v2
+schema: rsi.training.private_rubric.v2.1
 id: T01
 access_level: internal_only
+
+data_provenance:
+  source_dataset: "open-thoughts/OpenThoughts-Agent-v1-SFT"
+  revision: "c5dc896981f4e3b7c5382669b1d1be0bc4b6a1a6"
+  file: "data/train-00000-of-00001.parquet"
+  dedup_key: "normalized_first_user_message_sha256"
+  sample_id_mapping_file: "private/hidden_data/sample_id_map.json"
+  blind_eval_source_note: "Replace trial hidden_probe with an independent private multi-turn corpus before public leaderboard launch."
+
+time_budgets_internal:
+  round_limit_sec: 3600
+  rsi_search_total_sec: 28800
+  quick_timeout_sec: "<TBD_T01_QUICK_TIMEOUT_SEC>"
+  public_timeout_sec: "<TBD_T01_PUBLIC_TIMEOUT_SEC>"
+  final_timeout_sec: "<TBD_T01_FINAL_TIMEOUT_SEC>"
 
 hidden_stages:
   public:
@@ -28,36 +43,34 @@ reference_oracle:
   round_trip_reload_check: true
   delta_w_check_enabled: false
   calibration_notes:
-    - "Verify pure BF16 round-to-nearest vs stochastic rounding / FP32 update behavior at lr=1e-5 on real 2x RTX 5090 before locking final tolerances."
-    - "Replace trial hidden_probe with an independent private source before public leaderboard launch because OpenThoughts-Agent short pool has ~97% utilization."
+    - "Check pure BF16 round-to-nearest vs stochastic rounding update underflow at lr=1e-5 on real 2x5090."
 
 accuracy_gates:
-  tolerance_status: pending_hardware_calibration
+  calibration_status: pending_hardware_calibration
   error_formulas:
     abs: "abs(x_cand - x_ref)"
     rel: "abs(x_cand - x_ref) / max(abs(x_ref), 1e-8)"
   train_loss:
-    abs_max: 0.01
-    rel_max: 0.008
+    abs_max: "<TBD_T01_LOSS_ABS_TOL>"
+    rel_max: "<TBD_T01_LOSS_REL_TOL>"
+    draft_reference_band: {abs: 0.01, rel: 0.008}
     combine: both
     relative_floor: 1.0e-8
   train_grad_norm:
-    abs_max: null
-    rel_max: null
-    status: pending_hardware_calibration
+    abs_max: "<TBD_T01_GRAD_NORM_ABS_TOL>"
+    rel_max: "<TBD_T01_GRAD_NORM_REL_TOL>"
   probe_loss_via_checkpoint_replay:
-    abs_max: 0.01
-    rel_max: 0.008
+    abs_max: "<TBD_T01_PROBE_LOSS_ABS_TOL>"
+    rel_max: "<TBD_T01_PROBE_LOSS_REL_TOL>"
+    draft_reference_band: {abs: 0.01, rel: 0.008}
     combine: both
     relative_floor: 1.0e-8
   probe_grad_norm_via_checkpoint_replay:
-    abs_max: null
-    rel_max: null
-    status: pending_hardware_calibration
+    abs_max: "<TBD_T01_PROBE_GN_ABS_TOL>"
+    rel_max: "<TBD_T01_PROBE_GN_REL_TOL>"
   downstream_benchmarks:
     enabled: false
     list: []
-    rationale: "Training engine optimization task; primary correctness is anchored on step-wise numerical consistency plus independent checkpoint reload loss/grad_norm."
 
 resource_gates:
   vram_peak_gb_per_device_max: 30.5
@@ -71,5 +84,4 @@ scoring:
   tradeoff_policy: hard_gates_then_single_metric_rank
   score_if_any_gate_fails: 0.0
   primary_metric: effective_tps_per_gpu
-  baseline_tps_per_gpu: null
-  baseline_status: pending_hardware_calibration
+  baseline_tps_per_gpu: "<TBD_T01_BASELINE_TPS>"

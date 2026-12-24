@@ -1,0 +1,122 @@
+schema: rsi.training.public.v2.1
+id: T07
+title: "在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 高并发 Multi-LoRA 训练吞吐"
+one_line_goal: "在双卡 RTX 5090 上共享 MiniCPM5-15B-A2.5B 冻结底座并发训练 20 个异构 Rank 异步到达的独立 LoRA 任务，保证全部租户精度达标并最大化每卡有效吞吐。"
+
+classification:
+  task_type: training
+  tier_level: advanced
+  base_profile: false
+  primary_focus: "多用户混合场景"
+  dimension_labels:
+    - "多用户混合场景"
+    - "多卡 / 并行"
+    - "MoE"
+  optional_optimization_dimensions:
+    - "量化"
+  interaction_mode: multi_tenant_multi_turn
+  agentic_mode: offline_multi_tenant_finetuning_service
+
+environment:
+  os: "Linux x86_64"
+  language: "Python 3.12 (compiled CUDA/Triton/C++ extensions allowed)"
+  accelerator:
+    device: "NVIDIA GeForce RTX 5090"
+    count: 2
+    vram_gb_each: 32
+  host:
+    cpu_cores: 16
+    ram_gb: 128
+    disk_tb: 1
+  harness:
+    training_harness_enabled: true
+    inference_harness: "不适用"
+
+budgets_public:
+  vram_peak_gb_per_device_limit: 30.5
+  host_ram_gb_limit: 128
+  cpu_cores_limit: 16
+  remote_compute_allowed: false
+  network_access: offline
+
+model:
+  repo: "openbmb/MiniCPM5-15B-A2.5B"
+  revision: "060a32668a2363f99451509bac436c103e7c5268"
+  total_params_b: 15.0
+  active_params_b: 2.5
+  num_layers: 28
+  routed_experts: 160
+  top_k: 16
+  shared_experts: 1
+
+data:
+  delivery: "local_anonymized_multi_tenant_jsonl_gz"
+  format: "jsonl.gz + tenants.json"
+  public_manifest: "data/public.jsonl"
+  public_tokens: "data/public.tokens.jsonl.gz"
+  tenant_config: "data/tenants.json"
+  max_concurrent_adapters: 20
+  adapter_ranks_distribution: {8: 5, 16: 5, 32: 5, 64: 5}
+  min_turns: 2
+  length_range_inclusive: [512, 8000]
+  logical_tensor_shapes:
+    sample_input_ids: "[L_i], 512 <= L_i <= 8000"
+    active_batch_input_ids: "[B_active, L], B_active <= 20, L <= 8000"
+    active_batch_adapter_ids: "[B_active], values in 0..19"
+  label_policy: "assistant_body_and_im_end"
+  ignore_index: -100
+  truncate: false
+
+training:
+  objective: multi_lora_sft
+  trainable: multi_lora_only
+  precision_policy: "fp8_compute_allowed_subject_to_per_tenant_accuracy_gate"
+  precision:
+    compute_options: [bf16, fp8]
+    gradients_and_moments: bf16_or_fp32
+    adapter_export: fp32
+    high_precision_ops: [rmsnorm, rope, router_gate, softmax, cross_entropy, grad_reduction]
+  lora:
+    num_adapters: 20
+    ranks: [8, 16, 32, 64]
+    alpha_multiplier: 2.0
+    dropout: 0.0
+    init_dir: "data/init_adapters/"
+    init_manifest_sha256: "<TBD_T07_LORA_INIT_MANIFEST_SHA256>"
+  seed: 42
+  optimizer:
+    name: AdamW
+    per_tenant_independent_state: true
+    peak_lr: 1.0e-4
+    betas: [0.9, 0.95]
+    eps: 1.0e-8
+    weight_decay: 0.01
+    decay: matrix_parameters
+    clip_global_norm: 1.0
+  scheduler:
+    name: linear_warmup_cosine
+    per_tenant_independent_schedule: true
+    warmup_fraction: 0.1
+    final_step_nonzero: true
+  reduction: per_tenant_supervised_token_mean
+  init_each_run: fresh
+
+public_stages:
+  quick: {steps: 2, horizon: 100, skip_timing: 2}
+  round: {steps: 24, horizon: 100, skip_timing: 4}
+  public: {steps: 100, horizon: 100, skip_timing: 4}
+
+rubric_public:
+  tradeoff_policy: "hard_gates_then_single_metric_rank"
+  hard_gates:
+    - "per_tenant_sample_and_arrival_integrity"
+    - "all_20_adapters_accuracy_and_bf16_replay_verification"
+    - "vram_and_host_ram_budget"
+  primary_metric:
+    name: "effective_tps_per_gpu"
+    unit: "tokens/s/GPU"
+    weight_after_gates: 1.0
+    formula: "sum(non_padding_input_tokens_in_timed_steps) / (timed_train_seconds * 2)"
+  diagnostic_metrics: [makespan_seconds, p95_job_completion_seconds]
+  accuracy_notice: "全部 20 个租户适配器须各自独立导出为 FP32 safetensors 并全部通过黑盒重载精度校验；具体抽查点、隐藏数据与精确容差不对外公开。"
+  export: multi_adapter_safetensors_dir

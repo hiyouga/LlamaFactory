@@ -1,13 +1,9 @@
-"""Build strictly separated public/data and private/hidden_data manifests & tokenized files (v2).
+"""Build strictly separated & anonymized public/data and private/hidden_data manifests (v2.1).
 
-Public outputs (safe for RSI Agent):
-  - <out>/<task>/public/data/public.jsonl
-  - <out>/<task>/public/data/public.tokens.jsonl.gz
-
-Private outputs (NEVER mounted to RSI Agent or public frontend):
-  - <out>/<task>/private/hidden_data/public_probe.jsonl (+ .tokens.jsonl.gz)
-  - <out>/<task>/private/hidden_data/hidden_train.jsonl (+ .tokens.jsonl.gz)
-  - <out>/<task>/private/hidden_data/hidden_probe.jsonl (+ .tokens.jsonl.gz)
+Anti-leak guarantee:
+  - Public manifests & tokenized .jsonl.gz use ONLY opaque `sample_id` (`t01_pub_000001`, etc.)
+    and NEVER contain original source Parquet `row` indices!
+  - The mapping `sample_id -> original_row` is saved strictly in `private/hidden_data/sample_id_map.json`.
 """
 
 from __future__ import annotations
@@ -46,8 +42,6 @@ def partition(rows: list[dict[str, Any]]) -> dict[str, list[list[dict[str, Any]]
             continue
         seen.add(x["group"])
         (short if x["tokens"] <= 4000 else mid if x["tokens"] <= 6000 else long).append(x)
-    # Keep deterministic 16 length buckets for T01 and filter turns >= 2 inside each bucket
-    # so existing multi-turn public splits stay bit-for-bit stable while reserve excludes single-turn rows.
     t01_buckets = [
         [m for m in short[len(short) * i // 16 : len(short) * (i + 1) // 16] if int(m.get("turns", 0)) >= 2]
         for i in range(16)
@@ -81,21 +75,39 @@ def summary(steps: list[dict[str, Any]], skip: int) -> dict[str, Any]:
     return out
 
 
-def batches(streams: list[list[dict[str, Any]]]):
+def batches(
+    streams: list[list[dict[str, Any]]],
+    id_prefix: str,
+    include_raw_row: bool,
+    id_map: dict[str, int],
+):
+    seq = 0
     for step, samples in enumerate(zip(*streams, strict=True), 1):
+        out_samples = []
+        for s in samples:
+            seq += 1
+            sid = f"{id_prefix}_{seq:06d}"
+            id_map[sid] = int(s["row"])
+            rec: dict[str, Any] = {
+                "sample_id": sid,
+                "tokens": s["tokens"],
+                "supervised": s["supervised"],
+                "turns": s["turns"],
+                "sha256": s["sha256"],
+            }
+            if include_raw_row:
+                rec["row"] = int(s["row"])
+            out_samples.append(rec)
         yield dict(
             step=step,
             tokens=sum(s["tokens"] for s in samples),
             supervised=sum(s["supervised"] for s in samples),
-            samples=[
-                {k: s[k] for k in ("row", "tokens", "supervised", "turns", "sha256") if k in s}
-                for s in samples
-            ],
+            samples=out_samples,
         )
 
 
 def build_plans(rows: list[dict[str, Any]], out_root: Path) -> dict[str, Any]:
-    """Generate separated public and private JSONL manifests + dashboard statistics."""
+    """Generate anonymized public manifests and private manifests + provenance map."""
     key = os.environ.get("RSI_SPLIT_KEY") or "development-only"
     multi_turn_rows = [r for r in rows if int(r.get("turns", 0)) >= 2]
     global_meta = {
@@ -128,6 +140,7 @@ def build_plans(rows: list[dict[str, Any]], out_root: Path) -> dict[str, Any]:
 
         pub_stats: dict[str, Any] = {}
         priv_stats: dict[str, Any] = {}
+        sample_id_map: dict[str, int] = {}
 
         split_specs = [
             ("public", 100, pub_data / "public.jsonl", False),
@@ -146,10 +159,10 @@ def build_plans(rows: list[dict[str, Any]], out_root: Path) -> dict[str, Any]:
                     if int(m.get("turns", 0)) < 2:
                         raise ValueError(f"{task}/{name}: single-turn sample detected")
                     allocated.add(m["group"])
-            steps = list(batches(parts))
+            prefix = f"{task.lower()}_{name}"
+            steps = list(batches(parts, id_prefix=prefix, include_raw_row=is_private, id_map=sample_id_map))
             with dest_path.open("w", encoding="utf-8") as f:
                 for b in steps:
-                    # Keep public manifest compact and consistent (strip internal-only turns if needed, keep turns for audit)
                     f.write(json.dumps(b, separators=(",", ":")) + "\n")
 
             if name == "public":
@@ -161,18 +174,23 @@ def build_plans(rows: list[dict[str, Any]], out_root: Path) -> dict[str, Any]:
                 skip = k if "probe" in name else 4
                 priv_stats[name] = summary(steps, skip)
 
+        # Save provenance sample_id -> original_row strictly in private/
+        (priv_data / "sample_id_map.json").write_text(
+            json.dumps(sample_id_map, indent=2) + "\n", encoding="utf-8"
+        )
+
         task_stats = {
-            "schema": "rsi.dashboard.statistics.v2",
+            "schema": "rsi.dashboard.statistics.v2.1",
             "id": task,
             "public_stats": {
-                "access_level": "public",
-                "source_rows": global_meta["source_rows"],
+                "access_level": "public_dashboard",
                 "min_turns_enforced": 2,
                 "stages": pub_stats,
             },
             "restricted_hidden_stats": {
                 "access_level": "internal_only",
                 "pilot_split": global_meta["pilot"],
+                "source_rows": global_meta["source_rows"],
                 "stages": priv_stats,
             },
         }
@@ -183,34 +201,48 @@ def build_plans(rows: list[dict[str, Any]], out_root: Path) -> dict[str, Any]:
     return all_stats
 
 
-def materialize(files: Path, manifest: Path, dest: Path) -> None:
-    steps = [json.loads(line) for line in manifest.read_text(encoding="utf-8").splitlines()]
-    expected = {m["row"]: m for b in steps for m in b["samples"]}
-    if len(expected) != sum(len(b["samples"]) for b in steps):
-        raise ValueError("duplicate rows")
-    data: dict[int, dict[str, Any]] = {}
-    for m, ids, spans in encode(files, expected, min_turns=2):
-        for k in ("row", "tokens", "supervised", "sha256"):
-            if m[k] != expected[m["row"]][k]:
-                raise ValueError(f"bad record {m['row']} field {k}")
-        data[m["row"]] = dict(row=m["row"], input_ids=ids, target_spans=spans)
-    if data.keys() != expected.keys():
-        raise ValueError("missing rows")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(dest, "wt", encoding="utf-8") as f:
-        for i, b in enumerate(steps, 1):
-            if b["step"] != i or any(b[k] != sum(m[k] for m in b["samples"]) for k in ("tokens", "supervised")):
-                raise ValueError("step mismatch")
+def anonymize_tokenized_jsonl_gz(
+    src_tokens_gz: Path,
+    manifest_jsonl: Path,
+    sample_id_map_json: Path,
+    dst_tokens_gz: Path,
+    strip_row: bool = True,
+) -> int:
+    """Convert existing tokenized .jsonl.gz to anonymized `sample_id` (stripping raw Parquet `row`)."""
+    steps = [json.loads(l) for l in manifest_jsonl.read_text(encoding="utf-8").splitlines() if l.strip()]
+    id_map = json.loads(sample_id_map_json.read_text(encoding="utf-8"))
+    by_row: dict[int, dict[str, Any]] = {}
+    with gzip.open(src_tokens_gz, "rt", encoding="utf-8") as f:
+        for line in f:
+            rec = json.loads(line)
+            by_row[int(rec["row"])] = rec
+
+    dst_tokens_gz.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
+    with gzip.open(dst_tokens_gz, "wt", encoding="utf-8") as out:
+        for b in steps:
+            step_no = int(b["step"])
             for m in b["samples"]:
-                f.write(json.dumps(dict(step=i, **data[m["row"]]), separators=(",", ":")) + "\n")
-    print(manifest, len(data), "verified")
+                sid = str(m["sample_id"])
+                orig_row = int(id_map[sid])
+                src = by_row[orig_row]
+                new_rec: dict[str, Any] = {
+                    "step": step_no,
+                    "sample_id": sid,
+                    "input_ids": src["input_ids"],
+                    "target_spans": src["target_spans"],
+                }
+                if not strip_row:
+                    new_rec["row"] = orig_row
+                out.write(json.dumps(new_rec, separators=(",", ":")) + "\n")
+                written += 1
+    return written
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("files", type=Path, help="Folder with pinned parquet + tokenizer files (or --rows-jsonl)")
-    p.add_argument("dest", type=Path, help="Root output dir (or .jsonl.gz dest when --manifest is passed)")
-    p.add_argument("--manifest", type=Path, help="Materialize one manifest to gzipped tokens")
+    p.add_argument("files", type=Path)
+    p.add_argument("dest", type=Path)
     p.add_argument("--rows-jsonl", type=Path, help="Build plans directly from pre-scanned rows.jsonl (stdlib only)")
     args = p.parse_args()
     if args.rows_jsonl:
@@ -219,10 +251,7 @@ def main() -> None:
         print(json.dumps(stats["global"], indent=2))
         return
     checked_files(args.files)
-    if args.manifest:
-        materialize(args.files, args.manifest, args.dest)
-    else:
-        build_plans([m for m, _, _ in encode(args.files, min_turns=2)], args.dest)
+    build_plans([m for m, _, _ in encode(args.files, min_turns=2)], args.dest)
 
 
 if __name__ == "__main__":

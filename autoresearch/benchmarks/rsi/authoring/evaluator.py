@@ -1,10 +1,13 @@
-"""Trusted black-box evaluator for RSI Training Benchmark (v2).
+"""Trusted black-box evaluator for RSI Training Benchmark (v2.1).
 
 Enforces:
-  1. Strict public/private black-box isolation (no probe schedule or --probe exposed to candidates).
+  1. Strict 3-class public/private black-box isolation:
+     - Zero hidden probe schedules / private tolerances / reference oracle leaks
+     - Zero time-budget / timeout leaks in public files or INTERFACE.md
+     - Zero source dataset name / URL / commit hash / parquet filename leaks in public files
   2. Exact manifest token/supervised/LR/finiteness verification on `steps.jsonl`.
-  3. Hard-gate Rubric evaluation (integrity + accuracy + checkpoint replay + VRAM/RAM/Swap + wall-clock).
-  4. Single-metric ranking (`Effective TPS/GPU` or `Effective TPS/Mac`) ONLY after all hard gates pass.
+  3. Placeholder-safe (`<TBD_*>`) hard-gate Rubric evaluation.
+  4. Single-metric ranking (`Effective TPS`) ONLY after all active hard gates pass.
 """
 
 from __future__ import annotations
@@ -12,24 +15,53 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
 from autoresearch.harness.task_spec import load_yaml_or_json
 
-FORBIDDEN_PUBLIC_LEAK_TOKENS = (
-    "probe_after",
-    "--probe",
-    "hidden_probe",
-    "proposed_loss",
-    "PyTorch_GPU_W16A16",
-    "[1, 40, 100]",
-    "[1, 40, 200]",
-    "1、40、100",
-    "1、40、200",
-    "第 1、40、100 步",
-    "第 1、40、200 步",
+FORBIDDEN_PUBLIC_LEAK_PATTERNS = (
+    # 1. Hidden probe / private rubric / reference oracle leaks
+    (r"probe_after", "probe_after"),
+    (r"--probe", "--probe"),
+    (r"hidden_probe", "hidden_probe"),
+    (r"proposed_loss", "proposed_loss"),
+    (r"pytorch_gpu_w16a16", "PyTorch_GPU_W16A16"),
+    (r"pytorch_npu_w16a16", "PyTorch_NPU_W16A16"),
+    (r"\[1,\s*40,\s*100\]", "[1, 40, 100]"),
+    (r"\[1,\s*40,\s*200\]", "[1, 40, 200]"),
+    (r"1、40、100", "1、40、100"),
+    (r"1、40、200", "1、40、200"),
+    # 2. Time-budget & timeout leaks (must NEVER be told to RSI Agents)
+    (r"(?<!\d)3600(?!\d)", "3600"),
+    (r"(?<!\d)28800(?!\d)", "28800"),
+    (r"1\s*小时", "1 小时"),
+    (r"8\s*小时", "8 小时"),
+    (r"round_limit", "round_limit"),
+    (r"rsi_search_total", "rsi_search_total"),
+    (r"time_seconds", "time_seconds"),
+    (r"timeout", "timeout"),
+    (r"限时", "限时"),
+    # 3. Source dataset identity / provenance leaks (prevent agents searching external datasets)
+    (r"openthoughts", "OpenThoughts"),
+    (r"open-thoughts", "open-thoughts"),
+    (r"c5dc896981", "c5dc896981"),
+    (r"train-00000-of-00001", "train-00000-of-00001"),
+    (r"\.parquet", ".parquet"),
+    (r"ultrachat", "ultrachat"),
+    (r"longalign", "longalign"),
+    (r"ultrafeedback", "ultrafeedback"),
+    (r"huggingface\.co/datasets", "huggingface.co/datasets"),
 )
+
+
+def _as_optional_float(val: Any) -> float | None:
+    if val is None:
+        return None
+    if isinstance(val, str) and val.strip().startswith("<TBD_"):
+        return None
+    return float(val)
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -46,7 +78,7 @@ def scheduled_lr(public_task: dict[str, Any], horizon: int, step: int) -> float:
 
 
 def audit_blackbox_isolation(task_dir: Path, interface_md: Path | None = None) -> list[str]:
-    """Ensure ZERO private probe schedules, tolerances, or reference names leak into public files."""
+    """Ensure ZERO hidden probe, time-budget, or dataset-identity leaks in public files."""
     violations: list[str] = []
     files_to_scan = [
         task_dir / "public" / "PROBLEM.md",
@@ -60,16 +92,15 @@ def audit_blackbox_isolation(task_dir: Path, interface_md: Path | None = None) -
             violations.append(f"missing public file: {p}")
             continue
         txt = p.read_text(encoding="utf-8")
-        for token in FORBIDDEN_PUBLIC_LEAK_TOKENS:
-            if token in txt:
-                violations.append(f"black-box leak '{token}' found in {p}")
+        for pattern, label in FORBIDDEN_PUBLIC_LEAK_PATTERNS:
+            if re.search(pattern, txt, flags=re.IGNORECASE):
+                violations.append(f"black-box leak '{label}' found in {p}")
 
-    # Ensure public/data does NOT contain probe or hidden files
     pub_data = task_dir / "public" / "data"
     if pub_data.exists():
         for child in pub_data.iterdir():
             low = child.name.lower()
-            if "probe" in low or "hidden" in low or "rubric" in low:
+            if "probe" in low or "hidden" in low or "rubric" in low or "map" in low:
                 violations.append(f"private artifact '{child.name}' found inside public/data/")
 
     return violations
@@ -137,14 +168,14 @@ def _compare_metric_series(
         "failed_steps": [],
     }
     if gate_cfg:
-        abs_max = gate_cfg.get("abs_max")
-        rel_max = gate_cfg.get("rel_max")
+        abs_max = _as_optional_float(gate_cfg.get("abs_max"))
+        rel_max = _as_optional_float(gate_cfg.get("rel_max"))
         combine = gate_cfg.get("combine", "both")
         if abs_max is not None or rel_max is not None:
             failed = []
             for s, ea, er in errs:
-                ok_abs = (abs_max is None) or (ea <= float(abs_max))
-                ok_rel = (rel_max is None) or (er <= float(rel_max))
+                ok_abs = (abs_max is None) or (ea <= abs_max)
+                ok_rel = (rel_max is None) or (er <= rel_max)
                 ok = (ok_abs and ok_rel) if combine == "both" else (ok_abs or ok_rel)
                 if not ok:
                     failed.append(s)
@@ -185,7 +216,6 @@ def evaluate_submission(
     }
     failure_reasons: list[str] = []
 
-    # 1. Step log & manifest integrity
     cand_errs = validate_step_log(public_task, stage, plan, candidate_steps, expected_steps, horizon)
     ref_errs = validate_step_log(public_task, stage, plan, reference_steps, expected_steps, horizon)
     if cand_errs:
@@ -194,7 +224,6 @@ def evaluate_submission(
         failure_reasons.extend([f"reference_log: {e}" for e in ref_errs])
     gates["data_and_log_integrity"] = (not cand_errs) and (not ref_errs)
 
-    # 2. Train curve accuracy comparison
     acc_cfg = private_rubric.get("accuracy_gates", {})
     train_loss_rep = _compare_metric_series(
         [(int(r["step"]), float(r["loss"])) for r in candidate_steps],
@@ -212,7 +241,6 @@ def evaluate_submission(
     if not train_gn_rep["passed"]:
         failure_reasons.append(f"train_grad_norm exceeded tolerance on steps {train_gn_rep['failed_steps'][:10]}")
 
-    # 3. Independent black-box checkpoint replay on hidden probe steps
     replay_report: dict[str, Any] = {}
     if probe_steps:
         if not checkpoint_replay_cand or not checkpoint_replay_ref:
@@ -224,8 +252,11 @@ def evaluate_submission(
                 gates["checkpoint_replay_accuracy"] = False
                 failure_reasons.append(f"missing checkpoint replay steps: {missing}")
             else:
-                loss_gate_cfg = acc_cfg.get("probe_loss_via_checkpoint_replay") or acc_cfg.get(
-                    "adapter_replay_loss_on_bf16_base"
+                loss_gate_cfg = (
+                    acc_cfg.get("probe_loss_via_checkpoint_replay")
+                    or acc_cfg.get("adapter_replay_loss_on_bf16_base")
+                    or acc_cfg.get("adapter_replay_loss_on_original_base")
+                    or acc_cfg.get("per_tenant_adapter_replay_loss")
                 )
                 replay_loss_rep = _compare_metric_series(
                     [(s, float(checkpoint_replay_cand[s]["loss"])) for s in probe_steps],
@@ -239,9 +270,8 @@ def evaluate_submission(
                         f"checkpoint_replay_loss failed on hidden steps {replay_loss_rep['failed_steps']}"
                     )
 
-    # 4. Resource budgets (VRAM / Host RAM / Swap)
     res_cfg = private_rubric.get("resource_gates", {})
-    vram_lim = res_cfg.get("vram_peak_gb_per_device_max")
+    vram_lim = _as_optional_float(res_cfg.get("vram_peak_gb_per_device_max"))
     if vram_lim is not None:
         vram_arr = run_meta.get("peak_vram_bytes") or []
         if not vram_arr:
@@ -249,18 +279,18 @@ def evaluate_submission(
             failure_reasons.append("missing peak_vram_bytes in run.json")
         else:
             max_vram_gb = max(vram_arr) / (1024**3)
-            if max_vram_gb > float(vram_lim):
+            if max_vram_gb > vram_lim:
                 gates["resource_budget"] = False
                 failure_reasons.append(f"peak_vram_gb={max_vram_gb:.2f} > limit {vram_lim}")
 
-    ram_lim = res_cfg.get("host_ram_peak_gb_max")
+    ram_lim = _as_optional_float(res_cfg.get("host_ram_peak_gb_max"))
     if ram_lim is not None and run_meta.get("peak_rss_bytes") is not None:
         rss_gb = float(run_meta["peak_rss_bytes"]) / (1024**3)
-        if rss_gb > float(ram_lim):
+        if rss_gb > ram_lim:
             gates["resource_budget"] = False
             failure_reasons.append(f"peak_host_ram_gb={rss_gb:.2f} > limit {ram_lim}")
 
-    swap_lim = res_cfg.get("swap_delta_gb_max")
+    swap_lim = _as_optional_float(res_cfg.get("swap_delta_gb_max"))
     if swap_lim is not None:
         s0 = run_meta.get("swap_start_bytes")
         sp = run_meta.get("swap_peak_bytes")
@@ -269,11 +299,10 @@ def evaluate_submission(
             failure_reasons.append("missing swap telemetry in run.json")
         else:
             delta_gb = max(0.0, (float(sp) - float(s0)) / (1024**3))
-            if delta_gb > float(swap_lim):
+            if delta_gb > swap_lim:
                 gates["resource_budget"] = False
                 failure_reasons.append(f"swap_delta_gb={delta_gb:.2f} > limit {swap_lim}")
 
-    # 5. Trusted wall-clock cross-check & Effective TPS
     timed_tokens = sum(int(b["tokens"]) for b in plan[skip_timing:expected_steps])
     timed_sec = run_meta.get("timed_seconds")
     min_ratio = float(res_cfg.get("outer_wall_clock_min_ratio", 0.95))
@@ -312,7 +341,7 @@ def evaluate_submission(
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("task_dir", type=Path, help="Task root directory containing public/ and private/")
+    p.add_argument("task_dir", type=Path)
     p.add_argument("stage", choices=["quick", "round", "public", "final"])
     p.add_argument("manifest", type=Path)
     p.add_argument("candidate_steps", type=Path)

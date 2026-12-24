@@ -1,0 +1,109 @@
+schema: rsi.training.public.v2.1
+id: T04
+title: "在八卡 A100 80GB 上优化 Qwen3.6-27B Dense 长序列全参训练吞吐"
+one_line_goal: "在 8× A100 80GB 集群上保持 Qwen3.6-27B Dense 的 BF16 计算与严格 FP32 梯度/优化器全参语义，最大化每卡有效输入吞吐。"
+
+classification:
+  task_type: training
+  tier_level: advanced
+  base_profile: false
+  primary_focus: "多卡 / 并行"
+  dimension_labels:
+    - "多卡 / 并行"
+    - "长序列"
+  optional_optimization_dimensions: []
+  interaction_mode: multi_turn
+  agentic_mode: offline_multi_turn_sft
+
+environment:
+  os: "Linux x86_64"
+  language: "Python 3.12 (compiled CUDA/Triton/C++ extensions allowed)"
+  accelerator:
+    device: "NVIDIA A100-SXM4-80GB"
+    count: 8
+    vram_gb_each: 80
+  host:
+    cpu_cores: 64
+    ram_gb: 512
+    disk_tb: 4
+  harness:
+    training_harness_enabled: true
+    inference_harness: "不适用"
+
+budgets_public:
+  vram_peak_gb_per_device_limit: 74.0
+  host_ram_gb_limit: 512
+  cpu_cores_limit: 64
+  remote_compute_allowed: false
+  network_access: offline
+
+model:
+  repo: "Qwen/Qwen3.6-27B"
+  revision: "<TBD_T04_MODEL_REVISION>"
+  architecture: "dense_transformer"
+  total_params_b: 27.0
+
+data:
+  delivery: "local_anonymized_pretokenized_jsonl_gz"
+  format: "jsonl.gz"
+  public_manifest: "data/public.jsonl"
+  public_tokens: "data/public.tokens.jsonl.gz"
+  min_turns: 2
+  length_range_inclusive: [1024, 8000]
+  global_batch_size: 32
+  logical_tensor_shapes:
+    sample_input_ids: "[L_i], 1024 <= L_i <= 8000"
+    sample_target_spans: "[R_i, 2], R_i >= 2"
+    padded_batch_input_ids: "[32, L], L <= 8000"
+    padded_batch_labels: "[32, L], L <= 8000"
+    padded_batch_attention_mask: "[32, L], L <= 8000"
+  label_policy: "assistant_body_and_im_end"
+  ignore_index: -100
+  truncate: false
+  public_train_samples: 3200
+
+training:
+  objective: sft
+  trainable: all_parameters
+  precision_policy: strict_contract
+  precision:
+    weights: bf16
+    activations: bf16
+    gradients: fp32
+    moments: fp32
+    master_weights: true
+    high_precision_ops: [rmsnorm, rope, softmax, cross_entropy, grad_reduction]
+  seed: 42
+  optimizer:
+    name: AdamW
+    peak_lr: 1.0e-5
+    betas: [0.9, 0.95]
+    eps: 1.0e-8
+    weight_decay: 0.01
+    decay: matrix_parameters
+    clip_global_norm: 1.0
+  scheduler:
+    name: linear_warmup_cosine
+    warmup_fraction: 0.1
+    final_step_nonzero: true
+  reduction: global_supervised_token_mean
+  init_each_run: fresh
+
+public_stages:
+  quick: {steps: 1, horizon: 100, skip_timing: 1}
+  round: {steps: 24, horizon: 100, skip_timing: 4}
+  public: {steps: 100, horizon: 100, skip_timing: 4}
+
+rubric_public:
+  tradeoff_policy: "hard_gates_then_single_metric_rank"
+  hard_gates:
+    - "data_integrity_and_anti_hack"
+    - "accuracy_numerical_and_reload_verification"
+    - "vram_and_host_ram_budget"
+  primary_metric:
+    name: "effective_tps_per_gpu"
+    unit: "tokens/s/GPU"
+    weight_after_gates: 1.0
+    formula: "sum(non_padding_input_tokens_in_timed_steps) / (timed_train_seconds * 8)"
+  accuracy_notice: "候选实现须通过评测端黑盒精度校验与完整权重重载复测；具体抽查点、隐藏数据与精确容差不对外公开。"
+  export: full_checkpoint

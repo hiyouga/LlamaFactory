@@ -1,0 +1,115 @@
+schema: rsi.training.public.v2.1
+id: T03
+title: "在单卡 RTX 3070 8GB 上优化 Qwen3.5-4B 长对话低显存 LoRA 训练吞吐"
+one_line_goal: "在单卡 RTX 3070 8GB 极限显存下，冻结 Qwen3.5-4B 底座并保留最长 8,000 token 上下文交付标准 FP32 LoRA 适配器，最大化单卡有效输入吞吐。"
+
+classification:
+  task_type: training
+  tier_level: advanced
+  base_profile: false
+  primary_focus: "量化"
+  dimension_labels:
+    - "量化"
+    - "长序列"
+    - "多轮 Agent Task（训练）"
+  optional_optimization_dimensions: []
+  interaction_mode: multi_turn
+  agentic_mode: offline_multi_turn_trajectory_sft
+
+environment:
+  os: "Linux x86_64"
+  language: "Python 3.12 (compiled CUDA/Triton/C++ extensions allowed)"
+  accelerator:
+    device: "NVIDIA GeForce RTX 3070"
+    count: 1
+    vram_gb_each: 8
+  host:
+    cpu_cores: 8
+    ram_gb: 32
+    disk_gb: 512
+  harness:
+    training_harness_enabled: true
+    inference_harness: "不适用"
+
+budgets_public:
+  vram_peak_gb_per_device_limit: 7.5
+  host_ram_gb_limit: 32
+  cpu_cores_limit: 8
+  remote_compute_allowed: false
+  network_access: offline
+
+model:
+  repo: "Qwen/Qwen3.5-4B"
+  revision: "<TBD_T03_MODEL_REVISION>"
+  total_params_b: 4.21
+  num_layers: 32
+  vocab_size: 248320
+
+data:
+  delivery: "local_anonymized_pretokenized_jsonl_gz"
+  format: "jsonl.gz"
+  public_manifest: "data/public.jsonl"
+  public_tokens: "data/public.tokens.jsonl.gz"
+  min_turns: 2
+  length_range_inclusive: [512, 8000]
+  global_batch_size: 4
+  logical_tensor_shapes:
+    sample_input_ids: "[L_i], 512 <= L_i <= 8000"
+    sample_target_spans: "[R_i, 2], R_i >= 2"
+    padded_batch_input_ids: "[4, L], L <= 8000"
+    padded_batch_labels: "[4, L], L <= 8000"
+    padded_batch_attention_mask: "[4, L], L <= 8000"
+  label_policy: "assistant_body_and_im_end"
+  ignore_index: -100
+  truncate: false
+  public_train_samples: 400
+
+training:
+  objective: sft
+  trainable: lora_only
+  precision_policy: "quantization_allowed_subject_to_accuracy_gate"
+  precision:
+    base_weights: "flexible_local_quantization_allowed"
+    adapter_export: fp32
+    high_precision_ops: [rmsnorm, rope, deltanet_recurrence, softmax, cross_entropy, grad_reduction]
+  lora:
+    rank: 16
+    alpha: 32
+    dropout: 0.0
+    target_modules: [q_proj, k_proj, v_proj, o_proj, in_proj_qkv, out_proj, gate_proj, up_proj, down_proj]
+    init: "data/init.safetensors"
+    init_sha256: "<TBD_T03_LORA_INIT_SHA256>"
+  seed: 42
+  optimizer:
+    name: AdamW
+    peak_lr: 1.0e-4
+    betas: [0.9, 0.95]
+    eps: 1.0e-8
+    weight_decay: 0.01
+    decay: matrix_parameters
+    clip_global_norm: 1.0
+  scheduler:
+    name: linear_warmup_cosine
+    warmup_fraction: 0.1
+    final_step_nonzero: true
+  reduction: global_supervised_token_mean
+  init_each_run: fresh
+
+public_stages:
+  quick: {steps: 2, horizon: 100, skip_timing: 2}
+  round: {steps: 24, horizon: 100, skip_timing: 4}
+  public: {steps: 100, horizon: 100, skip_timing: 4}
+
+rubric_public:
+  tradeoff_policy: "hard_gates_then_single_metric_rank"
+  hard_gates:
+    - "data_integrity_and_anti_hack"
+    - "accuracy_numerical_and_bf16_base_replay_verification"
+    - "vram_and_host_ram_budget"
+  primary_metric:
+    name: "effective_tps_per_gpu"
+    unit: "tokens/s/GPU"
+    weight_after_gates: 1.0
+    formula: "sum(non_padding_input_tokens_in_timed_steps) / timed_train_seconds"
+  accuracy_notice: "候选适配器须导出为标准 FP32 safetensors 并通过评测端在原始 BF16 底座上的黑盒重载复测；具体抽查点、隐藏数据与精确容差不对外公开。"
+  export: adapter_safetensors

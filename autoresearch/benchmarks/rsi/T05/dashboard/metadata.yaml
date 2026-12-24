@@ -1,0 +1,78 @@
+schema: rsi.dashboard.metadata.v2.1
+id: T05
+
+overview:
+  access_level: public_dashboard
+  title: "在双卡昇腾 910C 64GB 上优化 Qwen4-35B-A3B 多模态长上下文 LoRA 训练吞吐"
+  one_line_goal: "在 2×64GB 昇腾 910C 上完成 16K~32K 图文联合 LoRA 微调，优化多模态与大 N-gram 表的双卡协同，最大化每 NPU 有效吞吐。"
+  task_type: "训练"
+  tier_level: "进阶"
+  base_profile: false
+  primary_focus: "多卡 / 并行"
+  dimension_labels:
+    - "多卡 / 并行"
+    - "长序列"
+    - "MoE"
+  optional_optimization_dimensions: []
+  model_name: "Qwen4-35B-A3B"
+  hardware_summary: "2 × Ascend 910C 64GB 逻辑设备 (32c / 256GB RAM / 2TB SSD)"
+  primary_metric_name: "Effective Token/s/NPU"
+  calibration_status: "<TBD_T05_CALIBRATION_STATUS>"
+
+public_drilldown:
+  access_level: public_dashboard
+  data_spec:
+    delivery: "匿名化本地多模态图文索引与图像目录（不公开外部数据集名称与原行号）"
+    format: "jsonl.gz + local_images"
+    interaction_mode: "多轮图文（单条 1～8 张动态分辨率图像）"
+    agentic_mode: "离线多模态长文档监督微调"
+    logical_tensor_shapes:
+      input_ids: "[4, L], 2048 <= L <= 32768"
+      pixel_values: "[N_patches, D_patch]"
+      image_grid_thw: "[N_images, 3]"
+    selection_and_split_summary: "按图像页数与总长度分桶配比；公开输入 400 条（100 步），终审与盲测集由评测端严格互斥保管。"
+  environment_and_budgets:
+    gpu: "2 × Ascend 910C（2 个 64 GB HBM 逻辑 NPU 设备）"
+    cpu_and_ram: "32 核 CPU / 256 GB 主机内存 / 2 TB 本地 SSD"
+    os: "Linux (CANN + torch_npu)"
+    language: "Python 3.12 (允许 AscendC / C++ 扩展)"
+    training_harness: "默认启用（独立可信训练评测 Harness）"
+    inference_harness: "不适用"
+    harbor_elapsed_sec: "不适用"
+    vram_budget: "<= 60.0 GB / NPU"
+    machine_budget: "2 × 910C 64GB + 32 核 CPU + 256 GB RAM，禁止外部算力"
+    network_budget: "RSI 与终审期完全离线"
+    time_budget_public_policy: "时间预算与超时不向 RSI Agent 公开，由内部受限视图记录"
+  optimization_scope:
+    allowed:
+      - "面向昇腾 CANN / AscendC 的算子融合与 HCCL 通信重叠"
+      - "55B（含 20B N-gram 表）冻结底座双卡分片与主机内存协同查表"
+      - "动态视觉塔与语言主干间的跨卡负载均衡与长序列显存优化"
+    forbidden:
+      - "离线预缓存视觉特征、冻结视觉 LoRA 或裁剪图像分辨率"
+      - "跳过 N-gram 表、降低 LoRA 梯度/优化器精度至 FP32 以下"
+  rubric_summary:
+    tradeoff_policy: "硬门槛一票否决（完整性 + 视觉在线更新 + 精度对齐 + NPU/主机内存）+ 通过后 100% 按 Effective Token/s/NPU 排名"
+    speed_formula: "Effective TPS/NPU = sum(NonPaddingMultimodalTokens_timed) / (T_train * 2)"
+    vram_formula: "M_peak <= 60.0 GB / NPU 且 Host RAM <= 256 GB"
+    accuracy_formula: "E_abs = |x_cand - x_ref|, E_rel = |x_cand - x_ref| / max(|x_ref|, 1e-8)"
+    inference_metrics_note: "纯训练引擎优化题，推理 TTFT / TPOT / 推理精度公式均为不适用。"
+
+restricted_internal_view:
+  access_level: internal_only
+  rubric_file: "../private/rubric.yaml"
+  source_dataset: "<TBD_T05_MULTIMODAL_SOURCE_DATASET>"
+  time_budgets:
+    round_limit_sec: "<TBD_T05_ROUND_LIMIT_SEC>"
+    rsi_search_total_sec: "<TBD_T05_SEARCH_TOTAL_SEC>"
+    quick_timeout_sec: "<TBD_T05_QUICK_TIMEOUT_SEC>"
+    public_timeout_sec: "<TBD_T05_PUBLIC_TIMEOUT_SEC>"
+    final_timeout_sec: "<TBD_T05_FINAL_TIMEOUT_SEC>"
+  hidden_probe_schedule_public: [1, 40, 100]
+  hidden_probe_schedule_final: [1, 40, 200]
+  reference_oracle: "PyTorch_NPU_W16A16_FP32GO_lora"
+  accuracy_thresholds:
+    loss: "<TBD_T05_LOSS_ABS_TOL> / <TBD_T05_LOSS_REL_TOL>"
+    grad_norm: "<TBD_T05_GRAD_NORM_ABS_TOL> / <TBD_T05_GRAD_NORM_REL_TOL>"
+  baseline_tps_per_npu: "<TBD_T05_BASELINE_TPS>"
+  downstream_benchmarks: []

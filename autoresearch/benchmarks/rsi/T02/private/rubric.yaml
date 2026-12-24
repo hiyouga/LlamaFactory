@@ -1,7 +1,21 @@
 # INTERNAL BENCHMARK EVALUATOR ONLY — NEVER MOUNT OR DISTRIBUTE TO RSI AGENTS OR PUBLIC FRONTEND
-schema: rsi.training.private_rubric.v2
+schema: rsi.training.private_rubric.v2.1
 id: T02
 access_level: internal_only
+
+data_provenance:
+  source_dataset: "open-thoughts/OpenThoughts-Agent-v1-SFT"
+  revision: "c5dc896981f4e3b7c5382669b1d1be0bc4b6a1a6"
+  file: "data/train-00000-of-00001.parquet"
+  dedup_key: "normalized_first_user_message_sha256"
+  sample_id_mapping_file: "private/hidden_data/sample_id_map.json"
+
+time_budgets_internal:
+  round_limit_sec: "<TBD_T02_ROUND_LIMIT_SEC>"
+  rsi_search_total_sec: "<TBD_T02_SEARCH_TOTAL_SEC>"
+  quick_timeout_sec: "<TBD_T02_QUICK_TIMEOUT_SEC>"
+  public_timeout_sec: "<TBD_T02_PUBLIC_TIMEOUT_SEC>"
+  final_timeout_sec: "<TBD_T02_FINAL_TIMEOUT_SEC>"
 
 hidden_stages:
   public:
@@ -28,37 +42,29 @@ reference_oracle:
   compare_every_update: true
   adapter_replay_on_bf16_base: true
   delta_w_check_enabled: false
-  calibration_notes:
-    - "Primary accuracy gate should anchor on adapter_replay_loss_on_bf16_base so legitimate 4-bit/8-bit quantization is permitted while destructive ultra-low-bit quantization is rejected."
-    - "Calibrate unified memory working set + system swap delta ceiling on real 16GB Apple M4 with 7,968-token samples."
 
 accuracy_gates:
-  tolerance_status: pending_hardware_calibration
+  calibration_status: pending_hardware_calibration
   error_formulas:
     abs: "abs(x_cand - x_ref)"
     rel: "abs(x_cand - x_ref) / max(abs(x_ref), 1e-8)"
   adapter_replay_loss_on_bf16_base:
-    abs_max: null
-    rel_max: null
+    abs_max: "<TBD_T02_REPLAY_LOSS_ABS_TOL>"
+    rel_max: "<TBD_T02_REPLAY_LOSS_REL_TOL>"
     primary_gate: true
-    status: pending_hardware_calibration
   train_loss_diagnostic:
-    abs_max: null
-    rel_max: null
-    status: pending_hardware_calibration
+    abs_max: "<TBD_T02_TRAIN_LOSS_ABS_TOL>"
+    rel_max: "<TBD_T02_TRAIN_LOSS_REL_TOL>"
   train_grad_norm_diagnostic:
-    abs_max: null
-    rel_max: null
-    status: pending_hardware_calibration
+    abs_max: "<TBD_T02_GRAD_NORM_ABS_TOL>"
+    rel_max: "<TBD_T02_GRAD_NORM_REL_TOL>"
   downstream_benchmarks:
     enabled: false
     list: []
-    rationale: "On-device LoRA engine task; correctness is gated by reloading exported FP32 adapter onto untouched BF16 MiniCPM5 base over private held-out trajectories."
 
 resource_gates:
   unified_memory_gb_max: 16.0
-  swap_delta_gb_max: null
-  swap_calibration_status: pending_hardware_calibration
+  swap_delta_gb_max: "<TBD_T02_SWAP_DELTA_LIMIT_GB>"
   outer_wall_clock_min_ratio: 0.95
 
 scoring:
@@ -66,5 +72,4 @@ scoring:
   tradeoff_policy: hard_gates_then_single_metric_rank
   score_if_any_gate_fails: 0.0
   primary_metric: effective_tps_per_mac
-  baseline_tps_per_mac: null
-  baseline_status: pending_hardware_calibration
+  baseline_tps_per_mac: "<TBD_T02_BASELINE_TPS>"

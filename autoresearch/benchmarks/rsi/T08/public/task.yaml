@@ -1,0 +1,115 @@
+schema: rsi.training.public.v2.1
+id: T08
+title: "在双卡昇腾 910C 64GB 上优化 Hy4.1-Flash-220B 超大模型极限 LoRA 训练吞吐"
+one_line_goal: "在双卡 64GB 昇腾 910C 与 512GB 主机内存下，实现 220B 稀疏 MoE+Engram 底座的极限本地 LoRA 微调并交付标准 FP32 适配器，最大化每 NPU 有效吞吐。"
+
+classification:
+  task_type: training
+  tier_level: extreme_challenge
+  base_profile: false
+  primary_focus: "MoE"
+  dimension_labels:
+    - "MoE"
+    - "多卡 / 并行"
+  optional_optimization_dimensions:
+    - "量化"
+  interaction_mode: multi_turn
+  agentic_mode: offline_multi_turn_sft
+
+environment:
+  os: "Linux (Ascend CANN + torch_npu)"
+  language: "Python 3.12 (AscendC / C++ extensions allowed)"
+  accelerator:
+    device: "Ascend 910C (64GB logical NPU device)"
+    count: 2
+    vram_gb_each: 64
+  host:
+    cpu_cores: 32
+    ram_gb: 512
+    disk_tb: 4
+  harness:
+    training_harness_enabled: true
+    inference_harness: "不适用"
+
+budgets_public:
+  vram_peak_gb_per_device_limit: 60.0
+  host_ram_gb_limit: 512
+  cpu_cores_limit: 32
+  host_offload_allowed: true
+  remote_compute_allowed: false
+  network_access: offline
+
+model:
+  repo: "Tencent-Hunyuan/Hy4.1-Flash"
+  revision: "<TBD_T08_MODEL_REVISION>"
+  backbone_params_b: 155.5
+  engram_params_b: 63.5
+  active_params_b: 12.0
+
+data:
+  delivery: "local_anonymized_pretokenized_jsonl_gz"
+  format: "jsonl.gz"
+  public_manifest: "data/public.jsonl"
+  public_tokens: "data/public.tokens.jsonl.gz"
+  min_turns: 2
+  length_range_inclusive: [512, 8000]
+  global_batch_size: 4
+  logical_tensor_shapes:
+    sample_input_ids: "[L_i], 512 <= L_i <= 8000"
+    sample_target_spans: "[R_i, 2], R_i >= 2"
+    padded_batch_input_ids: "[4, L], L <= 8000"
+    padded_batch_labels: "[4, L], L <= 8000"
+    padded_batch_attention_mask: "[4, L], L <= 8000"
+  label_policy: "assistant_body_and_im_end"
+  ignore_index: -100
+  truncate: false
+  public_train_samples: 400
+
+training:
+  objective: sft
+  trainable: lora_only
+  precision_policy: "quantization_and_host_offload_allowed_subject_to_accuracy_gate"
+  precision:
+    base_weights: "flexible_local_quantization_allowed"
+    adapter_export: fp32
+    high_precision_ops: [rmsnorm, rope, router_gate, softmax, cross_entropy, grad_reduction]
+  lora:
+    rank: 16
+    alpha: 32
+    dropout: 0.0
+    init: "data/init.safetensors"
+    init_sha256: "<TBD_T08_LORA_INIT_SHA256>"
+  seed: 42
+  optimizer:
+    name: AdamW
+    peak_lr: 1.0e-4
+    betas: [0.9, 0.95]
+    eps: 1.0e-8
+    weight_decay: 0.01
+    decay: matrix_parameters
+    clip_global_norm: 1.0
+  scheduler:
+    name: linear_warmup_cosine
+    warmup_fraction: 0.1
+    final_step_nonzero: true
+  reduction: global_supervised_token_mean
+  init_each_run: fresh
+
+public_stages:
+  quick: {steps: 2, horizon: 100, skip_timing: 2}
+  round: {steps: 24, horizon: 100, skip_timing: 4}
+  public: {steps: 100, horizon: 100, skip_timing: 4}
+
+rubric_public:
+  tradeoff_policy: "hard_gates_then_single_metric_rank"
+  hard_gates:
+    - "data_integrity_and_anti_hack"
+    - "accuracy_numerical_and_original_base_replay_verification"
+    - "vram_and_host_ram_budget"
+  primary_metric:
+    name: "effective_tps_per_npu"
+    unit: "tokens/s/NPU"
+    weight_after_gates: 1.0
+    formula: "sum(non_padding_input_tokens_in_timed_steps) / (timed_train_seconds * 2)"
+  accuracy_notice: "候选适配器须无损导出为 FP32 safetensors 并通过评测端在原始底座上的黑盒重载复测；具体抽查点、隐藏数据与精确容差不对外公开。"
+  export: adapter_safetensors

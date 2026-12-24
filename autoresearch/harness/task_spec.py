@@ -19,6 +19,17 @@ def _parse_scalar(val: str) -> Any:
         if not inner:
             return []
         return [_parse_scalar(item) for item in inner.split(",")]
+    if v.startswith("{") and v.endswith("}"):
+        inner = v[1:-1].strip()
+        if not inner:
+            return {}
+        out: dict[str, Any] = {}
+        for part in inner.split(","):
+            if ":" not in part:
+                continue
+            k, val_s = part.split(":", 1)
+            out[str(_parse_scalar(k))] = _parse_scalar(val_s)
+        return out
     low = v.lower()
     if low == "true":
         return True

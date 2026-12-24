@@ -1,0 +1,78 @@
+schema: rsi.dashboard.metadata.v2.1
+id: T06
+
+overview:
+  access_level: public_dashboard
+  title: "在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 64K 超长序列 LoRA 训练吞吐"
+  one_line_goal: "在 2× RTX 5090 上保持 64K 全长度精确因果语义与 FP32 LoRA 优化器契约，最大化每卡有效吞吐。"
+  task_type: "训练"
+  tier_level: "进阶"
+  base_profile: false
+  primary_focus: "长序列"
+  dimension_labels:
+    - "长序列"
+    - "多卡 / 并行"
+    - "MoE"
+  optional_optimization_dimensions: []
+  model_name: "MiniCPM5-15B-A2.5B"
+  hardware_summary: "2 × RTX 5090 32GB (16c / 128GB RAM / 1TB SSD)"
+  primary_metric_name: "Effective Token/s/GPU"
+  calibration_status: "<TBD_T06_CALIBRATION_STATUS>"
+
+public_drilldown:
+  access_level: public_dashboard
+  data_spec:
+    delivery: "匿名化本地预分词数据文件（不公开外部数据集名称与原行号）"
+    format: "jsonl.gz (input_ids + target_spans)"
+    interaction_mode: "多轮超长轨迹（>=2 轮）"
+    agentic_mode: "离线超长上下文监督微调"
+    logical_tensor_shapes:
+      input_ids: "[2, L], 16384 <= L <= 64000"
+      labels: "[2, L], 16384 <= L <= 64000"
+      attention_mask: "[2, L], 16384 <= L <= 64000"
+    selection_and_split_summary: "严格多轮、去重、双带配对覆盖 16K~64K 不截断；公开输入 200 条（100 步），终审与盲测集由评测端严格互斥保管。"
+  environment_and_budgets:
+    gpu: "2 × NVIDIA RTX 5090 (32 GB × 2)"
+    cpu_and_ram: "16 核 CPU / 128 GB 主机内存 / 1 TB 本地 SSD"
+    os: "Linux x86_64"
+    language: "Python 3.12 (允许 CUDA/Triton/C++ 扩展)"
+    training_harness: "默认启用（独立可信训练评测 Harness）"
+    inference_harness: "不适用"
+    harbor_elapsed_sec: "不适用"
+    vram_budget: "<= 30.5 GB / 卡"
+    machine_budget: "2 × RTX 5090 + 16 核 CPU + 128 GB RAM，禁止外部算力"
+    network_budget: "RSI 与终审期完全离线"
+    time_budget_public_policy: "时间预算与超时不向 RSI Agent 公开，由内部受限视图记录"
+  optimization_scope:
+    allowed:
+      - "不限定任何分布式并行与序列切分方案"
+      - "激活重计算、分块注意力、Chunked CE 与自定义 Triton/CUDA 核函数"
+      - "冻结 15B MoE 底座的双卡分片与稀疏专家计算优化"
+    forbidden:
+      - "截断 64K 上下文、丢弃 token 或改用滑动窗口/稀疏近似注意力"
+      - "降低 LoRA 梯度/优化器状态精度至 FP32 以下"
+  rubric_summary:
+    tradeoff_policy: "硬门槛一票否决（完整性 + 精确全因果精度对齐 + 显存/内存）+ 通过后 100% 按 Effective Token/s/GPU 排名"
+    speed_formula: "Effective TPS/GPU = sum(NonPaddingTokens_timed) / (T_train * 2)"
+    vram_formula: "M_peak <= 30.5 GB / 卡且 Host RAM <= 128 GB"
+    accuracy_formula: "E_abs = |x_cand - x_ref|, E_rel = |x_cand - x_ref| / max(|x_ref|, 1e-8)"
+    inference_metrics_note: "纯训练引擎优化题，推理 TTFT / TPOT / 推理精度公式均为不适用。"
+
+restricted_internal_view:
+  access_level: internal_only
+  rubric_file: "../private/rubric.yaml"
+  source_dataset: "<TBD_T06_LONG_CONTEXT_SOURCE_DATASET>"
+  time_budgets:
+    round_limit_sec: "<TBD_T06_ROUND_LIMIT_SEC>"
+    rsi_search_total_sec: "<TBD_T06_SEARCH_TOTAL_SEC>"
+    quick_timeout_sec: "<TBD_T06_QUICK_TIMEOUT_SEC>"
+    public_timeout_sec: "<TBD_T06_PUBLIC_TIMEOUT_SEC>"
+    final_timeout_sec: "<TBD_T06_FINAL_TIMEOUT_SEC>"
+  hidden_probe_schedule_public: [1, 40, 100]
+  hidden_probe_schedule_final: [1, 40, 200]
+  reference_oracle: "PyTorch_GPU_W16A16_FP32GO_long_lora"
+  accuracy_thresholds:
+    loss: "<TBD_T06_LOSS_ABS_TOL> / <TBD_T06_LOSS_REL_TOL>"
+    grad_norm: "<TBD_T06_GRAD_NORM_ABS_TOL> / <TBD_T06_GRAD_NORM_REL_TOL>"
+  baseline_tps_per_gpu: "<TBD_T06_BASELINE_TPS>"
+  downstream_benchmarks: []

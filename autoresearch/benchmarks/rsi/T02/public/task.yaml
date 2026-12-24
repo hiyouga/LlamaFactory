@@ -1,4 +1,4 @@
-schema: rsi.training.public.v2
+schema: rsi.training.public.v2.1
 id: T02
 title: "在单台 16GB Mac M4 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐"
 one_line_goal: "在单台 Apple M4 16GB 统一内存约束下，冻结 MiniCPM5-15B-A2.5B 底座并交付标准 FP32 LoRA 适配器，最大化整机有效输入 token 吞吐。"
@@ -20,7 +20,6 @@ classification:
 environment:
   os: "macOS 15+ (arm64)"
   language: "Python 3.12 (MLX / Metal / C++ / Accelerate extensions allowed)"
-  runtime_lock_status: pending_hardware_calibration
   accelerator:
     device: "Apple M4"
     count: 1
@@ -31,26 +30,13 @@ environment:
     disk_gb_min: 256
   harness:
     training_harness_enabled: true
-    training_harness: "autoresearch.benchmarks.rsi.authoring.evaluator"
     inference_harness: "不适用"
-    harbor_elapsed_sec: "不适用"
 
-budgets:
+budgets_public:
   unified_memory_gb_limit: 16.0
-  swap_policy: "strict_bounded_pending_m4_calibration"
-  swap_delta_gb_limit: null
+  swap_policy: "strict_bounded_checked_by_evaluator"
   remote_compute_allowed: false
-  network:
-    prepare_phase: allowed_pinned_artifacts
-    rsi_search_phase: offline
-    final_eval_phase: offline
-  time_seconds:
-    round_limit: null
-    rsi_search_total: null
-    quick_timeout: null
-    public_timeout: null
-    final_timeout: null
-    timeout_calibration_status: pending_hardware_calibration
+  network_access: offline
 
 model:
   repo: "openbmb/MiniCPM5-15B-A2.5B"
@@ -63,9 +49,7 @@ model:
   shared_experts: 1
 
 data:
-  repo: "open-thoughts/OpenThoughts-Agent-v1-SFT"
-  revision: "c5dc896981f4e3b7c5382669b1d1be0bc4b6a1a6"
-  file: "data/train-00000-of-00001.parquet"
+  delivery: "local_anonymized_pretokenized_jsonl_gz"
   format: "jsonl.gz"
   public_manifest: "data/public.jsonl"
   public_tokens: "data/public.tokens.jsonl.gz"
@@ -82,10 +66,8 @@ data:
   label_policy: "assistant_body_and_im_end"
   ignore_index: -100
   truncate: false
-  split_summary:
-    public_train_samples: 200
-    length_bands_per_step: 2
-    dedup_key: "normalized_first_user_message_sha256"
+  public_train_samples: 200
+  length_bands_per_step: 2
 
 training:
   objective: sft
@@ -141,7 +123,6 @@ rubric_public:
     - "data_integrity_and_anti_hack"
     - "accuracy_numerical_and_bf16_base_replay_verification"
     - "unified_memory_and_swap_budget"
-    - "time_budget"
   primary_metric:
     name: "effective_tps_per_mac"
     unit: "tokens/s/Mac"

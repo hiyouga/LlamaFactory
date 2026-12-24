@@ -1,9 +1,8 @@
 {
-  "schema": "rsi.dashboard.statistics.v2",
+  "schema": "rsi.dashboard.statistics.v2.1",
   "id": "T01",
   "public_stats": {
-    "access_level": "public",
-    "source_rows": 15209,
+    "access_level": "public_dashboard",
     "min_turns_enforced": 2,
     "stages": {
       "quick": {
@@ -53,6 +52,7 @@
   "restricted_hidden_stats": {
     "access_level": "internal_only",
     "pilot_split": true,
+    "source_rows": 15209,
     "stages": {
       "public_probe": {
         "steps": 4,

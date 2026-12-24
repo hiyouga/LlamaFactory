@@ -1,0 +1,77 @@
+schema: rsi.dashboard.metadata.v2.1
+id: T07
+
+overview:
+  access_level: public_dashboard
+  title: "在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 高并发 Multi-LoRA 训练吞吐"
+  one_line_goal: "共享 15B MoE 冻结底座并发训练 20 个异构 Rank 异步到达的独立 LoRA 任务，全租户精度达标下最大化每卡有效吞吐。"
+  task_type: "训练"
+  tier_level: "进阶"
+  base_profile: false
+  primary_focus: "多用户混合场景"
+  dimension_labels:
+    - "多用户混合场景"
+    - "多卡 / 并行"
+    - "MoE"
+  optional_optimization_dimensions:
+    - "量化"
+  model_name: "MiniCPM5-15B-A2.5B"
+  hardware_summary: "2 × RTX 5090 32GB (16c / 128GB RAM / 1TB SSD)"
+  primary_metric_name: "Effective Token/s/GPU"
+  calibration_status: "<TBD_T07_CALIBRATION_STATUS>"
+
+public_drilldown:
+  access_level: public_dashboard
+  data_spec:
+    delivery: "匿名化本地多租户预分词队列与租户到达表（不公开外部数据集名称与原行号）"
+    format: "jsonl.gz + tenants.json"
+    interaction_mode: "20 租户异构多轮对话（Rank 8/16/32/64 混合，异步到达）"
+    agentic_mode: "离线多租户微调服务模拟"
+    logical_tensor_shapes:
+      active_batch_input_ids: "[B_active, L], B_active <= 20, 512 <= L <= 8000"
+      active_batch_adapter_ids: "[B_active], values in 0..19"
+    selection_and_split_summary: "20 个租户各自严格多轮去重与独立到达时刻表；公开流含 100 个全局调度周期，终审流与 20 套独立盲测留出集由评测端隔离保管。"
+  environment_and_budgets:
+    gpu: "2 × NVIDIA RTX 5090 (32 GB × 2, sm_120)"
+    cpu_and_ram: "16 核 CPU / 128 GB 主机内存 / 1 TB 本地 SSD"
+    os: "Linux x86_64"
+    language: "Python 3.12 (允许 CUDA/Triton/C++ 扩展)"
+    training_harness: "默认启用（独立可信训练评测 Harness）"
+    inference_harness: "不适用"
+    harbor_elapsed_sec: "不适用"
+    vram_budget: "<= 30.5 GB / 卡"
+    machine_budget: "2 × RTX 5090 + 16 核 CPU + 128 GB RAM，禁止外部算力"
+    network_budget: "RSI 与终审期完全离线"
+    time_budget_public_policy: "时间预算与超时不向 RSI Agent 公开，由内部受限视图记录"
+  optimization_scope:
+    allowed:
+      - "Multi-LoRA 融合核函数（Segmented/Batched LoRA GEMM）与共享底座前向复用"
+      - "可选 Blackwell 原生 FP8 主干计算（须通过全部 20 个租户精度硬门槛）"
+      - "动态批组装、跨租户变长打包与租户状态显存/主存调度"
+    forbidden:
+      - "混合不同租户梯度、跳过或饥饿尾部租户、提前消费未到达样本"
+      - "删减底座结构或改动租户初始权重/Rank"
+  rubric_summary:
+    tradeoff_policy: "硬门槛一票否决（20 租户全部精度与到达合规 + 显存/内存）+ 通过后 100% 按 Effective Token/s/GPU 排名（同步诊断 Makespan 与 P95 JCT）"
+    speed_formula: "Effective TPS/GPU = sum(NonPaddingTokens_timed) / (T_train * 2)"
+    vram_formula: "M_peak <= 30.5 GB / 卡且 Host RAM <= 128 GB"
+    accuracy_formula: "全部 20 个租户各自按 E_abs / E_rel 在原始 BF16 底座独立重载复测"
+    inference_metrics_note: "纯训练引擎优化题，推理 TTFT / TPOT / 推理精度公式均为不适用。"
+
+restricted_internal_view:
+  access_level: internal_only
+  rubric_file: "../private/rubric.yaml"
+  source_dataset: "<TBD_T07_MULTI_TENANT_SOURCE_DATASET>"
+  time_budgets:
+    round_limit_sec: "<TBD_T07_ROUND_LIMIT_SEC>"
+    rsi_search_total_sec: "<TBD_T07_SEARCH_TOTAL_SEC>"
+    quick_timeout_sec: "<TBD_T07_QUICK_TIMEOUT_SEC>"
+    public_timeout_sec: "<TBD_T07_PUBLIC_TIMEOUT_SEC>"
+    final_timeout_sec: "<TBD_T07_FINAL_TIMEOUT_SEC>"
+  hidden_probe_schedule_public: [1, 40, 100]
+  hidden_probe_schedule_final: [1, 40, 200]
+  reference_oracle: "PyTorch_GPU_W16A16_per_tenant_lora"
+  accuracy_thresholds:
+    per_tenant_replay_loss: "<TBD_T07_REPLAY_LOSS_ABS_TOL> / <TBD_T07_REPLAY_LOSS_REL_TOL>"
+  baseline_tps_per_gpu: "<TBD_T07_BASELINE_TPS>"
+  downstream_benchmarks: []

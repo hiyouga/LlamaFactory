@@ -1,0 +1,77 @@
+schema: rsi.dashboard.metadata.v2.1
+id: T04
+
+overview:
+  access_level: public_dashboard
+  title: "在八卡 A100 80GB 上优化 Qwen3.6-27B Dense 长序列全参训练吞吐"
+  one_line_goal: "在 8× A100 80GB 上保持 27B Dense 的 BF16 主计算与严格 FP32 梯度/优化器语义，最大化每卡有效吞吐。"
+  task_type: "训练"
+  tier_level: "进阶"
+  base_profile: false
+  primary_focus: "多卡 / 并行"
+  dimension_labels:
+    - "多卡 / 并行"
+    - "长序列"
+  optional_optimization_dimensions: []
+  model_name: "Qwen3.6-27B"
+  hardware_summary: "8 × A100 SXM 80GB (64c / 512GB RAM / 4TB NVMe)"
+  primary_metric_name: "Effective Token/s/GPU"
+  calibration_status: "<TBD_T04_CALIBRATION_STATUS>"
+
+public_drilldown:
+  access_level: public_dashboard
+  data_spec:
+    delivery: "匿名化本地预分词数据文件（不公开外部数据集名称与原行号）"
+    format: "jsonl.gz (input_ids + target_spans)"
+    interaction_mode: "多轮（>=2 轮）"
+    agentic_mode: "离线多轮长文本监督微调"
+    logical_tensor_shapes:
+      input_ids: "[32, L], L <= 8000"
+      labels: "[32, L], L <= 8000"
+      attention_mask: "[32, L], L <= 8000"
+    selection_and_split_summary: "严格多轮、去重、长度 1024~8000 分桶配比；公开输入 3,200 条（100 步），终审与盲测集由评测端严格互斥保管。"
+  environment_and_budgets:
+    gpu: "8 × NVIDIA A100-SXM4-80GB (NVLink)"
+    cpu_and_ram: "64 核 CPU / 512 GB 主机内存 / 4 TB 本地 NVMe"
+    os: "Linux x86_64"
+    language: "Python 3.12 (允许 CUDA/Triton/C++ 扩展)"
+    training_harness: "默认启用（独立可信训练评测 Harness）"
+    inference_harness: "不适用"
+    harbor_elapsed_sec: "不适用"
+    vram_budget: "<= 74.0 GB / 卡"
+    machine_budget: "8 × A100 80GB + 64 核 CPU + 512 GB RAM，禁止外部算力"
+    network_budget: "RSI 与终审期完全离线"
+    time_budget_public_policy: "时间预算与超时不向 RSI Agent 公开，由内部受限视图记录"
+  optimization_scope:
+    allowed:
+      - "单机 8 卡多维并行（FSDP2 / ZeRO / TP / PP / SP）与通信重叠"
+      - "变长 Sequence Packing、跨卡负载均衡与激活重计算"
+      - "算子融合（FlashAttention / Norm / RoPE / SwiGLU / Chunked CE / torch.compile）"
+    forbidden:
+      - "降低梯度、主权重或优化器状态精度至 FP32 以下"
+      - "冻结层、改用 LoRA、跨 step 换样或截断序列"
+  rubric_summary:
+    tradeoff_policy: "硬门槛一票否决（完整性 + 严格 FP32 精度对齐 + 显存/内存）+ 通过后 100% 按 Effective Token/s/GPU 排名"
+    speed_formula: "Effective TPS/GPU = sum(NonPaddingTokens_timed) / (T_train * 8)"
+    vram_formula: "M_peak = max_{gpu, t} M_gpu(t) <= 74.0 GB 且 Host RAM <= 512 GB"
+    accuracy_formula: "E_abs = |x_cand - x_ref|, E_rel = |x_cand - x_ref| / max(|x_ref|, 1e-8)"
+    inference_metrics_note: "纯训练引擎优化题，推理 TTFT / TPOT / 推理精度公式均为不适用。"
+
+restricted_internal_view:
+  access_level: internal_only
+  rubric_file: "../private/rubric.yaml"
+  source_dataset: "<TBD_T04_SOURCE_DATASET>"
+  time_budgets:
+    round_limit_sec: "<TBD_T04_ROUND_LIMIT_SEC>"
+    rsi_search_total_sec: "<TBD_T04_SEARCH_TOTAL_SEC>"
+    quick_timeout_sec: "<TBD_T04_QUICK_TIMEOUT_SEC>"
+    public_timeout_sec: "<TBD_T04_PUBLIC_TIMEOUT_SEC>"
+    final_timeout_sec: "<TBD_T04_FINAL_TIMEOUT_SEC>"
+  hidden_probe_schedule_public: [1, 40, 100]
+  hidden_probe_schedule_final: [1, 40, 200]
+  reference_oracle: "PyTorch_GPU_W16A16_FP32GO_full"
+  accuracy_thresholds:
+    loss: "<TBD_T04_LOSS_ABS_TOL> / <TBD_T04_LOSS_REL_TOL>"
+    grad_norm: "<TBD_T04_GRAD_NORM_ABS_TOL> / <TBD_T04_GRAD_NORM_REL_TOL>"
+  baseline_tps_per_gpu: "<TBD_T04_BASELINE_TPS>"
+  downstream_benchmarks: []

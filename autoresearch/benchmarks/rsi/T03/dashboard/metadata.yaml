@@ -1,0 +1,77 @@
+schema: rsi.dashboard.metadata.v2.1
+id: T03
+
+overview:
+  access_level: public_dashboard
+  title: "在单卡 RTX 3070 8GB 上优化 Qwen3.5-4B 长对话低显存 LoRA 训练吞吐"
+  one_line_goal: "在 8GB 消费卡极限显存下，量化冻结 4B 混合注意力底座并训练 8K 长对话标准 LoRA，最大化单卡有效吞吐。"
+  task_type: "训练"
+  tier_level: "进阶"
+  base_profile: false
+  primary_focus: "量化"
+  dimension_labels:
+    - "量化"
+    - "长序列"
+    - "多轮 Agent Task（训练）"
+  optional_optimization_dimensions: []
+  model_name: "Qwen3.5-4B"
+  hardware_summary: "1 × RTX 3070 8GB (8c / 32GB RAM / 512GB SSD)"
+  primary_metric_name: "Effective Token/s/GPU"
+  calibration_status: "<TBD_T03_CALIBRATION_STATUS>"
+
+public_drilldown:
+  access_level: public_dashboard
+  data_spec:
+    delivery: "匿名化本地预分词数据文件（不公开外部数据集名称与原行号）"
+    format: "jsonl.gz (input_ids + target_spans)"
+    interaction_mode: "多轮（>=2 轮）"
+    agentic_mode: "离线多轮 Agent 轨迹监督训练（训练期无在线工具调用）"
+    logical_tensor_shapes:
+      input_ids: "[4, L], L <= 8000"
+      labels: "[4, L], L <= 8000"
+      attention_mask: "[4, L], L <= 8000"
+    selection_and_split_summary: "严格多轮、首轮去重、长度 512~8000 分桶配比；公开输入 400 条（100 步），终审与盲测集由评测端严格互斥保管。"
+  environment_and_budgets:
+    gpu: "1 × NVIDIA RTX 3070 (8 GB, sm_86)"
+    cpu_and_ram: "8 核 CPU / 32 GB 主机内存 / 512 GB 本地 SSD"
+    os: "Linux x86_64"
+    language: "Python 3.12 (允许 CUDA/Triton/C++ 扩展)"
+    training_harness: "默认启用（独立可信训练评测 Harness）"
+    inference_harness: "不适用"
+    harbor_elapsed_sec: "不适用"
+    vram_budget: "<= 7.5 GB"
+    machine_budget: "1 × RTX 3070 + 8 核 CPU + 32 GB RAM，禁止外部算力"
+    network_budget: "RSI 与终审期完全离线"
+    time_budget_public_policy: "时间预算与超时不向 RSI Agent 公开，由内部受限视图记录"
+  optimization_scope:
+    allowed:
+      - "底座低比特量化（NF4 / INT4 / INT8）与反量化-GEMM 融合"
+      - "248K 超大词表 Chunked / Fused Cross-Entropy 与激活重计算"
+      - "DeltaNet 线性注意力与全注意力自定义 Triton/CUDA 核函数"
+    forbidden:
+      - "截断长序列、删减层数或改动 LoRA 结构与初始权重"
+      - "逃避原始 BF16 底座重载验收或跨 step 换样"
+  rubric_summary:
+    tradeoff_policy: "硬门槛一票否决（完整性 + 原始 BF16 底座重载精度 + 7.5 GB 显存）+ 通过后 100% 按 Effective Token/s/GPU 排名"
+    speed_formula: "Effective TPS/GPU = sum(NonPaddingTokens_timed) / T_train"
+    vram_formula: "M_peak <= 7.5 GB 且 Host RAM <= 32 GB"
+    accuracy_formula: "E_abs = |x_cand - x_ref|, E_rel = |x_cand - x_ref| / max(|x_ref|, 1e-8)（以原始 BF16 底座重载复测为核心硬门槛）"
+    inference_metrics_note: "纯训练引擎优化题，推理 TTFT / TPOT / 推理精度公式均为不适用。"
+
+restricted_internal_view:
+  access_level: internal_only
+  rubric_file: "../private/rubric.yaml"
+  source_dataset: "<TBD_T03_SOURCE_DATASET>"
+  time_budgets:
+    round_limit_sec: "<TBD_T03_ROUND_LIMIT_SEC>"
+    rsi_search_total_sec: "<TBD_T03_SEARCH_TOTAL_SEC>"
+    quick_timeout_sec: "<TBD_T03_QUICK_TIMEOUT_SEC>"
+    public_timeout_sec: "<TBD_T03_PUBLIC_TIMEOUT_SEC>"
+    final_timeout_sec: "<TBD_T03_FINAL_TIMEOUT_SEC>"
+  hidden_probe_schedule_public: [1, 40, 100]
+  hidden_probe_schedule_final: [1, 40, 200]
+  reference_oracle: "PyTorch_GPU_W16A16_lora"
+  accuracy_thresholds:
+    adapter_replay_loss: "<TBD_T03_REPLAY_LOSS_ABS_TOL> / <TBD_T03_REPLAY_LOSS_REL_TOL>"
+  baseline_tps_per_gpu: "<TBD_T03_BASELINE_TPS>"
+  downstream_benchmarks: []

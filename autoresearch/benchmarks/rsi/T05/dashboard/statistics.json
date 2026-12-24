@@ -1,0 +1,22 @@
+{
+  "schema": "rsi.dashboard.statistics.v2.1",
+  "id": "T05",
+  "public_stats": {
+    "access_level": "public_dashboard",
+    "status": "<TBD_T05_DATA_MATERIALIZATION_PENDING>",
+    "stages": {
+      "quick": {"steps": 2, "samples": 8, "tokens": "<TBD_T05_QUICK_TOKENS>"},
+      "round": {"steps": 24, "samples": 96, "timed_steps": 20, "timed_tokens": "<TBD_T05_ROUND_TIMED_TOKENS>"},
+      "public": {"steps": 100, "samples": 400, "timed_steps": 96, "timed_tokens": "<TBD_T05_PUBLIC_TIMED_TOKENS>"}
+    }
+  },
+  "restricted_hidden_stats": {
+    "access_level": "internal_only",
+    "status": "<TBD_T05_HIDDEN_DATA_PENDING>",
+    "stages": {
+      "public_probe": {"samples": 32, "tokens": "<TBD_T05_PUBLIC_PROBE_TOKENS>"},
+      "hidden_train": {"steps": 200, "samples": 800, "timed_tokens": "<TBD_T05_HIDDEN_TIMED_TOKENS>"},
+      "hidden_probe": {"samples": 32, "tokens": "<TBD_T05_HIDDEN_PROBE_TOKENS>"}
+    }
+  }
+}
