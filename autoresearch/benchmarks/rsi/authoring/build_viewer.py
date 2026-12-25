@@ -235,10 +235,10 @@ def collect_bundle(rsi_root: Path) -> dict[str, Any]:
         hw_dev = str(acc["device"])
         hw_family = (
             "RTX 5090" if "5090" in hw_dev else
-            "Apple M4" if "M4" in hw_dev else
-            "RTX 3070" if "3070" in hw_dev else
             "A100 80GB" if "A100" in hw_dev else
-            "Ascend 910C" if "910C" in hw_dev else hw_dev
+            "RTX 3070" if "3070" in hw_dev else
+            "Ascend 910C" if "910C" in hw_dev else
+            "Apple M4" if "Apple M4" in hw_dev else hw_dev
         )
         max_seq = int(pub_obj["data"]["max_seq_len"])
         seq_label = f"≤ {max_seq:,}"
