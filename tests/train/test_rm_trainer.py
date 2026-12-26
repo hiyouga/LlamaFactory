@@ -28,16 +28,24 @@ from transformers import (
 )
 from trl import AutoModelForCausalLMWithValueHead
 
-from llamafactory.hparams import FinetuningArguments
+from llamafactory.hparams import FinetuningArguments, ModelArguments
+from llamafactory.model.model_utils.checkpointing import prepare_model_for_training
 from llamafactory.model.model_utils.valuehead import RewardModelWithValueHead
 from llamafactory.train.rm.trainer import PairwiseTrainer
 
 
 @pytest.mark.parametrize(
     ("model_type", "with_lora", "expect_hidden_states"),
-    [("llama", False, False), ("llama", True, False), ("qwen3", False, False), ("gpt2", False, True)],
+    [
+        ("llama", False, False),
+        ("llama", True, False),
+        ("qwen3", False, False),
+        ("qwen3", True, False),
+        ("gpt2", False, True),
+    ],
 )
-def test_pairwise_reward_values_and_gradients(tmp_path, model_type, with_lora, expect_hidden_states):
+@pytest.mark.parametrize("use_reentrant_gc", [None, False, True])
+def test_pairwise_reward_values_and_gradients(tmp_path, model_type, with_lora, expect_hidden_states, use_reentrant_gc):
     torch.manual_seed(42)
     cfg = dict(vocab_size=32, hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=4)
     if model_type == "llama":
@@ -50,6 +58,11 @@ def test_pairwise_reward_values_and_gradients(tmp_path, model_type, with_lora, e
         )
 
     reference_base = deepcopy(base_model)
+    if use_reentrant_gc is not None:
+        model_args = ModelArguments(model_name_or_path="local-test", use_reentrant_gc=use_reentrant_gc)
+        prepare_model_for_training(base_model, model_args)
+        prepare_model_for_training(reference_base, model_args)
+
     if with_lora:
         lora_config = LoraConfig(
             task_type=TaskType.CAUSAL_LM,
