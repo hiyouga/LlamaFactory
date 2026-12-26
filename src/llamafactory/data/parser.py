@@ -62,6 +62,8 @@ class DatasetAttr:
     observation_tag: str | None = "observation"
     function_tag: str | None = "function_call"
     system_tag: str | None = "system"
+    # sharegpt options
+    parallel_tool_response_separator: str | None = None
 
     def __repr__(self) -> str:
         return self.dataset_name
@@ -76,6 +78,7 @@ class DatasetAttr:
         self.set_attr("split", attr, default="train")
         self.set_attr("folder", attr)
         self.set_attr("num_samples", attr)
+        self.set_attr("parallel_tool_response_separator", attr)
 
         if "columns" in attr:
             column_names = ["prompt", "query", "response", "history", "messages", "system", "tools"]
