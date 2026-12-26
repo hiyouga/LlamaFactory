@@ -1,0 +1,43 @@
+# Native Qwen4 full SFT on 16 Ascend devices.
+# Set ASCEND_RT_VISIBLE_DEVICES to the devices for this run.
+# accelerate launch --config_file examples/accelerate/fsdp2_config_qwen4_native.yaml \
+#     src/train.py examples/ascend/qwen4_35b_a3b_full_sft_fsdp2.yaml
+
+### model
+model_name_or_path: Qwen/Qwen4-35B-A3B
+trust_remote_code: true
+use_v1_kernels: true
+flash_attn: disabled
+
+### method
+stage: sft
+do_train: true
+finetuning_type: full
+pure_bf16: true
+freeze_vision_tower: false
+freeze_multi_modal_projector: false
+
+### dataset
+dataset: alpaca_en_demo
+template: qwen4
+cutoff_len: 2048
+max_samples: 1000
+preprocessing_num_workers: 1
+
+### output
+output_dir: saves/Qwen4-35B-A3B/full/sft
+logging_steps: 1
+save_strategy: steps
+save_steps: 500
+max_steps: 500
+report_to: none
+
+### train
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 1
+optim: adamw_torch_fused
+learning_rate: 1.0e-5
+lr_scheduler_type: cosine
+warmup_ratio: 0.1
+bf16: false
+ddp_timeout: 1800
