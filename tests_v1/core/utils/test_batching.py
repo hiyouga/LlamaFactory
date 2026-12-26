@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pytest
+
 from llamafactory.v1.config import DataArguments, ModelArguments, TrainingArguments
 from llamafactory.v1.core.data_engine import DataEngine
 from llamafactory.v1.core.model_engine import ModelEngine
@@ -389,6 +391,22 @@ def _text_sample(n: int, base: int = 100):
     s = _make_model_input(n, start=base)
     s["position_ids"] = list(range(1, n + 1))
     return s
+
+
+@pytest.mark.parametrize("image_index", [0, 1])
+def test_collate_mixed_text_and_image_preserves_mm_token_type_ids(image_index: int):
+    from llamafactory.v1.core.utils.batching import _collate_micro_batch
+
+    image = {**_text_sample(6), **_image_fragment(n_pad=4)}
+    samples = [_text_sample(8)]
+    samples.insert(image_index, image)
+
+    batch = _collate_micro_batch(samples, cutoff_len=8)
+
+    assert batch["mm_token_type_ids"].shape == batch["input_ids"].shape
+    assert batch["mm_token_type_ids"][image_index].tolist() == [0, 1, 1, 1, 1, 0, 0, 0]
+    assert batch["mm_token_type_ids"][1 - image_index].tolist() == [0] * 8
+    assert batch["image_grid_thw"].tolist() == [[1, 2, 8]]
 
 
 def test_inject_appends_zero_loss_dummy_into_collated_text_batch():
