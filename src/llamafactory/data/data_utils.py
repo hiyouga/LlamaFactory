@@ -62,7 +62,7 @@ def merge_dataset(
         return concatenate_datasets(all_datasets)
 
     elif data_args.mix_strategy.startswith("interleave"):
-        if not data_args.streaming:
+        if not data_args.streaming and not data_args.resample_per_epoch:
             logger.warning_rank0_once("We recommend using `mix_strategy=concat` in non-streaming mode.")
 
         strategy_map: str = {
@@ -103,7 +103,8 @@ def split_dataset(
     train_dict, eval_dict = {}, {}
 
     if dataset is not None:
-        if data_args.streaming:
+        if data_args.streaming or data_args.resample_per_epoch:
+            # Trainer calls set_epoch on the shuffled iterable, reseeding both the source draw and the buffer.
             dataset = dataset.shuffle(buffer_size=data_args.buffer_size, seed=seed)
 
         if data_args.val_size > 1e-6:

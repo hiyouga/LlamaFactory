@@ -73,6 +73,16 @@ class DataArguments:
         default=None,
         metadata={"help": "Probabilities to sample data from datasets. Use commas to separate multiple datasets."},
     )
+    resample_per_epoch: bool = field(
+        default=False,
+        kw_only=True,
+        metadata={
+            "help": (
+                "Redraw training sources each epoch using interleave_probs and the training seed. "
+                "Uses an iterable dataset with lazy preprocessing and requires a positive max_steps."
+            )
+        },
+    )
     overwrite_cache: bool = field(
         default=False,
         metadata={"help": "Overwrite the cached training and evaluation sets."},
@@ -170,6 +180,14 @@ class DataArguments:
 
         if self.eval_dataset is not None and self.val_size > 1e-6:
             raise ValueError("Cannot specify `val_size` if `eval_dataset` is not None.")
+
+        if self.resample_per_epoch:
+            if self.dataset is None or len(set(self.dataset)) < 2 or self.interleave_probs is None:
+                raise ValueError("`resample_per_epoch` requires multiple datasets and `interleave_probs`.")
+            if self.val_size > 1e-6:
+                raise ValueError("Use a separate `eval_dataset` instead of `val_size` with `resample_per_epoch`.")
+            if self.tokenized_path is not None:
+                raise ValueError("`tokenized_path` is incompatible with `resample_per_epoch`.")
 
         if self.interleave_probs is not None:
             if self.mix_strategy == "concat":

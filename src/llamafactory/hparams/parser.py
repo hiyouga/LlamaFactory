@@ -509,6 +509,12 @@ def get_train_args(args: dict[str, Any] | list[str] | None = None) -> _TRAIN_CLS
     if training_args.deepspeed and training_args.parallel_mode != ParallelMode.DISTRIBUTED:
         raise ValueError("Please use `FORCE_TORCHRUN=1` to launch DeepSpeed training.")
 
+    if data_args.resample_per_epoch:
+        if training_args.max_steps <= 0:
+            raise ValueError("Please specify a positive `max_steps` with `resample_per_epoch`.")
+        if finetuning_args.use_mca or finetuning_args.use_megatron_bridge:
+            raise ValueError("`resample_per_epoch` requires the Transformers trainer.")
+
     if training_args.max_steps == -1 and data_args.streaming:
         raise ValueError("Please specify `max_steps` in streaming mode.")
 

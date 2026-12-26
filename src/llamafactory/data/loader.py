@@ -48,6 +48,11 @@ if TYPE_CHECKING:
 logger = logging.get_logger(__name__)
 
 
+def _to_iterable_dataset(dataset: "Dataset", num_workers: int) -> "IterableDataset":
+    # With zero workers the main process still needs one shard.
+    return dataset.to_iterable_dataset(num_shards=max(1, min(num_workers, len(dataset))))
+
+
 def _load_single_dataset(
     dataset_attr: "DatasetAttr",
     model_args: "ModelArguments",
@@ -140,7 +145,7 @@ def _load_single_dataset(
             streaming=data_args.streaming and dataset_attr.load_from != "file",
         )
         if data_args.streaming and dataset_attr.load_from == "file":
-            dataset = dataset.to_iterable_dataset(num_shards=training_args.dataloader_num_workers)
+            dataset = _to_iterable_dataset(dataset, training_args.dataloader_num_workers)
 
     if dataset_attr.num_samples is not None and not data_args.streaming:
         target_num = dataset_attr.num_samples
@@ -168,6 +173,8 @@ def _get_merged_dataset(
     training_args: "Seq2SeqTrainingArguments",
     stage: Literal["pt", "sft", "rm", "ppo", "kto"],
     return_dict: bool = False,
+    *,
+    is_train: bool = False,
 ) -> Union["Dataset", "IterableDataset", dict[str, "Dataset"]] | None:
     r"""Return the merged datasets in the standard format."""
     if dataset_names is None:
@@ -178,7 +185,12 @@ def _get_merged_dataset(
         if (stage == "rm" and dataset_attr.ranking is False) or (stage != "rm" and dataset_attr.ranking is True):
             raise ValueError("The dataset is not applicable in the current training stage.")
 
-        datasets[dataset_name] = _load_single_dataset(dataset_attr, model_args, data_args, training_args)
+        dataset = _load_single_dataset(dataset_attr, model_args, data_args, training_args)
+        if is_train and data_args.resample_per_epoch and isinstance(dataset, Dataset):
+            # A map-style interleave freezes the source choices before the first epoch.
+            dataset = _to_iterable_dataset(dataset, training_args.dataloader_num_workers)
+
+        datasets[dataset_name] = dataset
 
     if return_dict:
         return datasets
@@ -245,7 +257,7 @@ def _get_preprocessed_dataset(
     )
     column_names = list(next(iter(dataset)).keys())
     kwargs = {}
-    if not data_args.streaming:
+    if isinstance(dataset, Dataset):
         kwargs = dict(
             num_proc=data_args.preprocessing_num_workers,
             load_from_cache_file=(not data_args.overwrite_cache) or (training_args.local_process_index != 0),
@@ -300,7 +312,7 @@ def get_dataset(
 
     # Load and preprocess dataset
     with training_args.main_process_first(desc="load dataset", local=(not data_args.data_shared_file_system)):
-        dataset = _get_merged_dataset(data_args.dataset, model_args, data_args, training_args, stage)
+        dataset = _get_merged_dataset(data_args.dataset, model_args, data_args, training_args, stage, is_train=True)
         eval_dataset = _get_merged_dataset(
             data_args.eval_dataset,
             model_args,
