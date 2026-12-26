@@ -36,7 +36,7 @@ from ..extras.misc import use_modelscope, use_openmind
 
 logger = logging.get_logger(__name__)
 
-DEFAULT_CACHE_DIR = "llamaboard_cache"
+DEFAULT_CACHE_DIR = os.getenv("LLAMABOARD_CACHE_DIR", "").strip() or "llamaboard_cache"
 DEFAULT_CONFIG_DIR = "llamaboard_config"
 DEFAULT_DATA_DIR = "data"
 DEFAULT_SAVE_DIR = "saves"
