@@ -106,15 +106,7 @@ class DPOTrainer(BaseTrainer):
         self.ld_alpha = args.ld_alpha
         self.dpo_label_smoothing = args.dpo_label_smoothing
 
-        # ref_model must be created AFTER super().__init__() because FSDP2 with
-        # init_on_meta materialises the model during _shard_model().  We defer
-        # creation to _init_ref_model() below.
-        self.ref_model = None
-
         super().__init__(args, model, renderer, train_dataset, callbacks)
-
-        if self.pref_loss == "sigmoid":
-            self._init_ref_model()
 
     def _shard_model(self) -> None:
         if self.args.dist_config is None:
@@ -143,7 +135,7 @@ class DPOTrainer(BaseTrainer):
         unwrapped = self._unwrapped_model
         return hasattr(unwrapped, "disable_adapter")
 
-    def _init_ref_model(self) -> None:
+    def _init_auxiliary_models(self) -> None:
         """Create a frozen copy of the initial model to serve as reference.
 
         For LoRA / PEFT models the base weights are already frozen, so we
@@ -151,11 +143,14 @@ class DPOTrainer(BaseTrainer):
         For full fine-tuning a deep copy is required because the policy model's
         base weights change during training.
 
-        Must be called AFTER super().__init__() so that FSDP2 / DDP sharding
-        has materialised the model onto real devices.
+        FSDP2 may materialize the initial weights during sharding. Snapshot
+        them before the checkpoint loader overwrites the policy weights.
         """
+        self.ref_model = None
+        if self.pref_loss != "sigmoid":
+            return
+
         if self._use_lora_ref:
-            self.ref_model = None
             logger.info_rank0("LoRA detected — reference log-probs will reuse the base model via disable_adapter().")
             return
 
