@@ -112,6 +112,10 @@ def _align_grid_media(
     keep_patches = sum(patches_per_item[:n_complete])
     sample[pixel_key] = sample[pixel_key][:keep_patches]
     sample[grid_key] = grid[:n_complete]
+    if grid_key == "video_grid_thw":
+        for key in ("second_per_grid_ts", "video_second_per_grid"):
+            if key in sample:
+                sample[key] = sample[key][:n_complete]
 
     # Zero out orphaned placeholder tokens that fall inside the kept window; tokens
     # beyond max_length are removed by truncation anyway (positions are sorted).
@@ -240,6 +244,8 @@ def _align_multimodal_on_truncation(sample: ModelInput, max_length: int) -> Mode
     if "video_grid_thw" in sample and len(sample["video_grid_thw"]) == 0:
         del sample["pixel_values_videos"]
         del sample["video_grid_thw"]
+        sample.pop("second_per_grid_ts", None)
+        sample.pop("video_second_per_grid", None)
     if "input_features" in sample and sample["input_features"].shape[0] == 0:
         del sample["input_features"]
         del sample["feature_attention_mask"]

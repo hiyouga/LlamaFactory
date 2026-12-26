@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pytest
+
 from llamafactory.v1.config import DataArguments, ModelArguments, TrainingArguments
 from llamafactory.v1.core.data_engine import DataEngine
 from llamafactory.v1.core.model_engine import ModelEngine
@@ -501,6 +503,29 @@ def test_inject_audio_dummy_into_text_batch():
     # zero loss contribution from the dummy
     assert collated["labels"][0, seqlen:].tolist() == [IGNORE_INDEX] * fl
     assert torch.all(collated["loss_weights"][:, seqlen:] == 0.0)
+
+
+@pytest.mark.parametrize("timing_key", ["second_per_grid_ts", "video_second_per_grid"])
+def test_video_truncation_keeps_timing_aligned_with_grids(timing_key):
+    import torch
+
+    from llamafactory.v1.core.utils.collation import pad_and_truncate
+
+    sample = _text_sample(7)
+    sample["mm_token_type_ids"] = [0, 2, 2, 0, 2, 2, 0]
+    sample["video_grid_thw"] = torch.tensor([[1, 2, 4], [1, 2, 4]])
+    sample["pixel_values_videos"] = torch.zeros((16, 3))
+    sample[timing_key] = torch.tensor([0.5, 1.0])
+
+    # Cutting through the second video should keep only the first video's timing.
+    partial = pad_and_truncate([sample], max_seqlen=5)[0]
+    assert len(partial["video_grid_thw"]) == 1
+    assert partial[timing_key].tolist() == [0.5]
+
+    # Cutting through the first video leaves no video fields.
+    empty = pad_and_truncate([sample], max_seqlen=2)[0]
+    assert "video_grid_thw" not in empty
+    assert timing_key not in empty
 
 
 def test_audio_truncation_drops_orphaned_item_and_zeros_tokens():
