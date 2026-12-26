@@ -574,3 +574,52 @@ def test_drop_unsupervised_samples():
     kept = BatchGenerator._drop_unsupervised(gen, samples)
     assert kept == [samples[0], samples[2], samples[3]]
     assert gen._warned_truncation is True
+
+
+def test_dynamic_batching_reshuffles_on_restart(monkeypatch):
+    """Dynamic batching should advance the sampler epoch on each restarted pass."""
+    import torch
+
+    import llamafactory.v1.core.utils.batching as batching_mod
+    from llamafactory.v1.config import BatchingStrategy
+
+    num_samples = 8
+
+    class DummyDataset(torch.utils.data.Dataset):
+        def __len__(self):
+            return num_samples
+
+        def __getitem__(self, i):
+            return {
+                "input_ids": [i] * 4,
+                "attention_mask": [1] * 4,
+                "labels": [i] * 4,
+                "loss_weights": [1.0] * 4,
+                "position_ids": list(range(4)),
+            }
+
+    class DummyRenderer:
+        processor = None
+
+        def process_samples(self, samples):
+            return samples
+
+    monkeypatch.setattr(batching_mod, "is_tokenizer", lambda p: True)
+    gen = BatchGenerator(
+        DummyDataset(),
+        DummyRenderer(),
+        micro_batch_size=2,
+        global_batch_size=2,
+        cutoff_len=4,
+        pin_memory=False,
+        batching_strategy=BatchingStrategy.DYNAMIC_BATCHING,
+    )
+    gen.set_epoch(0)
+
+    it = iter(gen)
+    pass1 = [int(next(it)[0]["input_ids"][j, 0]) for _ in range(num_samples // 2) for j in range(2)]
+    pass2 = [int(next(it)[0]["input_ids"][j, 0]) for _ in range(num_samples // 2) for j in range(2)]
+
+    assert sorted(pass1) == list(range(num_samples))
+    assert pass1 != pass2
+    assert gen.state_dict()["epoch"] >= 1
