@@ -62,3 +62,52 @@ def test_sharegpt_converter():
         "_videos": None,
         "_audios": None,
     }
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize(
+    "call_ids, response_ids, expected",
+    [
+        (("b", "a"), ("a", "b"), ("second", "first")),
+        (("b", "a"), ("b", "a"), ("first", "second")),
+        ((None, None), (None, None), ("first", "second")),
+        (("b", ""), ("", "b"), ("first", "second")),
+        (("b", "a"), ("a", None), ("first", "second")),
+        (("b", "a"), ("a", "other"), ("first", "second")),
+        (("b", "a"), ("a", "a"), ("first", "second")),
+        (("a", "a"), ("b", "a"), ("first", "second")),
+    ],
+)
+def test_openai_parallel_tool_responses(call_ids, response_ids, expected):
+    dataset_attr = DatasetAttr(
+        "hf_hub",
+        "test",
+        formatting="openai",
+        messages="messages",
+        role_tag="role",
+        content_tag="content",
+        user_tag="user",
+        assistant_tag="assistant",
+        observation_tag="tool",
+    )
+    converter = get_dataset_converter("openai", dataset_attr, DataArguments())
+    calls = [
+        {"id": call_id, "type": "function", "function": {"name": "lookup", "arguments": args}}
+        for call_id, args in zip(call_ids, ('{"city":"Paris"}', '{"city":"Rome"}'))
+    ]
+    messages = [
+        {"role": "user", "content": "Compare temperatures."},
+        {"role": "assistant", "content": "", "tool_calls": calls},
+        {"role": "tool", "tool_call_id": response_ids[0], "content": "first"},
+        {"role": "tool", "tool_call_id": response_ids[1], "content": "second"},
+        {"role": "assistant", "content": "", "tool_calls": list(reversed(calls))},
+        {"role": "tool", "tool_call_id": "a", "content": "third"},
+        {"role": "tool", "tool_call_id": "b", "content": "fourth"},
+        {"role": "assistant", "content": "Done."},
+    ]
+    prompt = converter({"messages": messages})["_prompt"]
+    assert prompt[2] == {
+        "role": Role.OBSERVATION.value,
+        "content": "\n</tool_response>\n<tool_response>\n".join(expected),
+    }
+    assert prompt[4] == {"role": Role.OBSERVATION.value, "content": "third\n</tool_response>\n<tool_response>\nfourth"}
