@@ -15,7 +15,11 @@
 import os
 
 import pytest
+from tokenizers import Tokenizer
+from tokenizers.models import WordLevel
+from transformers import AutoModelForCausalLM, LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast, set_seed
 
+from llamafactory.train.test_utils import compare_model, load_train_model
 from llamafactory.train.tuner import export_model, run_exp
 
 
@@ -71,3 +75,48 @@ def test_export():
     export_dir = os.path.join("output", "llama3_export")
     export_model({"export_dir": export_dir, **INFER_ARGS})
     assert os.path.exists(export_dir)
+
+
+@pytest.mark.runs_on(["cpu", "mps"])
+@pytest.mark.parametrize("seed", [42, 123])
+def test_export_pissa(tmp_path, seed: int):
+    base_dir = tmp_path / "base"
+    adapter_dir = tmp_path / "adapter"
+    export_dir = tmp_path / "merged"
+    config = LlamaConfig(
+        vocab_size=32, hidden_size=32, intermediate_size=64, num_attention_heads=4, num_hidden_layers=1
+    )
+    LlamaForCausalLM(config).save_pretrained(base_dir)
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=Tokenizer(WordLevel({str(i): i for i in range(32)}, unk_token="0")),
+        pad_token="0",
+        bos_token="1",
+        eos_token="2",
+    )
+    tokenizer.save_pretrained(base_dir)
+
+    args = {"model_name_or_path": str(base_dir), "finetuning_type": "lora", "template": "empty"}
+    model = load_train_model(
+        **args,
+        do_train=True,
+        dataset="alpaca_en_demo",
+        output_dir=str(adapter_dir),
+        report_to="none",
+        low_cpu_mem_usage=False,
+        lora_target="q_proj",
+        lora_rank=2,
+        pissa_init=True,
+        pissa_iter=2,
+        seed=seed,
+    )
+    model.save_pretrained(adapter_dir)
+    expected = model.merge_and_unload()
+
+    # Simulate a separate export process with a different initial RNG state.
+    set_seed(7)
+    args.update(adapter_name_or_path=str(adapter_dir), export_dir=str(export_dir), infer_dtype="float32")
+    if seed != 42:
+        args["export_seed"] = seed
+
+    export_model(args)
+    compare_model(expected, AutoModelForCausalLM.from_pretrained(export_dir))
