@@ -21,6 +21,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Optional
 
+from ..chat.base_engine import StreamState
 from ..data import Role as DataRole
 from ..extras import logging
 from ..extras.constants import AUDIO_PLACEHOLDER, IMAGE_PLACEHOLDER, VIDEO_PLACEHOLDER
@@ -258,6 +259,7 @@ async def create_stream_chat_completion_response(
     yield _create_stream_chat_completion_chunk(
         completion_id=completion_id, model=request.model, delta=ChatCompletionMessage(role=Role.ASSISTANT, content="")
     )
+    stream_state = StreamState()
     async for new_token in chat_model.astream_chat(
         input_messages,
         system,
@@ -271,6 +273,7 @@ async def create_stream_chat_completion_response(
         max_new_tokens=request.max_tokens,
         repetition_penalty=request.presence_penalty,
         stop=request.stop,
+        stream_state=stream_state,
     ):
         if len(new_token) != 0:
             yield _create_stream_chat_completion_chunk(
@@ -278,7 +281,10 @@ async def create_stream_chat_completion_response(
             )
 
     yield _create_stream_chat_completion_chunk(
-        completion_id=completion_id, model=request.model, delta=ChatCompletionMessage(), finish_reason=Finish.STOP
+        completion_id=completion_id,
+        model=request.model,
+        delta=ChatCompletionMessage(),
+        finish_reason=Finish(stream_state.finish_reason),
     )
     yield "[DONE]"
 

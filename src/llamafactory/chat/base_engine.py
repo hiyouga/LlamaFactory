@@ -13,7 +13,7 @@
 # limitations under the License.
 
 from abc import ABC, abstractmethod
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Optional, Union
 
@@ -34,6 +34,26 @@ class Response:
     response_length: int
     prompt_length: int
     finish_reason: Literal["stop", "length"]
+
+
+@dataclass
+class StreamState:
+    """Optional request-local metadata for a text stream."""
+
+    finish_reason: Literal["stop", "length"] = "stop"
+
+    def mark_length_limit(self, last_token_id: int | None, *stop_token_sources: int | Collection[int] | None) -> None:
+        # Some engines check the length limit before checking the last token.
+        self.finish_reason = "length"
+        if last_token_id is None:
+            return
+
+        for token_ids in stop_token_sources:
+            if isinstance(token_ids, int):
+                token_ids = (token_ids,)
+            if token_ids is not None and last_token_id in token_ids:
+                self.finish_reason = "stop"
+                return
 
 
 class BaseEngine(ABC):
@@ -85,7 +105,7 @@ class BaseEngine(ABC):
         audios: Optional[list["AudioInput"]] = None,
         **input_kwargs,
     ) -> AsyncGenerator[str, None]:
-        r"""Get the response token-by-token of the chat model."""
+        r"""Yield text deltas and optionally record the finish reason in `stream_state`."""
         ...
 
     @abstractmethod
