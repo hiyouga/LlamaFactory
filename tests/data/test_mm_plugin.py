@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 import torch
 from PIL import Image
+from scipy.io import wavfile
 
 from llamafactory.data.mm_plugin import get_mm_plugin
 from llamafactory.extras.packages import is_pyav_available, is_transformers_version_greater_than
@@ -242,6 +243,22 @@ def test_gemma4_plugin():
     check_inputs["expected_mm_inputs"] = mm_inputs
     check_inputs["expected_no_mm_inputs"] = {"mm_token_type_ids": expected_mm_type_ids}
     _check_plugin(**check_inputs)
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.skipif(not is_transformers_version_greater_than("5.6.0"), reason="Requires transformers>=5.6.0")
+def test_gemma4_audio_path(tmp_path):
+    processor = _load_tokenizer_module("google/gemma-4-E2B-it")["processor"]
+    if not hasattr(processor, "_compute_audio_num_tokens"):
+        pytest.skip("This Gemma4 processor does not support audio token counting.")
+
+    plugin = get_mm_plugin(name="gemma4", audio_token="<|audio|>")
+    path = tmp_path / "audio.wav"
+    wavfile.write(path, 8000, np.zeros(8000, dtype=np.int16))
+    messages = [{"role": "user", "content": "<audio>"}]
+    for audio in (str(path), np.zeros(16000, dtype=np.float32)):
+        result = plugin.process_messages(messages, [], [], [audio], processor)
+        assert result[0]["content"].count(processor.audio_token) == 25
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
