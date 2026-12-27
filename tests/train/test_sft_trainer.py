@@ -17,7 +17,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from transformers import DataCollatorWithPadding
+import torch
+from peft import LoraConfig, get_peft_model
+from transformers import DataCollatorWithPadding, LlamaConfig, LlamaForCausalLM
 
 from llamafactory.data import get_dataset, get_template_and_fix_tokenizer
 from llamafactory.hparams import get_train_args
@@ -87,3 +89,52 @@ def test_shuffle(disable_shuffling: bool):
         assert data_collator.verbose_list[0]["input_ids"] == dataset_module["train_dataset"][0]["input_ids"]
     else:
         assert data_collator.verbose_list[0]["input_ids"] != dataset_module["train_dataset"][0]["input_ids"]
+
+
+@pytest.mark.parametrize("reference", ["full", "explicit_lora", "implicit_lora", "base_only"])
+def test_asft_loss_and_prediction(tmp_path, reference):
+    _, _, training_args, finetuning_args, _ = get_train_args(
+        {
+            "model_name_or_path": TINY_LLAMA3,
+            "output_dir": str(tmp_path),
+            "finetuning_type": "full" if reference == "full" else "lora",
+            "use_asft_loss": True,
+            "use_cpu": True,
+            "report_to": "none",
+        }
+    )
+    config = LlamaConfig(
+        vocab_size=16, hidden_size=8, intermediate_size=16, num_hidden_layers=1, num_attention_heads=2
+    )
+    model = LlamaForCausalLM(config)
+    ref_model = LlamaForCausalLM(config)
+    ref_model.load_state_dict(model.state_dict())
+    if reference in ("explicit_lora", "implicit_lora"):
+        model = get_peft_model(model, LoraConfig(r=2, target_modules=["v_proj"], init_lora_weights=False))
+
+    trainer = CustomSeq2SeqTrainer(
+        model=model.eval(),
+        ref_model=None if reference in ("implicit_lora", "base_only") else ref_model,
+        args=training_args,
+        finetuning_args=finetuning_args,
+        tokenizer=None,
+        processor=None,
+    )
+    inputs = {
+        "input_ids": torch.tensor([[1, 3, 4, 2]]),
+        "attention_mask": torch.ones(1, 4, dtype=torch.long),
+        "labels": torch.tensor([[-100, -100, 4, 2]]),
+    }
+    with torch.no_grad():
+        policy_outputs = model(**inputs)
+        ref_logits = ref_model.eval()(**inputs).logits
+        if reference in ("explicit_lora", "implicit_lora"):
+            assert not torch.allclose(policy_outputs.logits, ref_logits)
+
+        expected_loss = trainer.compute_loss_func(policy_outputs, inputs["labels"], ref_logits)
+        for _ in range(2):
+            torch.testing.assert_close(trainer.compute_loss(model, inputs), expected_loss)
+            loss, logits, labels = trainer.prediction_step(model, inputs, prediction_loss_only=False)
+            torch.testing.assert_close(loss, expected_loss)
+            torch.testing.assert_close(logits, policy_outputs.logits)
+            torch.testing.assert_close(labels, inputs["labels"])
