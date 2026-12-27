@@ -61,6 +61,36 @@ def test_function_formatter():
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize("text", ["<tool_call>example</tool_call>", "<think>example</think>"])
+@pytest.mark.parametrize("prefix, wrapped", [("", False), ("<think>plan</think>", False), ("[plan]", True)])
+def test_function_formatter_preserves_tags_in_arguments(text: str, prefix: str, wrapped: bool):
+    formatter = FunctionFormatter(slots=["{{content}}"], tool_format="default")
+    call = {"name": "write", "arguments": {"text": text}}
+    payload = json.dumps(call)
+    if wrapped:
+        payload = f"<tool_call>{payload}</tool_call>"
+
+    assert formatter.apply(
+        content=prefix + payload,
+        thought_words=("<think>", "</think>"),
+        tool_call_words=("<tool_call>", "</tool_call>"),
+    ) == [f"{prefix}Action: write\nAction Input: {json.dumps(call['arguments'])}"]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_parallel_function_formatter_preserves_tags_in_arguments():
+    formatter = FunctionFormatter(slots=["{{content}}"], tool_format="default")
+    call = {"name": "write", "arguments": {"text": "<tool_call>example</tool_call>"}}
+    assert formatter.apply(
+        content=json.dumps([FUNCTION, call]),
+        tool_call_words=("<tool_call>", "</tool_call>"),
+    ) == [
+        'Action: tool_name\nAction Input: {"foo": "bar", "size": 10}\n'
+        'Action: write\nAction Input: {"text": "<tool_call>example</tool_call>"}'
+    ]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
 def test_multi_function_formatter():
     formatter = FunctionFormatter(slots=["{{content}}", "</s>"], tool_format="default")
     tool_calls = json.dumps([FUNCTION] * 2)
