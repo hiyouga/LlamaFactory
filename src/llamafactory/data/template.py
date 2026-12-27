@@ -1131,19 +1131,19 @@ def parse_template(tokenizer: "PreTrainedTokenizer") -> "Template":
 
 
 def get_template_and_fix_tokenizer(tokenizer: "PreTrainedTokenizer", data_args: "DataArguments") -> "Template":
-    r"""Get chat template and fixes the tokenizer."""
+    r"""Get an independent chat template and fix the tokenizer in place."""
     if data_args.template is None:
         if isinstance(tokenizer.chat_template, str):
             logger.warning_rank0("`template` was not specified, try parsing the chat template from the tokenizer.")
             template = parse_template(tokenizer)
         else:
             logger.warning_rank0("`template` was not specified, use `empty` template.")
-            template = TEMPLATES["empty"]  # placeholder
+            template = deepcopy(TEMPLATES["empty"])
     else:
         if data_args.template not in TEMPLATES:
             raise ValueError(f"Template {data_args.template} does not exist.")
 
-        template = TEMPLATES[data_args.template]
+        template = deepcopy(TEMPLATES[data_args.template])
 
     if data_args.train_on_prompt and template.efficient_eos:
         raise ValueError("Current template does not support `train_on_prompt`.")
