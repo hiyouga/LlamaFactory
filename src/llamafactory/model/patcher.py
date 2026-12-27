@@ -327,6 +327,12 @@ def patch_tokenizer(tokenizer: "PreTrainedTokenizer", model_args: "ModelArgument
     if model_args.model_max_length is not None and tokenizer.model_max_length < model_args.model_max_length:
         tokenizer.model_max_length = model_args.model_max_length  # enlarge the tokenizer max length
 
+    requested_tokens = (model_args.add_tokens or []) + (model_args.add_special_tokens or [])
+    if requested_tokens:
+        # Registering an existing token as special can increase the added count without assigning a new ID.
+        vocab = tokenizer.get_vocab()
+        tokenizer._llamafactory_new_tokens = [token for token in requested_tokens if token not in vocab]
+
     if model_args.add_tokens is not None:
         num_added_tokens = tokenizer.add_tokens(new_tokens=model_args.add_tokens, special_tokens=False)
         logger.info_rank0("Add tokens {} to tokenizer's vocabulary.".format(",".join(model_args.add_tokens)))
@@ -461,15 +467,16 @@ def patch_model(
         prepare_valuehead_model(model)
 
     if model_args.resize_vocab:
-        # Pass the explicit list of newly added tokens so their exact embedding rows can be
-        # located and initialized, even when they land in a model's pre-existing padding zone.
-        new_tokens = (model_args.add_tokens or []) + (model_args.add_special_tokens or [])
+        new_tokens = getattr(tokenizer, "_llamafactory_new_tokens", [])
+        descriptions = getattr(model_args, "_special_token_descriptions", None)
+        if descriptions:
+            descriptions = {token: descriptions[token] for token in new_tokens if token in descriptions}
 
         resize_embedding_layer(
             model,
             tokenizer,
             new_tokens=new_tokens or None,
-            new_special_tokens_config=getattr(model_args, "_special_token_descriptions", None),
+            new_special_tokens_config=descriptions,
             init_special_tokens=model_args.init_special_tokens,
         )
 
