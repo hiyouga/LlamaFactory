@@ -228,6 +228,14 @@ def test_mistral_tool_extractor():
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize("tool_format", ["llama3", "mistral"])
+@pytest.mark.parametrize("content", ["42", '"yes"', "null", "[1, 2]"])
+def test_json_tool_extractor_plain_json(tool_format: str, content: str):
+    formatter = ToolFormatter(tool_format=tool_format)
+    assert formatter.extract(content) == content
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
 def test_mistral_multi_tool_extractor():
     formatter = ToolFormatter(tool_format="mistral")
     result = (
