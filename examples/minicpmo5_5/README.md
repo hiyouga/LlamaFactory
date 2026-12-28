@@ -16,9 +16,9 @@ Fine-tune [MiniCPM-o 5.5](https://huggingface.co/openbmb/MiniCPM-o-5_5) with LLa
 
 ## 1. Install dependencies / 安装依赖
 
-Start at the repository root and use the same Bash session throughout. Set `MODEL_DIR` to the absolute path of the downloaded model. [o55_toolkit 0.2.0](https://pypi.org/project/o55-toolkit/0.2.0/) processes media, builds training labels and supplies the dependency list for this example.
+Start at the repository root and use the same Bash session throughout. Set `MODEL_DIR` to the absolute path of the downloaded model. `o55_toolkit 0.2.1` processes media, builds training labels and supplies the dependency list for this example.
 
-从仓库根目录开始，在同一个 Bash 终端依次执行命令。把 `MODEL_DIR` 改为本地模型目录的绝对路径。下面安装的 [o55_toolkit 0.2.0](https://pypi.org/project/o55-toolkit/0.2.0/) 负责处理媒体文件、生成训练标签，并提供本例的依赖清单。
+从仓库根目录开始，在同一个 Bash 终端依次执行命令。把 `MODEL_DIR` 改为本地模型目录的绝对路径。下面安装的 `o55_toolkit 0.2.1` 负责处理媒体文件、生成训练标签，并提供本例的依赖清单。
 
 ```bash
 REPO="$PWD"
@@ -26,11 +26,15 @@ MODEL_DIR="/absolute/path/to/MiniCPM-o-5_5"
 mkdir -p work
 RUN=$(mktemp -d "$REPO/work/minicpmo55.XXXXXXXX")
 echo "Run directory: $RUN"
-python -m pip install 'o55_toolkit==0.2.0'
+python -m pip install -r requirements/minicpmo5_5.txt
 python -c 'import sys, o55_toolkit as o; o.export_framework("lf", sys.argv[1])' "$RUN/requirements"
 python -m pip install -r "$RUN/requirements/lf.txt" -e .
 python -m pip check
 ```
+
+This recipe selects Transformers 5.26.0. For loss evaluation during training, set `per_device_eval_batch_size: 1`. Use step 4 for generation. Cached conversations still use the current `cutoff_len` when media are expanded.
+
+本例使用 Transformers 5.26.0。训练时如需评估损失，请设置 `per_device_eval_batch_size: 1`。生成回答请参考第 4 步。即使加载缓存，展开媒体时仍按本次设置的 `cutoff_len` 检查长度。
 
 ## 2. Prepare the model and data / 准备模型和数据
 
@@ -93,9 +97,9 @@ The command prints the first result for `base` and `adapter_0` and saves all ans
 
 ## Use your own data / 换成自己的数据
 
-Start again at step 1 from the repository root to create a fresh run directory. In step 2, replace `$RUN/demo/mixed.jsonl` before validation. Write one conversation per line, alternating `user` and `assistant` turns and ending with an answer. This example uses the sound in a video.
+Start again at step 1 from the repository root to create a fresh run directory. In step 2, replace `$RUN/demo/mixed.jsonl` before validation. Write one conversation per line. An optional initial `system` message can precede alternating `user` and `assistant` turns. End with an answer. This example uses the sound in a video.
 
-回到仓库根目录，从第 1 步开始创建新的运行目录。第 2 步进入 `$RUN/demo` 后，先替换 `mixed.jsonl`，再运行校验命令。每行写一段对话，`user` 和 `assistant` 交替出现，以助手回答结束。下面的样本要求模型听视频中的声音，判断音调高低。
+回到仓库根目录，从第 1 步开始创建新的运行目录。第 2 步进入 `$RUN/demo` 后，先替换 `mixed.jsonl`，再运行校验命令。每行写一段对话，可在开头放一条 `system` 消息，随后 `user` 和 `assistant` 交替出现，以助手回答结束。下面的样本要求模型听视频中的声音，判断音调高低。
 
 ```json
 {"messages":[{"role":"user","content":"<video_audio>Is the tone high or low?"},{"role":"assistant","content":"low"}],"images":[],"audios":[],"videos":["media/clip-0.mp4"]}
@@ -117,6 +121,10 @@ Start again at step 1 from the repository root to create a fresh run directory. 
 - 第 4 步改用实际保存的检查点，并把 `evaluation.jsonl` 换成带参考答案的独立对话。
 
 ## Optional offline duplex training / 离线双工训练（可选）
+
+Omit `default_system` for duplex records because their labels are already aligned. For ordinary conversations, a system message in the row takes precedence over `default_system`.
+
+双工记录的标签已经对齐，请勿设置 `default_system`。普通对话优先使用样本中的系统消息，缺省时才使用 `default_system`。
 
 After step 2, you can train the model to decide when to listen or speak. Run the following from `$RUN/demo` to export 12 labeled conversations and train a separate adapter in `duplex-out/`. Tool results provide context only. Training does not call tools or synthesize speech.
 

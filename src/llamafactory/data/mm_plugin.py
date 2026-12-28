@@ -1557,6 +1557,30 @@ class LlavaNextVideoPlugin(BasePlugin):
 
 
 @dataclass
+class MiniCPMO55Plugin(BasePlugin):
+    def encode_example(
+        self, row: dict[str, Any], processor: "ProcessorMixin", cutoff_len: int, default_system: str | None
+    ) -> dict[str, Any]:
+        r"""Expand ordinary media or load an already aligned duplex record."""
+        if row.get("_agent_item"):
+            from o55_toolkit.agent import encode_agent
+
+            return encode_agent(row["_agent_item"], cutoff_len)
+
+        from o55_toolkit.data import encode_chat, make_row
+
+        example = make_row(
+            row["_prompt"] + row["_response"],
+            row["_images"],
+            row["_videos"],
+            row["_audios"],
+            row["_system"] or default_system,
+            row["_tools"],
+        )
+        return encode_chat(processor, example, max_length=cutoff_len)
+
+
+@dataclass
 class MiniCPMVPlugin(BasePlugin):
     @override
     def _get_mm_inputs(
@@ -3448,32 +3472,6 @@ class YoutuVLPlugin(BasePlugin):
             message["content"] = content
 
         return messages
-
-
-@dataclass
-class MiniCPMO55Plugin(BasePlugin):
-    def collate_sft(self, features, processor):
-        """Decode lazily so Arrow only stores messages and paths."""
-        if len(features) != 1:
-            raise ValueError("MiniCPM-o 5.5 requires per-device batch size 1.")
-
-        from o55_toolkit.batch import single
-        from o55_toolkit.data import encode_chat, make_row
-
-        row = features[0]
-        if row.get("_agent_item"):
-            from o55_toolkit.agent import encode_agent
-
-            return single([encode_agent(row["_agent_item"], row["cutoff_len"])])
-        example = make_row(
-            row["_prompt"] + row["_response"],
-            row["_images"],
-            row["_videos"],
-            row["_audios"],
-            row["_system"],
-            row["_tools"],
-        )
-        return single([encode_chat(processor, example, max_length=row["cutoff_len"])])
 
 
 PLUGINS = {

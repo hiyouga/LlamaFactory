@@ -23,7 +23,7 @@ from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from transformers import AutoConfig, AutoModelForImageTextToText, PreTrainedTokenizerFast
 
-from llamafactory.data import get_template_and_fix_tokenizer
+from llamafactory.data import TEMPLATES, MiniCPMO55DataCollator, get_template_and_fix_tokenizer
 from llamafactory.data.collator import MultiModalDataCollatorForSeq2Seq, prepare_4d_attention_mask
 from llamafactory.extras.constants import IGNORE_INDEX
 from llamafactory.extras.packages import is_transformers_version_greater_than
@@ -406,3 +406,55 @@ def test_4d_attention_mask():
 
 if __name__ == "__main__":
     test_multimodal_collator()
+
+
+def test_minicpmo55_rejects_multiple_examples():
+    collator = MiniCPMO55DataCollator(TEMPLATES["minicpmo5_5"].mm_plugin, object(), 128)
+    with pytest.raises(ValueError, match="batch size 1"):
+        collator([{}, {}])
+
+
+@pytest.mark.parametrize("system", ["", "Sample system"])
+def test_minicpmo55_sparse_ordinary(monkeypatch, system):
+    data = pytest.importorskip("o55_toolkit.data")
+    monkeypatch.setenv("O55_SPARSE_LOGITS", "1")
+    processor = object()
+
+    def encode_chat(actual_processor, example, *, max_length):
+        assert actual_processor is processor
+        assert example["messages"][0] == {"role": "system", "content": system or "Default system"}
+        assert max_length == 128
+        return {"data": {}, "attention_mask": None, "labels": torch.tensor([[-100, -100, 7, 8]]), "use_cache": False}
+
+    monkeypatch.setattr(data, "encode_chat", encode_chat)
+    row = {
+        "_prompt": [{"role": "user", "content": "hi"}],
+        "_response": [{"role": "assistant", "content": "hello"}],
+        "_images": None,
+        "_videos": None,
+        "_audios": None,
+        "_system": system,
+        "_tools": "",
+        "cutoff_len": 8192,  # legacy cache
+    }
+    collator = MiniCPMO55DataCollator(TEMPLATES["minicpmo5_5"].mm_plugin, processor, 128, "Default system")
+    result = collator([row])
+    assert result["logits_to_keep"].tolist() == [1, 2, 3]
+    assert result["labels"].tolist() == [[-100, 7, 8]]
+
+
+def test_minicpmo55_duplex_cache_uses_current_cutoff(tmp_path, monkeypatch):
+    sdk = pytest.importorskip("o55_toolkit")
+    monkeypatch.delenv("O55_SPARSE_LOGITS", raising=False)
+    sdk.export_cases(tmp_path / "demo", case_ids=["demo_audio"])
+    item = tmp_path / "demo" / "demo_audio.pt"
+    record = torch.load(item, weights_only=True, map_location="cpu")
+    row = {"_agent_item": str(item), "cutoff_len": 8192}
+    collator = MiniCPMO55DataCollator(TEMPLATES["minicpmo5_5"].mm_plugin, object(), 8192)
+    batch = collator([row])
+    assert torch.equal(batch["data"]["input_ids"][0], record["input_ids"])
+    assert torch.equal(batch["labels"][0, 1:], record["target"][:-1])
+    assert batch["labels"][0, 0].item() == IGNORE_INDEX
+    collator.cutoff_len = record["input_ids"].numel() - 1
+    with pytest.raises(ValueError, match="expanded length"):
+        collator([row])

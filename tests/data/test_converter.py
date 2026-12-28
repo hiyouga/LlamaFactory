@@ -12,11 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from pathlib import Path
+
 import pytest
 
 from llamafactory.data import Role
 from llamafactory.data.converter import get_dataset_converter
-from llamafactory.data.parser import DatasetAttr
+from llamafactory.data.parser import DatasetAttr, get_dataset_list
 from llamafactory.hparams import DataArguments
 
 
@@ -87,3 +89,18 @@ def test_o55_agent_default_column(tmp_path):
     assert convert({"agent_item": "file.pt"})["_agent_item"] == str(tmp_path / "file.pt")
     with pytest.raises(ValueError, match="agent_item"):
         convert({"agent_item": ""})
+
+
+def test_minicpmo55_system_tag():
+    example_dir = Path(__file__).resolve().parents[2] / "examples" / "minicpmo5_5"
+    (attr,) = get_dataset_list(["mixed"], str(example_dir))
+    convert = get_dataset_converter("sharegpt", attr, DataArguments(dataset_dir=str(example_dir)))
+    messages = [
+        {"role": "system", "content": "Use one word."},
+        {"role": "user", "content": "Hello"},
+        {"role": "assistant", "content": "Hi"},
+    ]
+    row = convert({"messages": messages, "images": [], "videos": [], "audios": []})
+    assert row["_system"] == "Use one word."
+    assert row["_prompt"] == messages[1:2]
+    assert row["_response"] == messages[2:]
