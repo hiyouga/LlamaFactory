@@ -250,6 +250,98 @@ class TestRSIBenchmarkV2(unittest.TestCase):
         self.assertEqual(v_bad["score"], 0.0)
         self.assertTrue(any("checkpoint_replay_grad_norm" in r for r in v_bad["failure_reasons"]))
 
+    def test_self_check_reports_public_quick_ref_loss_and_grad_norm_diff(self):
+        import json
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_dir = root / "release"
+            export_open_source_harbor(rsi_root=RSI_ROOT, output_dir=out_dir, task_ids=("T01",))
+            tdir = out_dir / "tasks" / "T01_minicpm5_full_sft"
+            data_dir = tdir / "environment" / "data"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            pub = load_yaml_or_json(tdir / "task.yaml")
+            lr1 = scheduled_lr(pub, 100, 1)
+            (data_dir / "public.jsonl").write_text(
+                json.dumps({"step": 1, "tokens": 48952, "supervised": 20310, "samples": []}) + "\n",
+                encoding="utf-8",
+            )
+            (data_dir / "public_quick_ref.json").write_text(
+                json.dumps(
+                    {
+                        "task_id": "T01",
+                        "steps": [
+                            {
+                                "step": 1,
+                                "tokens": 48952,
+                                "supervised": 20310,
+                                "lr": lr1,
+                                "loss": 0.233089,
+                                "grad_norm": 5.878753,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            run_out = root / "cand_out"
+            run_out.mkdir()
+            (run_out / "steps.jsonl").write_text(
+                json.dumps(
+                    {
+                        "step": 1,
+                        "tokens": 48952,
+                        "supervised": 20310,
+                        "lr": lr1,
+                        "loss": 0.233589,
+                        "grad_norm": 5.928753,
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (run_out / "run.json").write_text(
+                json.dumps(
+                    {
+                        "timed_seconds": None,
+                        "peak_vram_bytes": [14 * (1024**3), 14 * (1024**3)],
+                        "peak_rss_bytes": 60 * (1024**3),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            import os
+
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(ROOT) + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(out_dir / "scripts" / "self_check.py"),
+                    "--task-dir",
+                    str(tdir),
+                    "--stage",
+                    "quick",
+                    "--model",
+                    str(root),
+                    "--output",
+                    str(run_out),
+                    "--skip-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+                env=env,
+            )
+            rep = json.loads(proc.stdout)
+            self.assertTrue(rep["self_check_passed"])
+            qref = rep["public_quick_ref_diff"]
+            self.assertIsNotNone(qref)
+            self.assertEqual(qref["steps_compared"], [1])
+            self.assertAlmostEqual(qref["max_loss_abs_diff"], 0.0005, places=6)
+            self.assertAlmostEqual(qref["max_grad_norm_abs_diff"], 0.05, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

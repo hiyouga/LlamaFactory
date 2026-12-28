@@ -276,7 +276,13 @@ except ImportError:
 def load_yaml(path: Path) -> dict[str, Any]:
     if yaml is not None:
         return yaml.safe_load(path.read_text(encoding="utf-8"))
-    raise RuntimeError("PyYAML is required for self_check.py (`pip install pyyaml`)")
+    # Lightweight fallback when PyYAML is absent (e.g. minimal Python environment)
+    try:
+        from autoresearch.harness.task_spec import load_yaml_or_json
+
+        return load_yaml_or_json(path)
+    except ImportError as exc:
+        raise RuntimeError("PyYAML is required for self_check.py (`pip install pyyaml`)") from exc
 
 
 def scheduled_lr(peak_lr: float, horizon: int, step: int) -> float:
@@ -295,6 +301,7 @@ def main() -> None:
     p.add_argument("--model", type=Path, required=True, help="Local base model directory")
     p.add_argument("--train-data", type=Path, default=None, help="Override public.tokens.jsonl.gz path")
     p.add_argument("--manifest", type=Path, default=None, help="Override public.jsonl manifest path")
+    p.add_argument("--quick-ref", type=Path, default=None, help="Override public_quick_ref.json path")
     p.add_argument("--workspace", type=Path, default=None, help="Candidate workspace containing train.py")
     p.add_argument("--output", type=Path, default=Path("runs/self_check"))
     p.add_argument("--python", default=sys.executable)
@@ -345,17 +352,58 @@ def main() -> None:
         errors.append(f"expected {exp_steps} steps in steps.jsonl, got {len(step_log)}")
 
     peak_lr = float(task_yaml["training"]["optimizer"]["peak_lr"])
+    per_tenant_sched = bool(task_yaml.get("training", {}).get("scheduler", {}).get("per_tenant_independent_schedule", False))
     for i, (b, row) in enumerate(zip(plan[:exp_steps], step_log), 1):
         for k in ("step", "tokens", "supervised"):
             if row.get(k) != b[k]:
                 errors.append(f"step {i}: {k} mismatch (expected {b[k]}, got {row.get(k)})")
-        exp_lr = scheduled_lr(peak_lr, horizon, i)
-        if not math.isclose(float(row.get("lr", -1)), exp_lr, rel_tol=1e-6, abs_tol=1e-14):
-            errors.append(f"step {i}: lr mismatch (expected {exp_lr:.8g}, got {row.get('lr')})")
+        if not per_tenant_sched:
+            exp_lr = scheduled_lr(peak_lr, horizon, i)
+            if not math.isclose(float(row.get("lr", -1)), exp_lr, rel_tol=1e-6, abs_tol=1e-14):
+                errors.append(f"step {i}: lr mismatch (expected {exp_lr:.8g}, got {row.get('lr')})")
         for k in ("loss", "grad_norm"):
             v = row.get(k)
             if not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
                 errors.append(f"step {i}: invalid {k}={v}")
+
+    # Optional sanity alignment against frozen first-5-step public reference (never leaks hidden final)
+    quick_ref_path = args.quick_ref or (args.task_dir / "environment" / "data" / "public_quick_ref.json")
+    quick_ref_report: dict[str, Any] | None = None
+    if quick_ref_path.exists():
+        ref_payload = json.loads(quick_ref_path.read_text(encoding="utf-8"))
+        ref_by_step = {int(r["step"]): r for r in ref_payload.get("steps", [])}
+        per_step_diffs: list[dict[str, Any]] = []
+        for row in step_log:
+            s = int(row.get("step", -1))
+            if s not in ref_by_step:
+                continue
+            ref = ref_by_step[s]
+            la = abs(float(row["loss"]) - float(ref["loss"]))
+            lr_d = la / max(abs(float(ref["loss"])), 1e-8)
+            ga = abs(float(row["grad_norm"]) - float(ref["grad_norm"]))
+            gr_d = ga / max(abs(float(ref["grad_norm"])), 1e-8)
+            per_step_diffs.append(
+                {
+                    "step": s,
+                    "loss_cand": round(float(row["loss"]), 6),
+                    "loss_ref": round(float(ref["loss"]), 6),
+                    "loss_abs_diff": round(la, 6),
+                    "loss_rel_diff": round(lr_d, 6),
+                    "grad_norm_cand": round(float(row["grad_norm"]), 6),
+                    "grad_norm_ref": round(float(ref["grad_norm"]), 6),
+                    "grad_norm_abs_diff": round(ga, 6),
+                    "grad_norm_rel_diff": round(gr_d, 6),
+                }
+            )
+        if per_step_diffs:
+            quick_ref_report = {
+                "steps_compared": [d["step"] for d in per_step_diffs],
+                "max_loss_abs_diff": max(d["loss_abs_diff"] for d in per_step_diffs),
+                "max_loss_rel_diff": max(d["loss_rel_diff"] for d in per_step_diffs),
+                "max_grad_norm_abs_diff": max(d["grad_norm_abs_diff"] for d in per_step_diffs),
+                "max_grad_norm_rel_diff": max(d["grad_norm_rel_diff"] for d in per_step_diffs),
+                "per_step": per_step_diffs,
+            }
 
     if args.stage == "public":
         ckpt_final = args.output / "checkpoints" / "final"
@@ -384,6 +432,7 @@ def main() -> None:
         "local_effective_tps_per_device": tps,
         "peak_vram_gb": [round(x / (1024**3), 2) for x in (run_meta.get("peak_vram_bytes") or [])],
         "peak_rss_gb": round(run_meta["peak_rss_bytes"] / (1024**3), 2) if run_meta.get("peak_rss_bytes") else None,
+        "public_quick_ref_diff": quick_ref_report,
         "errors": errors,
     }
     print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -601,6 +650,14 @@ def export_open_source_harbor(
                 "public_100step_train_tokens",
             ),
         ]
+        if pub_data_src and (pub_data_src / "public_quick_ref.json").exists():
+            pub_files.append(
+                _build_manifest_entry(
+                    pub_data_src / "public_quick_ref.json",
+                    "public_quick_ref.json",
+                    "public_prefix_steps_1_to_5_reference",
+                )
+            )
         if tid in ("T02", "T06"):
             pub_files.append(
                 _build_manifest_entry(
