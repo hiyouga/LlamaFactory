@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 from typing import TYPE_CHECKING
 
 from transformers.trainer_utils import SchedulerType
@@ -21,6 +22,7 @@ from ...extras.misc import get_device_count
 from ...extras.packages import is_gradio_available
 from ..common import DEFAULT_DATA_DIR
 from ..control import change_stage, list_checkpoints, list_config_paths, list_datasets, list_output_dirs
+from ..locales import ALERTS
 from .data import create_preview_box
 
 
@@ -392,6 +394,7 @@ def create_train_tab(engine: "Engine") -> dict[str, "Component"]:
         arg_load_btn = gr.Button()
         start_btn = gr.Button(variant="primary")
         stop_btn = gr.Button(variant="stop")
+        abort_confirmed = gr.Checkbox(visible=False)
 
     with gr.Row():
         with gr.Column(scale=3):
@@ -437,12 +440,19 @@ def create_train_tab(engine: "Engine") -> dict[str, "Component"]:
     )
     output_elems = [output_box, progress_bar, loss_viewer, swanlab_link]
 
+    lang = engine.manager.get_elem_by_id("top.lang")
     cmd_preview_btn.click(engine.runner.preview_train, input_elems, output_elems, concurrency_limit=None)
     start_btn.click(engine.runner.run_train, input_elems, output_elems)
-    stop_btn.click(engine.runner.set_abort)
+    stop_btn.click(
+        lambda _, confirmed: engine.runner.set_abort() if confirmed is True else None,
+        inputs=[lang, abort_confirmed],
+        js=f"""(lang) => {{
+            const prompts = {json.dumps(ALERTS["confirm_abort"], ensure_ascii=False)};
+            return [lang, window.confirm(prompts[lang] ?? prompts.en)];
+        }}""",
+    )
     resume_btn.change(engine.runner.monitor, outputs=output_elems, concurrency_limit=None)
 
-    lang = engine.manager.get_elem_by_id("top.lang")
     model_name: gr.Dropdown = engine.manager.get_elem_by_id("top.model_name")
     finetuning_type: gr.Dropdown = engine.manager.get_elem_by_id("top.finetuning_type")
 
