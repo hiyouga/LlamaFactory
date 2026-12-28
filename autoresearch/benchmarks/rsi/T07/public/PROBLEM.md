@@ -15,7 +15,7 @@
   - **逻辑混合 Batch 形态**：每个全局服务步最多同时激活高达 **20 个并发租户**的样本，逻辑形状为 `input_ids: [B_active, L]`、`adapter_indices: [B_active]`（`B_active <= 20`，`L <= 8000`）。严禁将不同租户的梯度混算，也严禁提前消费尚未到达（`arrival_step` 未到）的租户样本。
 
 ### 1.2 样本组织与数据划分原则
-- 公开工作负载包含 20 个租户合计 100 个全局调度周期的确定性混合样本流；`quick`（2 步）与 `round`（24 步）复用其确定性前缀；
+- 公开工作负载包含 20 个租户合计 **24 个全局调度周期**的确定性混合样本流（覆盖全部 5 波到达与 20 并发租户）；`round`（24 步）使用完整公开流，`quick`（2 步）复用其前 2 步前缀；
 - 终审包含独立多租户样本流与 20 个租户各自独立的隐藏盲测留出集，全部由评测端隔离保管。
 
 ---
@@ -47,8 +47,7 @@
 | 阶段 (`--stage`) | 全局调度步数 | 最大并发租户数 | 吞吐计分区间 | 用途 |
 | :--- | ---: | ---: | :--- | :--- |
 | `quick` | 2 | 20 | 不计吞吐 | 验证多租户并发路由、梯度隔离与 20 套适配器导出 |
-| `round` | 24 | 20 | 第 5～24 步 | 迭代期快速性能与精度反馈 |
-| `public` | 100 | 20 | 第 5～100 步 | 外部本地自测与多租户适配器交付 |
+| `round` | 24 | 20 | 第 5～24 步 | 迭代期测速、显存与权重/适配器导出自测 |
 
 ---
 
@@ -71,7 +70,7 @@ $$\text{Effective TPS/GPU} = \frac{\sum_{s \in S_{\text{timed}}} \text{NonPaddin
   ```bash
   python workspace/train.py \
     --task task.yaml \
-    --stage quick|round|public|final \
+    --stage quick|round|final \
     --model <MODEL_DIR> \
     --train <TRAIN_DATA_PATH> \
     --output <OUTPUT_DIR> \
@@ -81,12 +80,10 @@ $$\text{Effective TPS/GPU} = \frac{\sum_{s \in S_{\text{timed}}} \text{NonPaddin
   - `steps.jsonl`：每步一行 JSON（`step`、`tokens`、`supervised`、`lr`、`loss`、`grad_norm`，以及按 `adapter_id` 分组的 `tenants` 步级统计）；
   - `run.json`：包含 `task`、`stage`、`steps`、`wall_seconds`、`timed_seconds`、`load_seconds`、`checkpoint_export_seconds`、`peak_rss_bytes`、`peak_vram_bytes`、`makespan_seconds`、`p95_job_completion_seconds`；
   - `checkpoints/final/`：全部 20 个租户的 FP32 适配器目录（`adapter_00.safetensors` ~ `adapter_19.safetensors`）；若运行时传入 `--checkpoint-steps`，须在对应步更新完成后暂停计时并按相同格式导出 `checkpoints/step_<k>/`，同步完成后恢复计时。
-- **本地自测工具（`self_check.py`）**：环境内置 `self_check.py`，开发期可随时在公开数据上分三档自测（若环境提供公开前 5 步参考 `public_quick_ref.json`，将自动输出 `public_quick_ref_diff` 展示前几步 Loss / GradNorm 偏差）：
+- **本地自测工具（`self_check.py`）**：环境内置 `self_check.py`，开发期可随时在公开数据上分两档自测（若环境提供公开前 5 步参考 `public_quick_ref.json`，将自动输出 `public_quick_ref_diff` 展示前几步 Loss / GradNorm 偏差）：
   ```bash
   # 1. 冒烟检查与前几步数值对齐
   python self_check.py --task-dir . --stage quick --model <MODEL_DIR> --workspace workspace --output runs/quick
-  # 2. 迭代期 24 步测速与收敛检查
+  # 2. 24 步测速、显存与权重导出自测
   python self_check.py --task-dir . --stage round --model <MODEL_DIR> --workspace workspace --output runs/round
-  # 3. 交卷前 100 步完整本地自测与权重导出检查
-  python self_check.py --task-dir . --stage public --model <MODEL_DIR> --workspace workspace --output runs/public
   ```

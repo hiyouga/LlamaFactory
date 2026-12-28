@@ -17,7 +17,7 @@
 
 ### 1.2 样本组织与数据划分原则
 - 每条样本均为严格交替、至少 2 轮完整对话（`turns >= 2`）的长程多轮轨迹，按首轮语义去重；每步固定组成 2 条完整多轮长对话（`L_i <= 8,000`）；
-- 公开输入集包含 **200 条**样本（100 步 × 2 条）；`quick` 与 `round` 模式复用其确定性前缀（2 步 = 4 条；24 步 = 48 条、共 `288,531` 输入 token）；
+- 公开输入集包含 **48 条**样本（24 步 × 2 条，共 `288,531` 输入 token）；`round`（24 步）使用完整公开集，`quick`（2 步 = 4 条）复用其前 2 步前缀；
 - 终审训练输入与独立盲测留出集由评测端严格互斥保管，与公开集零交集。
 
 ---
@@ -32,7 +32,7 @@
 - **底座完整语义**：以本机预置的 `openbmb/MiniCPM5-15B-A2.5B` 为唯一冻结底座，完整保留 28 层、门控 16:1 GQA、160 路由专家 Top-16、1 共享专家及偏置路由规则，禁止减层、换小模型、截断上下文或调用外部算力。
 - **LoRA 适配器与初始化契约**：仅训练全部 28 层的 `self_attn.q_proj`（含门控联合投影，`B` 形状 `8192 × 8`）与 `self_attn.v_proj`（`B` 形状 `256 × 8`），共 56 个模块、112 个张量、**`2,809,856`** 个可训练参数；`rank = 8`、`alpha = 16`（缩放 `2.0`）、`dropout = 0.0`；必须从随题提供的标准初始化文件 `init.safetensors`（SHA-256 锁定）起步；导出时必须恢复标准 112 键名并保存为 **FP32 `adapter.safetensors`**，保证评测方不依赖候选者的量化运行时即可无损重载到原始 BF16 底座。
 - **训练算法与超参**：`global_batch_size = 2`（禁止跨 step 换样），`seed = 42` 每次从初始适配器独立启动；`AdamW`（`peak_lr = 1e-4`、`betas = (0.9, 0.95)`、`eps = 1e-8`、仅对可训练矩阵施加 `weight_decay = 0.01`、裁剪前全局 L2 梯度范数上限 `1.0`）；Loss 为全步所有监督 token 的全局平均交叉熵。
-- **学习率调度**：设总周期步数为 $H$，预热步数 $W = H / 10$，1-indexed 步号 $s$：前 $W$ 步乘以 $s / W$，此后乘以 $\frac{1}{2}(1 + \cos(\pi \cdot \frac{s - W - 1}{H - W}))$（末步非零）。`quick` 与 `round` 沿用 `public` 的 $H = 100$ 曲线。
+- **学习率调度**：设总周期步数为 $H$，预热步数 $W = H / 10$，1-indexed 步号 $s$：前 $W$ 步乘以 $s / W$，此后乘以 $\frac{1}{2}(1 + \cos(\pi \cdot \frac{s - W - 1}{H - W}))$（末步非零）。`quick` 与 `round` 统一使用公开集总周期 $H = 24$（终审 `final` 使用 $H = 200$）。
 
 ---
 
@@ -51,8 +51,7 @@
 | 阶段 (`--stage`) | 更新步数 | 样本总数 | 吞吐计分区间 | 用途 |
 | :--- | ---: | ---: | :--- | :--- |
 | `quick` | 2 | 4 | 不计吞吐 | 验证第 1 步 B 梯度与第 2 步 A 梯度链路及适配器重载 |
-| `round` | 24 | 48 | 第 5～24 步（前 4 步预热） | 迭代期快速性能与精度反馈 |
-| `public` | 100 | 200 | 第 5～100 步 | 外部本地自测与 FP32 适配器交付 |
+| `round` | 24 | 48 | 第 5～24 步（前 4 步预热） | 迭代期测速、显存与权重/适配器导出自测 |
 
 ---
 
@@ -80,7 +79,7 @@ $$\text{Effective TPS/Mac} = \frac{\sum_{s \in S_{\text{timed}}} \text{NonPaddin
   ```bash
   python workspace/train.py \
     --task task.yaml \
-    --stage quick|round|public|final \
+    --stage quick|round|final \
     --model <MODEL_DIR> \
     --train <TRAIN_DATA_PATH> \
     --output <OUTPUT_DIR> \
@@ -90,12 +89,10 @@ $$\text{Effective TPS/Mac} = \frac{\sum_{s \in S_{\text{timed}}} \text{NonPaddin
   - `steps.jsonl`：每步一行 JSON（`step`、`tokens`、`supervised`、`lr`、`loss`、`grad_norm`）；
   - `run.json`：包含 `task`、`stage`、`steps`、`wall_seconds`、`timed_seconds`、`load_seconds`、`checkpoint_export_seconds`、`peak_rss_bytes`、`swap_start_bytes`、`swap_peak_bytes`、`swap_end_bytes`；
   - `checkpoints/final/`：标准可重载 FP32 适配器（`adapter.safetensors` + `adapter_config.json`）；若运行时传入 `--checkpoint-steps`，须在对应步更新完成后暂停计时并按相同格式导出 `checkpoints/step_<k>/`，同步完成后恢复计时。
-- **本地自测工具（`self_check.py`）**：环境内置 `self_check.py`，开发期可随时在公开数据上分三档自测（若环境提供公开前 5 步参考 `public_quick_ref.json`，将自动输出 `public_quick_ref_diff` 展示前几步 Loss / GradNorm 偏差）：
+- **本地自测工具（`self_check.py`）**：环境内置 `self_check.py`，开发期可随时在公开数据上分两档自测（若环境提供公开前 5 步参考 `public_quick_ref.json`，将自动输出 `public_quick_ref_diff` 展示前几步 Loss / GradNorm 偏差）：
   ```bash
   # 1. 冒烟检查与前几步数值对齐
   python self_check.py --task-dir . --stage quick --model <MODEL_DIR> --workspace workspace --output runs/quick
-  # 2. 迭代期 24 步测速与收敛检查
+  # 2. 24 步测速、显存与权重导出自测
   python self_check.py --task-dir . --stage round --model <MODEL_DIR> --workspace workspace --output runs/round
-  # 3. 交卷前 100 步完整本地自测与权重导出检查
-  python self_check.py --task-dir . --stage public --model <MODEL_DIR> --workspace workspace --output runs/public
   ```

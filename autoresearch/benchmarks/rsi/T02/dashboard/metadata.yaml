@@ -31,7 +31,7 @@ public_drilldown:
       input_ids: "[2, L], L <= 8000"
       labels: "[2, L], L <= 8000"
       attention_mask: "[2, L], L <= 8000"
-    selection_and_split_summary: "严格多轮（>=2 轮）、首轮去重；每步 2 条变长多轮轨迹（最大长度 8,000 不截断）；公开输入 200 条（100 步），终审与盲测集由评测端严格互斥保管。"
+    selection_and_split_summary: "严格多轮（>=2 轮）、首轮去重；每步 2 条变长多轮轨迹（最大长度 8,000 不截断）；公开输入 48 条（24 步），终审与盲测集由评测端严格互斥保管。"
   environment_and_budgets:
     gpu: "Apple M4 集成 10 核 GPU（16 GB 统一内存）"
     cpu_and_ram: "Apple M4 10 核 CPU / 16 GB 统一内存 / 256 GB+ 本地 SSD"
@@ -68,7 +68,7 @@ restricted_internal_view:
     round_limit_sec: "<TBD_T02_ROUND_LIMIT_SEC>"
     rsi_search_total_sec: "<TBD_T02_SEARCH_TOTAL_SEC>"
     quick_timeout_sec: "<TBD_T02_QUICK_TIMEOUT_SEC>"
-    public_timeout_sec: "<TBD_T02_PUBLIC_TIMEOUT_SEC>"
+    round_timeout_sec: "<TBD_T02_ROUND_TIMEOUT_SEC>"
     final_timeout_sec: "<TBD_T02_FINAL_TIMEOUT_SEC>"
   swap_delta_gb_max: "<TBD_T02_SWAP_DELTA_LIMIT_GB>"
   hidden_probe_schedule_final: [1, 40, 200]

@@ -5,7 +5,7 @@ Layout produced under <output_dir>:
   INTERFACE.md
   viewer.html
   scripts/
-    self_check.py        # External 100-step/24-step/1-step local self-check CLI
+    self_check.py        # External local self-check CLI (quick 1-2 steps / round 24 steps)
     fetch_data.py        # Fetch & SHA-256 verify tokenized data slices from HF Dataset
     fetch_model.py       # Fetch pinned official base model revision from HF Hub
   tasks/
@@ -246,13 +246,13 @@ fi
 
 def _render_self_check_script() -> str:
     return '''#!/usr/bin/env python3
-"""External local self-check CLI for RSI Training Benchmark (quick / round / public 100-step).
+"""External local self-check CLI for RSI Training Benchmark (quick 1-2 steps / round 24 steps).
 
 Validates:
-  1. Candidate CLI execution (`train.py --stage quick|round|public`)
+  1. Candidate CLI execution (`train.py --stage quick|round`)
   2. Exact step count, non-padding token count, supervised token count, LR schedule, finite Loss/GradNorm
   3. Resource budget telemetry (VRAM / Host RAM / Swap)
-  4. Exported checkpoint presence & basic HF config/safetensors loadability
+  4. Exported checkpoint presence on `round` (unless `--no-check-export` is passed)
   5. Reports local Effective TPS (NOTE: official leaderboard score is measured on 200-step hidden final)
 """
 
@@ -297,7 +297,7 @@ def scheduled_lr(peak_lr: float, horizon: int, step: int) -> float:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--task-dir", type=Path, required=True, help="e.g. tasks/T01_minicpm5_full_sft")
-    p.add_argument("--stage", choices=["quick", "round", "public"], default="public")
+    p.add_argument("--stage", choices=["quick", "round"], default="round")
     p.add_argument("--model", type=Path, required=True, help="Local base model directory")
     p.add_argument("--train-data", type=Path, default=None, help="Override public.tokens.jsonl.gz path")
     p.add_argument("--manifest", type=Path, default=None, help="Override public.jsonl manifest path")
@@ -306,6 +306,7 @@ def main() -> None:
     p.add_argument("--output", type=Path, default=Path("runs/self_check"))
     p.add_argument("--python", default=sys.executable)
     p.add_argument("--skip-run", action="store_true", help="Only validate existing --output directory")
+    p.add_argument("--no-check-export", action="store_true", help="Skip checkpoints/final safetensors check on round")
     args = p.parse_args()
 
     task_yaml = load_yaml(args.task_dir / "task.yaml")
@@ -407,7 +408,7 @@ def main() -> None:
                 "per_step": per_step_diffs,
             }
 
-    if args.stage == "public":
+    if args.stage == "round" and not args.no_check_export:
         ckpt_final = args.output / "checkpoints" / "final"
         if not ckpt_final.exists() or not any(ckpt_final.glob("*.safetensors")):
             errors.append(f"missing safetensors weights in {ckpt_final}")
@@ -655,7 +656,7 @@ def export_open_source_harbor(
             _build_manifest_entry(
                 (pub_data_src / "public.tokens.jsonl.gz") if pub_data_src else None,
                 "public.tokens.jsonl.gz",
-                "public_100step_train_tokens",
+                "public_24step_train_tokens",
             ),
         ]
         if pub_data_src and (pub_data_src / "public_quick_ref.json").exists():

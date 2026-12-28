@@ -210,7 +210,8 @@ def materialize_t06(raw_dir: Path, model_dir: Path, out_root: Path) -> dict[str,
     assert len(pool_32_64) >= 308 and len(pool_16_32) >= 308, "Insufficient LongAlign-10k samples"
 
     pairs = [[pool_16_32[i], pool_32_64[i]] for i in range(308)]
-    pub_steps = pairs[:100]
+    # Keep 24-step public prefix (quick + round); preserve pairs[100:300] hidden split alignment
+    pub_steps = pairs[:24]
     hid_train_steps = pairs[100:300]
     hid_probe_steps = pairs[300:308]
 
@@ -355,7 +356,9 @@ def materialize_t07(raw_dir: Path, model_dir: Path, out_root: Path) -> dict[str,
             steps_out.append(step_samples)
         return steps_out
 
-    pub_steps = _build_schedule(100)
+    # Public: 24 steps (sliced from original 100-step prefix to preserve exact hidden_train/probe alignment)
+    pub_steps_full = _build_schedule(100)
+    pub_steps = pub_steps_full[:24]
     hid_train_steps = _build_schedule(200)
     # Hidden probe: 4 samples per tenant (80 total), stored as 4 probe steps of 20 tenants each
     hid_probe_steps: list[list[dict[str, Any]]] = []

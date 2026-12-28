@@ -606,7 +606,7 @@ def run_train(args: argparse.Namespace, device: torch.device, rank: int, world_s
             if timing_active:
                 seg_start = time.perf_counter()
 
-    if args.stage in ("public", "final"):
+    if args.stage in ("round", "final") and not args.no_final_checkpoint:
         t_e0 = time.perf_counter()
         out_d = args.output / "checkpoints" / "final"
         for aid, aparams in adapters.items():
@@ -655,7 +655,7 @@ def run_train(args: argparse.Namespace, device: torch.device, rank: int, world_s
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--task", type=Path, required=True)
-    p.add_argument("--stage", choices=["quick", "round", "public", "final"], default="final")
+    p.add_argument("--stage", choices=["quick", "round", "final"], default="final")
     p.add_argument("--model", type=Path, required=True)
     p.add_argument("--train", type=Path, default=None)
     p.add_argument("--tenants", type=Path, default=None)
@@ -664,6 +664,7 @@ def main() -> None:
     p.add_argument("--steps", type=int, default=None)
     p.add_argument("--horizon", type=int, default=None)
     p.add_argument("--checkpoint-steps", type=str, default="")
+    p.add_argument("--no-final-checkpoint", action="store_true")
     p.add_argument("--replay", action="store_true")
     p.add_argument("--checkpoints-dir", type=Path, default=None)
     p.add_argument("--probe-data", type=Path, default=None)

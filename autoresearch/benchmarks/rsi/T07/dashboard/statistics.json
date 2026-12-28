@@ -7,16 +7,15 @@
     "num_tenants": 20,
     "total_lora_params": 352665600,
     "stages": {
-      "public": {
-        "steps": 100,
-        "samples": 1800,
-        "min_length": 1947,
-        "max_length": 7998,
-        "tokens": 7675652,
-        "supervised": 2836092,
-        "timed_steps": 96,
-        "timed_tokens": 7611390,
-        "timed_supervised": 2810315
+      "quick": {
+        "steps": 2,
+        "samples": 8,
+        "timed_steps": 0
+      },
+      "round": {
+        "steps": 24,
+        "samples": 280,
+        "timed_steps": 20
       }
     }
   },

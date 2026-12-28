@@ -79,17 +79,23 @@ def audit_task_specs(
             for hint in ("ring attention", "ulysses", "context parallel", "flashattention"):
                 require(hint not in prob_low, f"T06 PROBLEM.md leaked strategy hint: {hint}")
 
+        # Verify public_stages contains ONLY quick and round (no redundant 100-step public stage)
+        require(
+            set(pub["public_stages"].keys()) == {"quick", "round"},
+            f"{tid}: public_stages must contain only quick and round, got {list(pub['public_stages'].keys())}",
+        )
+
         # Verify LR schedule monotonicity & positive final step across all public + hidden stages
         for st_name, st_cfg in {**pub["public_stages"], **priv["hidden_stages"]}.items():
             n = int(st_cfg["steps"])
             h = int(st_cfg["horizon"])
             lrs = [scheduled_lr(pub, h, s) for s in range(1, n + 1)]
             require(all(x > 0 for x in lrs), f"{tid}/{st_name}: non-positive LR")
-            if st_name in ("quick", "round"):
-                pub_h = int(pub["public_stages"]["public"]["horizon"])
+            if st_name == "quick":
+                round_h = int(pub["public_stages"]["round"]["horizon"])
                 require(
-                    all(scheduled_lr(pub, h, s) == scheduled_lr(pub, pub_h, s) for s in range(1, n + 1)),
-                    f"{tid}/{st_name}: LR does not match public prefix",
+                    all(scheduled_lr(pub, h, s) == scheduled_lr(pub, round_h, s) for s in range(1, n + 1)),
+                    f"{tid}/quick: LR does not match round prefix",
                 )
 
         # Optional materialized data audit (verify anonymized sample_id — ZERO original 'row' in public!)

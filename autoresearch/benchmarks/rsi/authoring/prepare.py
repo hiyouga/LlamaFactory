@@ -161,6 +161,9 @@ def build_plans(rows: list[dict[str, Any]], out_root: Path) -> dict[str, Any]:
                     allocated.add(m["group"])
             prefix = f"{task.lower()}_{name}"
             steps = list(batches(parts, id_prefix=prefix, include_raw_row=is_private, id_map=sample_id_map))
+            if name == "public":
+                # Keep 24-step public prefix (quick + round); preserve original 100-step slice offset so hidden splits remain unchanged
+                steps = steps[:24]
             with dest_path.open("w", encoding="utf-8") as f:
                 for b in steps:
                     f.write(json.dumps(b, separators=(",", ":")) + "\n")
@@ -169,7 +172,6 @@ def build_plans(rows: list[dict[str, Any]], out_root: Path) -> dict[str, Any]:
                 quick_k = 1 if task == "T01" else 2
                 pub_stats["quick"] = summary(steps[:quick_k], quick_k)
                 pub_stats["round"] = summary(steps[:24], 4)
-                pub_stats["public"] = summary(steps, 4)
             else:
                 skip = k if "probe" in name else 4
                 priv_stats[name] = summary(steps, skip)

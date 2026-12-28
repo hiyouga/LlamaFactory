@@ -102,9 +102,8 @@ training:
   init_each_run: fresh
 
 public_stages:
-  quick: {steps: 2, horizon: 100, skip_timing: 2}
-  round: {steps: 24, horizon: 100, skip_timing: 4}
-  public: {steps: 100, horizon: 100, skip_timing: 4}
+  quick: {steps: 2, horizon: 24, skip_timing: 2}
+  round: {steps: 24, horizon: 24, skip_timing: 4}
 
 rubric_public:
   tradeoff_policy: "hard_gates_then_single_metric_rank"

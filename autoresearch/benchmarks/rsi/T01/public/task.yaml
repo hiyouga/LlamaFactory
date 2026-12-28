@@ -65,7 +65,7 @@ data:
   label_policy: "assistant_body_and_im_end"
   ignore_index: -100
   truncate: false
-  public_train_samples: 1600
+  public_train_samples: 384
 
 training:
   objective: sft
@@ -97,15 +97,11 @@ training:
 public_stages:
   quick:
     steps: 1
-    horizon: 100
+    horizon: 24
     skip_timing: 1
   round:
     steps: 24
-    horizon: 100
-    skip_timing: 4
-  public:
-    steps: 100
-    horizon: 100
+    horizon: 24
     skip_timing: 4
 
 rubric_public:

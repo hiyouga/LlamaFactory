@@ -32,20 +32,6 @@
         "min_turns": 3,
         "max_turns": 16,
         "median_turns": 8
-      },
-      "public": {
-        "steps": 100,
-        "samples": 200,
-        "min_length": 4010,
-        "max_length": 7968,
-        "tokens": 1177181,
-        "supervised": 389508,
-        "timed_steps": 96,
-        "timed_tokens": 1129831,
-        "timed_supervised": 376350,
-        "min_turns": 2,
-        "max_turns": 21,
-        "median_turns": 8
       }
     }
   },

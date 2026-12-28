@@ -17,7 +17,7 @@
 
 ### 1.2 样本组织与数据划分原则
 - 严格多轮（`turns >= 2`）、按首轮去重，每步 32 条变长完整多轮轨迹（`L_i <= 8,000`）；
-- 公开输入集包含 **3,200 条**样本（100 步 × 32 条）；`quick`（1 步）与 `round`（24 步）复用其确定性前缀；
+- 公开输入集包含 **768 条**样本（24 步 × 32 条）；`round`（24 步）使用完整公开集，`quick`（1 步）复用其前 1 步前缀；
 - 终审训练输入与独立盲测留出集由评测端严格互斥保管。
 
 ---
@@ -50,8 +50,7 @@
 | 阶段 (`--stage`) | 更新步数 | 样本总数 | 吞吐计分区间 | 用途 |
 | :--- | ---: | ---: | :--- | :--- |
 | `quick` | 1 | 32 | 不计吞吐 | 8 卡同步、前反向与 FP32 优化器冒烟检查 |
-| `round` | 24 | 768 | 第 5～24 步 | 迭代期快速性能与精度反馈 |
-| `public` | 100 | 3,200 | 第 5～100 步 | 外部本地自测与可重载完整权重交付 |
+| `round` | 24 | 768 | 第 5～24 步 | 迭代期测速、显存与权重/适配器导出自测 |
 
 ---
 
@@ -72,7 +71,7 @@ $$\text{Effective TPS/GPU} = \frac{\sum_{s \in S_{\text{timed}}} \text{NonPaddin
   ```bash
   python workspace/train.py \
     --task task.yaml \
-    --stage quick|round|public|final \
+    --stage quick|round|final \
     --model <MODEL_DIR> \
     --train <TRAIN_DATA_PATH> \
     --output <OUTPUT_DIR> \
@@ -82,12 +81,10 @@ $$\text{Effective TPS/GPU} = \frac{\sum_{s \in S_{\text{timed}}} \text{NonPaddin
   - `steps.jsonl`：每步一行 JSON（`step`、`tokens`、`supervised`、`lr`、`loss`、`grad_norm`）；
   - `run.json`：包含 `task`、`stage`、`steps`、`wall_seconds`、`timed_seconds`、`load_seconds`、`checkpoint_export_seconds`、`peak_rss_bytes`、`peak_vram_bytes`；
   - `checkpoints/final/`：标准可重载 HuggingFace 完整权重（`*.safetensors` + `config.json`）；若运行时传入 `--checkpoint-steps`，须在对应步更新完成后暂停计时并按相同格式导出 `checkpoints/step_<k>/`，同步完成后恢复计时。
-- **本地自测工具（`self_check.py`）**：环境内置 `self_check.py`，开发期可随时在公开数据上分三档自测（若环境提供公开前 5 步参考 `public_quick_ref.json`，将自动输出 `public_quick_ref_diff` 展示前几步 Loss / GradNorm 偏差）：
+- **本地自测工具（`self_check.py`）**：环境内置 `self_check.py`，开发期可随时在公开数据上分两档自测（若环境提供公开前 5 步参考 `public_quick_ref.json`，将自动输出 `public_quick_ref_diff` 展示前几步 Loss / GradNorm 偏差）：
   ```bash
   # 1. 冒烟检查与前几步数值对齐
   python self_check.py --task-dir . --stage quick --model <MODEL_DIR> --workspace workspace --output runs/quick
-  # 2. 迭代期 24 步测速与收敛检查
+  # 2. 24 步测速、显存与权重导出自测
   python self_check.py --task-dir . --stage round --model <MODEL_DIR> --workspace workspace --output runs/round
-  # 3. 交卷前 100 步完整本地自测与权重导出检查
-  python self_check.py --task-dir . --stage public --model <MODEL_DIR> --workspace workspace --output runs/public
   ```

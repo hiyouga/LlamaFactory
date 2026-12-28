@@ -398,7 +398,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--task-yaml", type=Path, required=True)
     p.add_argument("--rubric-yaml", type=Path, required=True)
-    p.add_argument("--stage", choices=["quick", "round", "public", "final"], required=True)
+    p.add_argument("--stage", choices=["quick", "round", "final"], required=True)
     p.add_argument("--manifest", type=Path, required=True)
     p.add_argument("--candidate-steps", type=Path, required=True)
     p.add_argument("--reference-oracle", type=Path, required=True, help="JSON with steps + checkpoint_replay, or steps.jsonl")

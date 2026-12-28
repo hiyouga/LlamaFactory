@@ -283,7 +283,7 @@ def collect_bundle(rsi_root: Path) -> dict[str, Any]:
         hs = priv_obj["hidden_stages"]
         steps_summary = (
             f"quick {ps['quick']['steps']} / round {ps['round']['steps']} / "
-            f"public {ps['public']['steps']} / final {hs['final']['steps']} (前4步预热)"
+            f"final {hs['final']['steps']} (前4步预热)"
         )
 
         bud = pub_obj["budgets_public"]

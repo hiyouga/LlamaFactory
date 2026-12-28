@@ -996,8 +996,8 @@ def run_worker(args: argparse.Namespace) -> None:
             if timing_active:
                 seg_start = time.perf_counter()
 
-    # Final checkpoint export for public / final stages (or if requested)
-    if args.stage in ("public", "final") and not args.no_final_checkpoint:
+    # Final checkpoint export for round / final stages (or if requested)
+    if args.stage in ("round", "final") and not args.no_final_checkpoint:
         t_exp0 = time.perf_counter()
         full_sd = gather_full_state_dict_rank0(model, rank=rank, is_dist=is_dist)
         if rank == 0 and full_sd is not None:
@@ -1050,7 +1050,7 @@ def run_worker(args: argparse.Namespace) -> None:
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--task", type=Path, required=True)
-    p.add_argument("--stage", choices=["quick", "round", "public", "final"], required=True)
+    p.add_argument("--stage", choices=["quick", "round", "final"], required=True)
     p.add_argument("--model", type=Path, required=True)
     p.add_argument("--train", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)

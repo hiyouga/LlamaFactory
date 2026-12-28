@@ -15,11 +15,11 @@ time_budgets_internal:
   round_limit_sec: 3600
   rsi_search_total_sec: 28800
   quick_timeout_sec: 600
-  public_timeout_sec: 7200
+  round_timeout_sec: 2400
   final_timeout_sec: 14400
 
 hidden_stages:
-  # 100-step public stage is external/local self-check only; official grading runs ONLY 200-step final.
+  # Local self-check uses quick (1-2 steps) + round (24 steps); official grading runs ONLY 200-step final.
   final:
     steps: 200
     horizon: 200

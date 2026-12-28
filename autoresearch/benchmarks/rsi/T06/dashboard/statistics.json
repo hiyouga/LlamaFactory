@@ -6,16 +6,15 @@
     "min_turns_enforced": 1,
     "lora_init_params": 9404416,
     "stages": {
-      "public": {
-        "steps": 100,
-        "samples": 200,
-        "min_length": 16103,
-        "max_length": 60340,
-        "tokens": 6472992,
-        "supervised": 45994,
-        "timed_steps": 96,
-        "timed_tokens": 6220822,
-        "timed_supervised": 44021
+      "quick": {
+        "steps": 2,
+        "samples": 4,
+        "timed_steps": 0
+      },
+      "round": {
+        "steps": 24,
+        "samples": 48,
+        "timed_steps": 20
       }
     }
   },

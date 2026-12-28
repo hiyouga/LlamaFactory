@@ -30,7 +30,7 @@ public_drilldown:
     logical_tensor_shapes:
       active_batch_input_ids: "[B_active, L], B_active <= 20, L <= 8000"
       active_batch_adapter_ids: "[B_active], values in 0..19"
-    selection_and_split_summary: "20 个租户各自严格多轮去重与独立到达时刻表；公开流含 100 个全局调度周期，终审流与 20 套独立盲测留出集由评测端隔离保管。"
+    selection_and_split_summary: "20 个租户各自严格多轮去重与独立到达时刻表；公开流含 24 个全局调度周期，终审流与 20 套独立盲测留出集由评测端隔离保管。"
   environment_and_budgets:
     gpu: "2 × NVIDIA RTX 5090 (32 GB × 2, sm_120)"
     cpu_and_ram: "16 核 CPU / 128 GB 主机内存 / 1 TB 本地 SSD"
@@ -66,7 +66,7 @@ restricted_internal_view:
     round_limit_sec: 3600
     rsi_search_total_sec: 28800
     quick_timeout_sec: 600
-    public_timeout_sec: 9000
+    round_timeout_sec: 2400
     final_timeout_sec: 18000
   hidden_probe_schedule_final: [1, 40, 200]
   reference_oracle: "PyTorch_GPU_W16A16_per_tenant_lora"

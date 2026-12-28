@@ -92,7 +92,7 @@ class TestRSIBenchmarkV2(unittest.TestCase):
                 "step": s,
                 "tokens": 50000,
                 "supervised": 20000,
-                "lr": scheduled_lr(pub, 100, s),
+                "lr": scheduled_lr(pub, 24, s),
                 "loss": 1.80 - 0.01 * s,
                 "grad_norm": 1.25,
             }
@@ -177,6 +177,11 @@ class TestRSIBenchmarkV2(unittest.TestCase):
                 self.assertTrue((tdir / "tests" / "rubric.yaml").exists())
                 self.assertTrue((tdir / "tests" / "evaluator.py").exists())
                 rubric = load_yaml_or_json(tdir / "tests" / "rubric.yaml")
+                pub_task = load_yaml_or_json(tdir / "task.yaml")
+                # Local stages: ONLY quick and round (no redundant 100-step public stage)
+                self.assertEqual(set(pub_task["public_stages"].keys()), {"quick", "round"})
+                self.assertEqual(int(pub_task["public_stages"]["round"]["steps"]), 24)
+                self.assertEqual(int(pub_task["public_stages"]["round"]["horizon"]), 24)
                 # Official grading runs ONLY 200-step final stage
                 self.assertEqual(list(rubric["hidden_stages"].keys()), ["final"])
                 self.assertEqual(int(rubric["hidden_stages"]["final"]["steps"]), 200)
@@ -264,7 +269,7 @@ class TestRSIBenchmarkV2(unittest.TestCase):
             data_dir = tdir / "environment" / "data"
             data_dir.mkdir(parents=True, exist_ok=True)
             pub = load_yaml_or_json(tdir / "task.yaml")
-            lr1 = scheduled_lr(pub, 100, 1)
+            lr1 = scheduled_lr(pub, 24, 1)
             (data_dir / "public.jsonl").write_text(
                 json.dumps({"step": 1, "tokens": 48952, "supervised": 20310, "samples": []}) + "\n",
                 encoding="utf-8",

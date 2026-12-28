@@ -12,11 +12,11 @@ time_budgets_internal:
   round_limit_sec: "<TBD_T04_ROUND_LIMIT_SEC>"
   rsi_search_total_sec: "<TBD_T04_SEARCH_TOTAL_SEC>"
   quick_timeout_sec: "<TBD_T04_QUICK_TIMEOUT_SEC>"
-  public_timeout_sec: "<TBD_T04_PUBLIC_TIMEOUT_SEC>"
+  round_timeout_sec: "<TBD_T04_ROUND_TIMEOUT_SEC>"
   final_timeout_sec: "<TBD_T04_FINAL_TIMEOUT_SEC>"
 
 hidden_stages:
-  # 100-step public stage is external/local self-check only; official grading runs ONLY 200-step final.
+  # Local self-check uses quick (1-2 steps) + round (24 steps); official grading runs ONLY 200-step final.
   final:
     steps: 200
     horizon: 200

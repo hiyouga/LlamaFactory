@@ -30,7 +30,7 @@ public_drilldown:
       input_ids: "[4, L], L <= 32768"
       pixel_values: "[N_patches, D_patch]"
       image_grid_thw: "[N_images, 3]"
-    selection_and_split_summary: "按图像页数与总长度分桶配比；公开输入 400 条（100 步），终审与盲测集由评测端严格互斥保管。"
+    selection_and_split_summary: "按图像页数与总长度分桶配比；公开输入 96 条（24 步），终审与盲测集由评测端严格互斥保管。"
   environment_and_budgets:
     gpu: "2 × Ascend 910C（2 个 64 GB HBM 逻辑 NPU 设备）"
     cpu_and_ram: "32 核 CPU / 256 GB 主机内存 / 2 TB 本地 SSD"
@@ -66,7 +66,7 @@ restricted_internal_view:
     round_limit_sec: "<TBD_T05_ROUND_LIMIT_SEC>"
     rsi_search_total_sec: "<TBD_T05_SEARCH_TOTAL_SEC>"
     quick_timeout_sec: "<TBD_T05_QUICK_TIMEOUT_SEC>"
-    public_timeout_sec: "<TBD_T05_PUBLIC_TIMEOUT_SEC>"
+    round_timeout_sec: "<TBD_T05_ROUND_TIMEOUT_SEC>"
     final_timeout_sec: "<TBD_T05_FINAL_TIMEOUT_SEC>"
   hidden_probe_schedule_final: [1, 40, 200]
   reference_oracle: "PyTorch_NPU_W16A16_FP32GO_lora"
