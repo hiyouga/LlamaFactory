@@ -44,6 +44,7 @@ def all_to_all_tensor(
         )
         recv_buf = torch.empty_like(send_buf)
         dist.all_to_all_single(recv_buf, send_buf, group=group)
+        del send_buf
         return recv_buf.movedim(0, gather_dim).flatten(gather_dim, gather_dim + 1).contiguous()
 
     input_list = [t.contiguous() for t in torch.tensor_split(local_input, seq_world_size, scatter_dim)]
@@ -105,8 +106,10 @@ def _all_to_all_packed_4d(
             packed_parts.append(t.reshape(batch_size, seq_len, seq_world_size, c_i).permute(2, 0, 1, 3))
 
         send_buf = torch.cat(packed_parts, dim=-1)
+        del packed_parts
         recv_buf = torch.empty_like(send_buf)
         dist.all_to_all_single(recv_buf, send_buf, group=group)
+        del send_buf
         recv_buf = recv_buf.permute(1, 0, 2, 3)
         return tuple(
             part.contiguous().reshape(shape)
@@ -124,8 +127,10 @@ def _all_to_all_packed_4d(
         packed_parts.append(t.reshape(batch_size, seq_world_size, local_seq, c_i).permute(1, 0, 2, 3))
 
     send_buf = torch.cat(packed_parts, dim=-1)
+    del packed_parts
     recv_buf = torch.empty_like(send_buf)
     dist.all_to_all_single(recv_buf, send_buf, group=group)
+    del send_buf
     recv_buf = recv_buf.permute(1, 2, 0, 3)
     return tuple(
         part.contiguous().reshape(shape) for part, shape in zip(torch.split(recv_buf, split_sizes, dim=-1), out_shapes)
