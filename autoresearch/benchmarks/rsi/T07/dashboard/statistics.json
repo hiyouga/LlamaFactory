@@ -3,21 +3,48 @@
   "id": "T07",
   "public_stats": {
     "access_level": "public_dashboard",
-    "status": "<TBD_T07_DATA_MATERIALIZATION_PENDING>",
+    "min_turns_enforced": 2,
     "num_tenants": 20,
+    "total_lora_params": 352665600,
     "stages": {
-      "quick": {"steps": 2, "tokens": "<TBD_T07_QUICK_TOKENS>"},
-      "round": {"steps": 24, "timed_steps": 20, "timed_tokens": "<TBD_T07_ROUND_TIMED_TOKENS>"},
-      "public": {"steps": 100, "timed_steps": 96, "timed_tokens": "<TBD_T07_PUBLIC_TIMED_TOKENS>"}
+      "public": {
+        "steps": 100,
+        "samples": 1800,
+        "min_length": 1947,
+        "max_length": 7998,
+        "tokens": 7675652,
+        "supervised": 2836092,
+        "timed_steps": 96,
+        "timed_tokens": 7611390,
+        "timed_supervised": 2810315
+      }
     }
   },
   "restricted_hidden_stats": {
     "access_level": "internal_only",
-    "status": "<TBD_T07_HIDDEN_DATA_PENDING>",
+    "calibration_status": "calibrated_on_2x5090",
+    "baseline_effective_tps_per_gpu": 676.2909,
+    "tenants_improved_on_probe": "20/20",
     "stages": {
-      "public_probe": {"per_tenant_samples": 8, "tokens": "<TBD_T07_PUBLIC_PROBE_TOKENS>"},
-      "hidden_train": {"steps": 200, "timed_tokens": "<TBD_T07_HIDDEN_TIMED_TOKENS>"},
-      "hidden_probe": {"per_tenant_samples": 8, "tokens": "<TBD_T07_HIDDEN_PROBE_TOKENS>"}
+      "hidden_train": {
+        "steps": 200,
+        "samples": 3800,
+        "min_length": 1778,
+        "max_length": 7998,
+        "tokens": 16296295,
+        "supervised": 5927461,
+        "timed_steps": 196,
+        "timed_tokens": 16223830,
+        "timed_supervised": 5900813
+      },
+      "hidden_probe": {
+        "steps": 4,
+        "samples": 80,
+        "min_length": 2152,
+        "max_length": 7953,
+        "tokens": 327423,
+        "supervised": 131429
+      }
     }
   }
 }

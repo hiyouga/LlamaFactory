@@ -17,7 +17,7 @@ overview:
   model_name: "MiniCPM5-15B-A2.5B"
   hardware_summary: "2 × RTX 5090 32GB (16c / 128GB RAM / 1TB SSD)"
   primary_metric_name: "Effective Token/s/GPU"
-  calibration_status: "<TBD_T01_CALIBRATION_STATUS>"
+  calibration_status: "calibrated_on_2x5090"
 
 public_drilldown:
   access_level: public_dashboard
@@ -67,16 +67,15 @@ restricted_internal_view:
   time_budgets:
     round_limit_sec: 3600
     rsi_search_total_sec: 28800
-    quick_timeout_sec: "<TBD_T01_QUICK_TIMEOUT_SEC>"
-    public_timeout_sec: "<TBD_T01_PUBLIC_TIMEOUT_SEC>"
-    final_timeout_sec: "<TBD_T01_FINAL_TIMEOUT_SEC>"
-  hidden_probe_schedule_public: [1, 40, 100]
+    quick_timeout_sec: 600
+    public_timeout_sec: 7200
+    final_timeout_sec: 14400
   hidden_probe_schedule_final: [1, 40, 200]
   hidden_train_samples: 3200
   hidden_probe_samples: 64
   reference_oracle: "PyTorch_GPU_W16A16_full"
   accuracy_thresholds:
-    loss: "<TBD_T01_LOSS_ABS_TOL> / <TBD_T01_LOSS_REL_TOL> (draft ref: 0.01 / 0.8%)"
-    grad_norm: "<TBD_T01_GRAD_NORM_ABS_TOL> / <TBD_T01_GRAD_NORM_REL_TOL>"
-  baseline_tps_per_gpu: "<TBD_T01_BASELINE_TPS>"
+    loss: "abs <= 0.01 & rel <= 3.0% (probe replay: 0.2372 -> 0.1777 -> 0.1700)"
+    grad_norm: "abs <= 0.35 | rel <= 12.0% (probe replay: 5.50 -> 1.06 -> 0.89)"
+  baseline_tps_per_gpu: 603.8246
   downstream_benchmarks: []

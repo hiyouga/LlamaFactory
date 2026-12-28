@@ -18,13 +18,7 @@ time_budgets_internal:
   final_timeout_sec: "<TBD_T02_FINAL_TIMEOUT_SEC>"
 
 hidden_stages:
-  public:
-    steps: 100
-    horizon: 100
-    skip_timing: 4
-    checkpoint_probe_steps: [1, 40, 100]
-    probe_manifest: "private/hidden_data/public_probe.jsonl"
-    probe_tokens: "private/hidden_data/public_probe.tokens.jsonl.gz"
+  # 100-step public stage is external/local self-check only; official grading runs ONLY 200-step final.
   final:
     steps: 200
     horizon: 200

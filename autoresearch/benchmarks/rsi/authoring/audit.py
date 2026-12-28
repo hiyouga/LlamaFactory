@@ -125,8 +125,9 @@ def audit_task_specs(
                             sid = str(m.get("sample_id", m.get("row")))
                         require(sid not in seen_ids, f"{tid}/{name} duplicate sample {sid}")
                         seen_ids.add(sid)
+                        min_turns_req = int(pub["data"].get("min_turns", 1))
                         if "turns" in m:
-                            require(int(m["turns"]) >= 2, f"{tid}/{name} single-turn sample {sid}")
+                            require(int(m["turns"]) >= min_turns_req, f"{tid}/{name} turns < {min_turns_req} for {sid}")
                 if tpath is not None and tpath.exists():
                     with gzip.open(tpath, "rt", encoding="utf-8") as f:
                         for b in plan:
@@ -138,7 +139,7 @@ def audit_task_specs(
                                 ids = rec["input_ids"]
                                 spans = rec["target_spans"]
                                 require(len(ids) == m["tokens"], f"{tid}/{name} token len mismatch")
-                                require(len(spans) >= 2, f"{tid}/{name} single-turn spans")
+                                require(len(spans) >= int(pub["data"].get("min_turns", 1)), f"{tid}/{name} spans < min_turns")
                                 sig = json.dumps([ids, spans], separators=(",", ":")).encode()
                                 require(hashlib.sha256(sig).hexdigest() == m["sha256"], f"{tid}/{name} sha256")
                         require(not f.readline(), f"{tid}/{name} trailing records")

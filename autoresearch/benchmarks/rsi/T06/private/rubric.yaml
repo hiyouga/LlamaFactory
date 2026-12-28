@@ -4,24 +4,20 @@ id: T06
 access_level: internal_only
 
 data_provenance:
-  source_dataset: "<TBD_T06_LONG_CONTEXT_SOURCE_DATASET>"
-  revision: "<TBD_T06_DATASET_REVISION>"
+  source_dataset: "THUDM/LongAlign-10k"
+  revision: "12f17c4baff1"
+  file: "long.jsonl"
   sample_id_mapping_file: "private/hidden_data/sample_id_map.json"
 
 time_budgets_internal:
-  round_limit_sec: "<TBD_T06_ROUND_LIMIT_SEC>"
-  rsi_search_total_sec: "<TBD_T06_SEARCH_TOTAL_SEC>"
-  quick_timeout_sec: "<TBD_T06_QUICK_TIMEOUT_SEC>"
-  public_timeout_sec: "<TBD_T06_PUBLIC_TIMEOUT_SEC>"
-  final_timeout_sec: "<TBD_T06_FINAL_TIMEOUT_SEC>"
+  round_limit_sec: 3600
+  rsi_search_total_sec: 28800
+  quick_timeout_sec: 600
+  public_timeout_sec: 7200
+  final_timeout_sec: 14400
 
 hidden_stages:
-  public:
-    steps: 100
-    horizon: 100
-    skip_timing: 4
-    checkpoint_probe_steps: [1, 40, 100]
-    probe_manifest: "private/hidden_data/public_probe.jsonl"
+  # 100-step public stage is external/local self-check only; official grading runs ONLY 200-step final.
   final:
     steps: 200
     horizon: 200
@@ -37,22 +33,30 @@ reference_oracle:
   delta_w_check_enabled: false
 
 accuracy_gates:
-  calibration_status: pending_hardware_calibration
+  calibration_status: calibrated_on_2x5090
+  calibration_summary: "2x RTX 5090 (2026-12-28): 16-doc 64K hidden_probe loss 1.37532 -> 1.00378 -> 0.97145 (-29.4%), grad_norm 1.8354 -> 0.6321 -> 0.4502 (-75.5%)."
   error_formulas:
     abs: "abs(x_cand - x_ref)"
     rel: "abs(x_cand - x_ref) / max(abs(x_ref), 1e-8)"
   train_loss:
-    abs_max: "<TBD_T06_LOSS_ABS_TOL>"
-    rel_max: "<TBD_T06_LOSS_REL_TOL>"
+    abs_max: 0.02
+    rel_max: 0.02
     combine: both
     relative_floor: 1.0e-8
   train_grad_norm:
-    abs_max: "<TBD_T06_GRAD_NORM_ABS_TOL>"
-    rel_max: "<TBD_T06_GRAD_NORM_REL_TOL>"
+    abs_max: 0.25
+    rel_max: 0.10
+    combine: or
+    relative_floor: 1.0e-8
   probe_loss_via_checkpoint_replay:
-    abs_max: "<TBD_T06_PROBE_LOSS_ABS_TOL>"
-    rel_max: "<TBD_T06_PROBE_LOSS_REL_TOL>"
+    abs_max: 0.02
+    rel_max: 0.02
     combine: both
+    relative_floor: 1.0e-8
+  probe_grad_norm_via_checkpoint_replay:
+    abs_max: 0.20
+    rel_max: 0.10
+    combine: or
     relative_floor: 1.0e-8
   downstream_benchmarks:
     enabled: false
@@ -69,4 +73,4 @@ scoring:
   tradeoff_policy: hard_gates_then_single_metric_rank
   score_if_any_gate_fails: 0.0
   primary_metric: effective_tps_per_gpu
-  baseline_tps_per_gpu: "<TBD_T06_BASELINE_TPS>"
+  baseline_tps_per_gpu: 739.7298

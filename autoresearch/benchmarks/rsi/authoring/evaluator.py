@@ -19,7 +19,13 @@ import re
 from pathlib import Path
 from typing import Any
 
-from autoresearch.harness.task_spec import load_yaml_or_json
+try:
+    from autoresearch.harness.task_spec import load_yaml_or_json
+except ImportError:
+    import yaml  # type: ignore
+
+    def load_yaml_or_json(path: Path) -> dict[str, Any]:
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 FORBIDDEN_PUBLIC_LEAK_PATTERNS = (
     # 1. Hidden probe / private rubric / reference oracle leaks
@@ -121,13 +127,15 @@ def validate_step_log(
     if len(plan) < expected_steps:
         return [f"manifest has only {len(plan)} steps, need {expected_steps}"]
 
+    per_tenant_sched = bool(public_task.get("training", {}).get("scheduler", {}).get("per_tenant_independent_schedule", False))
     for i, (b, line) in enumerate(zip(plan[:expected_steps], step_log), 1):
         if b["step"] != i or any(line.get(k) != b[k] for k in ("step", "tokens", "supervised")):
             errors.append(f"step {i}: manifest token/supervised mismatch")
-        exp_lr = scheduled_lr(public_task, horizon, i)
-        got_lr = line.get("lr")
-        if not isinstance(got_lr, (int, float)) or not math.isclose(got_lr, exp_lr, rel_tol=1e-6, abs_tol=1e-14):
-            errors.append(f"step {i}: lr mismatch (expected {exp_lr:.8g}, got {got_lr})")
+        if not per_tenant_sched:
+            exp_lr = scheduled_lr(public_task, horizon, i)
+            got_lr = line.get("lr")
+            if not isinstance(got_lr, (int, float)) or not math.isclose(got_lr, exp_lr, rel_tol=1e-6, abs_tol=1e-14):
+                errors.append(f"step {i}: lr mismatch (expected {exp_lr:.8g}, got {got_lr})")
         if "probe" in line:
             errors.append(f"step {i}: unexpected self-reported 'probe' field (violates black-box interface)")
         for key in ("loss", "grad_norm"):
@@ -270,6 +278,53 @@ def evaluate_submission(
                         f"checkpoint_replay_loss failed on hidden steps {replay_loss_rep['failed_steps']}"
                     )
 
+                # For multi-tenant tasks (T07), also enforce per-tenant accuracy across ALL tenants
+                if loss_gate_cfg and loss_gate_cfg.get("require_all_tenants"):
+                    tenant_failures: list[str] = []
+                    for s in probe_steps:
+                        c_pt = checkpoint_replay_cand[s].get("per_tenant") or {}
+                        r_pt = checkpoint_replay_ref[s].get("per_tenant") or {}
+                        if not r_pt:
+                            continue
+                        for tid_k, r_vals in r_pt.items():
+                            if tid_k not in c_pt:
+                                tenant_failures.append(f"step{s}:tenant_{tid_k}:missing")
+                                continue
+                            rep_t = _compare_metric_series(
+                                [(s, float(c_pt[tid_k]["loss"]))],
+                                [(s, float(r_vals["loss"]))],
+                                loss_gate_cfg,
+                            )
+                            if not rep_t["passed"]:
+                                tenant_failures.append(f"step{s}:tenant_{tid_k}:max_abs={rep_t['max_abs']}")
+                    replay_report["per_tenant_failures"] = tenant_failures
+                    if tenant_failures:
+                        gates["checkpoint_replay_accuracy"] = False
+                        failure_reasons.append(
+                            f"per_tenant_adapter_replay_loss failed: {tenant_failures[:10]}"
+                        )
+
+                gn_gate_cfg = (
+                    acc_cfg.get("probe_grad_norm_via_checkpoint_replay")
+                    or acc_cfg.get("adapter_replay_grad_norm_on_bf16_base")
+                    or acc_cfg.get("adapter_replay_grad_norm_on_original_base")
+                )
+                if all(
+                    "grad_norm" in checkpoint_replay_cand[s] and "grad_norm" in checkpoint_replay_ref[s]
+                    for s in probe_steps
+                ):
+                    replay_gn_rep = _compare_metric_series(
+                        [(s, float(checkpoint_replay_cand[s]["grad_norm"])) for s in probe_steps],
+                        [(s, float(checkpoint_replay_ref[s]["grad_norm"])) for s in probe_steps],
+                        gn_gate_cfg,
+                    )
+                    replay_report["grad_norm"] = replay_gn_rep
+                    if not replay_gn_rep["passed"]:
+                        gates["checkpoint_replay_accuracy"] = False
+                        failure_reasons.append(
+                            f"checkpoint_replay_grad_norm failed on hidden steps {replay_gn_rep['failed_steps']}"
+                        )
+
     res_cfg = private_rubric.get("resource_gates", {})
     vram_lim = _as_optional_float(res_cfg.get("vram_peak_gb_per_device_max"))
     if vram_lim is not None:
@@ -341,28 +396,57 @@ def evaluate_submission(
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("task_dir", type=Path)
-    p.add_argument("stage", choices=["quick", "round", "public", "final"])
-    p.add_argument("manifest", type=Path)
-    p.add_argument("candidate_steps", type=Path)
-    p.add_argument("reference_steps", type=Path)
-    p.add_argument("run_json", type=Path)
+    p.add_argument("--task-yaml", type=Path, required=True)
+    p.add_argument("--rubric-yaml", type=Path, required=True)
+    p.add_argument("--stage", choices=["quick", "round", "public", "final"], required=True)
+    p.add_argument("--manifest", type=Path, required=True)
+    p.add_argument("--candidate-steps", type=Path, required=True)
+    p.add_argument("--reference-oracle", type=Path, required=True, help="JSON with steps + checkpoint_replay, or steps.jsonl")
+    p.add_argument("--run-json", type=Path, required=True)
     p.add_argument("--outer-wall-seconds", type=float, required=True)
+    p.add_argument("--checkpoint-replay-cand", type=Path, default=None, help="JSON mapping step -> {loss, grad_norm}")
+    p.add_argument("--report-out", type=Path, default=None)
+    p.add_argument("--reward-out", type=Path, default=None)
     args = p.parse_args()
 
-    pub = load_yaml_or_json(args.task_dir / "public" / "task.yaml")
-    priv = load_yaml_or_json(args.task_dir / "private" / "rubric.yaml")
+    pub = load_yaml_or_json(args.task_yaml)
+    priv = load_yaml_or_json(args.rubric_yaml)
+
+    ref_raw = args.reference_oracle.read_text(encoding="utf-8").strip()
+    if args.reference_oracle.suffix == ".json":
+        ref_obj = json.loads(ref_raw)
+        ref_steps = ref_obj["steps"]
+        ref_replay_raw = ref_obj.get("checkpoint_replay") or {}
+        ref_replay = {int(k): v for k, v in ref_replay_raw.items()} or None
+    else:
+        ref_steps = read_jsonl(args.reference_oracle)
+        ref_replay = None
+
+    cand_replay = None
+    if args.checkpoint_replay_cand is not None and args.checkpoint_replay_cand.exists():
+        cand_raw = json.loads(args.checkpoint_replay_cand.read_text(encoding="utf-8"))
+        cand_replay = {int(k): v for k, v in cand_raw.items()}
+
     verdict = evaluate_submission(
         public_task=pub,
         private_rubric=priv,
         stage=args.stage,
         plan=read_jsonl(args.manifest),
         candidate_steps=read_jsonl(args.candidate_steps),
-        reference_steps=read_jsonl(args.reference_steps),
+        reference_steps=ref_steps,
         run_meta=json.loads(args.run_json.read_text(encoding="utf-8")),
         outer_wall_seconds=args.outer_wall_seconds,
+        checkpoint_replay_cand=cand_replay,
+        checkpoint_replay_ref=ref_replay,
     )
-    print(json.dumps(verdict, indent=2, ensure_ascii=False))
+    rendered = json.dumps(verdict, indent=2, ensure_ascii=False)
+    print(rendered)
+    if args.report_out is not None:
+        args.report_out.parent.mkdir(parents=True, exist_ok=True)
+        args.report_out.write_text(rendered + "\n", encoding="utf-8")
+    if args.reward_out is not None:
+        args.reward_out.parent.mkdir(parents=True, exist_ok=True)
+        args.reward_out.write_text(f"{verdict['score']}\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

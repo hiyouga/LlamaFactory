@@ -67,7 +67,7 @@ python train.py \
 | :--- | :--- |
 | `steps.jsonl` | 每完成一次全局优化器更新写一行（多卡仅 Rank 0 写一份全局汇总），按 `step` 递增。每行字段：`step`、`tokens`（本步非 padding 输入 token 数）、`supervised`（本步监督 token 数）、`lr`（实际学习率）、`loss`（更新前全局平均交叉熵，FP32）、`grad_norm`（裁剪前全局 L2 梯度范数，FP32）；T07 另含按 `adapter_id` 分组的步级统计 |
 | `run.json` | 全局运行汇总：`task`、`stage`、`steps`、`wall_seconds`、`timed_seconds`（`quick` 阶段为 `null`）、`load_seconds`、`compile_init_seconds`、`checkpoint_export_seconds`、`peak_rss_bytes`、`precision`、`backend`、`cpu_core_seconds`（可选） |
-| `checkpoints/final/` | 终审或公开验收结束后的最终可重载产物（全参题为标准 HF 完整权重与 `config.json`；LoRA 题为 FP32 `adapter.safetensors` 与 `adapter_config.json`；T07 为全部租户适配器目录） |
+| `checkpoints/final/` | 终审或外部自测结束后的最终可重载产物（全参题为标准 HF 完整权重与 `config.json`；LoRA 题为 FP32 `adapter.safetensors` 与 `adapter_config.json`；T07 为全部租户适配器目录） |
 | `checkpoints/step_<k>/` | 仅当运行时传入 `--checkpoint-steps` 时按需输出对应步快照，格式与 `checkpoints/final/` 完全一致 |
 
 ### 硬件专属 `run.json` 附加字段

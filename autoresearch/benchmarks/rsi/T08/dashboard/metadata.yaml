@@ -68,7 +68,6 @@ restricted_internal_view:
     quick_timeout_sec: "<TBD_T08_QUICK_TIMEOUT_SEC>"
     public_timeout_sec: "<TBD_T08_PUBLIC_TIMEOUT_SEC>"
     final_timeout_sec: "<TBD_T08_FINAL_TIMEOUT_SEC>"
-  hidden_probe_schedule_public: [1, 40, 100]
   hidden_probe_schedule_final: [1, 40, 200]
   reference_oracle: "PyTorch_NPU_W16A16_lora_reference"
   accuracy_thresholds:

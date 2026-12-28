@@ -18,7 +18,7 @@ overview:
   model_name: "MiniCPM5-15B-A2.5B"
   hardware_summary: "2 × RTX 5090 32GB (16c / 128GB RAM / 1TB SSD)"
   primary_metric_name: "Effective Token/s/GPU"
-  calibration_status: "<TBD_T07_CALIBRATION_STATUS>"
+  calibration_status: "calibrated_on_2x5090"
 
 public_drilldown:
   access_level: public_dashboard
@@ -61,17 +61,16 @@ public_drilldown:
 restricted_internal_view:
   access_level: internal_only
   rubric_file: "../private/rubric.yaml"
-  source_dataset: "<TBD_T07_MULTI_TENANT_SOURCE_DATASET>"
+  source_dataset: "open-thoughts/OpenThoughts-Agent-v1-SFT@c5dc896981f4e3b7c5382669b1d1be0bc4b6a1a6"
   time_budgets:
-    round_limit_sec: "<TBD_T07_ROUND_LIMIT_SEC>"
-    rsi_search_total_sec: "<TBD_T07_SEARCH_TOTAL_SEC>"
-    quick_timeout_sec: "<TBD_T07_QUICK_TIMEOUT_SEC>"
-    public_timeout_sec: "<TBD_T07_PUBLIC_TIMEOUT_SEC>"
-    final_timeout_sec: "<TBD_T07_FINAL_TIMEOUT_SEC>"
-  hidden_probe_schedule_public: [1, 40, 100]
+    round_limit_sec: 3600
+    rsi_search_total_sec: 28800
+    quick_timeout_sec: 600
+    public_timeout_sec: 9000
+    final_timeout_sec: 18000
   hidden_probe_schedule_final: [1, 40, 200]
   reference_oracle: "PyTorch_GPU_W16A16_per_tenant_lora"
   accuracy_thresholds:
-    per_tenant_replay_loss: "<TBD_T07_REPLAY_LOSS_ABS_TOL> / <TBD_T07_REPLAY_LOSS_REL_TOL>"
-  baseline_tps_per_gpu: "<TBD_T07_BASELINE_TPS>"
+    per_tenant_replay_loss: "abs <= 0.012 | rel <= 4.0% across ALL 20 tenants (20/20 improved; mean 0.2238 -> 0.1848 -> 0.1746)"
+  baseline_tps_per_gpu: 676.2909
   downstream_benchmarks: []

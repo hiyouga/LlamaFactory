@@ -14,18 +14,12 @@ data_provenance:
 time_budgets_internal:
   round_limit_sec: 3600
   rsi_search_total_sec: 28800
-  quick_timeout_sec: "<TBD_T01_QUICK_TIMEOUT_SEC>"
-  public_timeout_sec: "<TBD_T01_PUBLIC_TIMEOUT_SEC>"
-  final_timeout_sec: "<TBD_T01_FINAL_TIMEOUT_SEC>"
+  quick_timeout_sec: 600
+  public_timeout_sec: 7200
+  final_timeout_sec: 14400
 
 hidden_stages:
-  public:
-    steps: 100
-    horizon: 100
-    skip_timing: 4
-    checkpoint_probe_steps: [1, 40, 100]
-    probe_manifest: "private/hidden_data/public_probe.jsonl"
-    probe_tokens: "private/hidden_data/public_probe.tokens.jsonl.gz"
+  # 100-step public stage is external/local self-check only; official grading runs ONLY 200-step final.
   final:
     steps: 200
     horizon: 200
@@ -43,31 +37,34 @@ reference_oracle:
   round_trip_reload_check: true
   delta_w_check_enabled: false
   calibration_notes:
-    - "Check pure BF16 round-to-nearest vs stochastic rounding update underflow at lr=1e-5 on real 2x5090."
+    - "Calibrated on 2x RTX 5090 (2026-12-28): pure BF16 lr=1e-5 converged smoothly without underflow; hidden_probe loss 0.23716 -> 0.17769 -> 0.16996 (-28.3%), grad_norm 5.4959 -> 1.0572 -> 0.8874 (-83.9%)."
+    - "Equivalence drift check (mbs=2 vs mbs=4, steps 1..10): max loss drift abs=0.000704 / rel=0.389%; max grad_norm drift abs=0.0775 / rel=2.27%."
 
 accuracy_gates:
-  calibration_status: pending_hardware_calibration
+  calibration_status: calibrated_on_2x5090
   error_formulas:
     abs: "abs(x_cand - x_ref)"
     rel: "abs(x_cand - x_ref) / max(abs(x_ref), 1e-8)"
   train_loss:
-    abs_max: "<TBD_T01_LOSS_ABS_TOL>"
-    rel_max: "<TBD_T01_LOSS_REL_TOL>"
-    draft_reference_band: {abs: 0.01, rel: 0.008}
+    abs_max: 0.01
+    rel_max: 0.03
     combine: both
     relative_floor: 1.0e-8
   train_grad_norm:
-    abs_max: "<TBD_T01_GRAD_NORM_ABS_TOL>"
-    rel_max: "<TBD_T01_GRAD_NORM_REL_TOL>"
+    abs_max: 0.35
+    rel_max: 0.12
+    combine: or
+    relative_floor: 1.0e-8
   probe_loss_via_checkpoint_replay:
-    abs_max: "<TBD_T01_PROBE_LOSS_ABS_TOL>"
-    rel_max: "<TBD_T01_PROBE_LOSS_REL_TOL>"
-    draft_reference_band: {abs: 0.01, rel: 0.008}
+    abs_max: 0.01
+    rel_max: 0.03
     combine: both
     relative_floor: 1.0e-8
   probe_grad_norm_via_checkpoint_replay:
-    abs_max: "<TBD_T01_PROBE_GN_ABS_TOL>"
-    rel_max: "<TBD_T01_PROBE_GN_REL_TOL>"
+    abs_max: 0.25
+    rel_max: 0.12
+    combine: or
+    relative_floor: 1.0e-8
   downstream_benchmarks:
     enabled: false
     list: []
@@ -84,4 +81,4 @@ scoring:
   tradeoff_policy: hard_gates_then_single_metric_rank
   score_if_any_gate_fails: 0.0
   primary_metric: effective_tps_per_gpu
-  baseline_tps_per_gpu: "<TBD_T01_BASELINE_TPS>"
+  baseline_tps_per_gpu: 603.8246

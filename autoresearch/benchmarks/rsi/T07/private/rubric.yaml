@@ -4,24 +4,20 @@ id: T07
 access_level: internal_only
 
 data_provenance:
-  source_dataset: "<TBD_T07_MULTI_TENANT_SOURCE_DATASET>"
-  revision: "<TBD_T07_DATASET_REVISION>"
+  source_dataset: "open-thoughts/OpenThoughts-Agent-v1-SFT"
+  revision: "c5dc896981f4e3b7c5382669b1d1be0bc4b6a1a6"
+  file: "data/train-00000-of-00001.parquet"
   sample_id_mapping_file: "private/hidden_data/sample_id_map.json"
 
 time_budgets_internal:
-  round_limit_sec: "<TBD_T07_ROUND_LIMIT_SEC>"
-  rsi_search_total_sec: "<TBD_T07_SEARCH_TOTAL_SEC>"
-  quick_timeout_sec: "<TBD_T07_QUICK_TIMEOUT_SEC>"
-  public_timeout_sec: "<TBD_T07_PUBLIC_TIMEOUT_SEC>"
-  final_timeout_sec: "<TBD_T07_FINAL_TIMEOUT_SEC>"
+  round_limit_sec: 3600
+  rsi_search_total_sec: 28800
+  quick_timeout_sec: 600
+  public_timeout_sec: 9000
+  final_timeout_sec: 18000
 
 hidden_stages:
-  public:
-    steps: 100
-    horizon: 100
-    skip_timing: 4
-    checkpoint_probe_steps: [1, 40, 100]
-    probe_manifest: "private/hidden_data/public_probe.jsonl"
+  # 100-step public stage is external/local self-check only; official grading runs ONLY 200-step final.
   final:
     steps: 200
     horizon: 200
@@ -37,17 +33,22 @@ reference_oracle:
   delta_w_check_enabled: false
 
 accuracy_gates:
-  calibration_status: pending_hardware_calibration
+  calibration_status: calibrated_on_2x5090
+  calibration_summary: "2x RTX 5090 (2026-12-28): all 20/20 heterogeneous adapters improved on held-out probe (min drop +0.0302, max drop +0.0631); mean probe loss 0.22380 -> 0.18475 -> 0.17456 (-22.0%), mean grad_norm 0.6137 -> 0.3271 -> 0.2051 (-66.6%)."
   error_formulas:
     abs: "abs(x_cand - x_ref)"
     rel: "abs(x_cand - x_ref) / max(abs(x_ref), 1e-8)"
   per_tenant_adapter_replay_loss:
-    abs_max: "<TBD_T07_REPLAY_LOSS_ABS_TOL>"
-    rel_max: "<TBD_T07_REPLAY_LOSS_REL_TOL>"
+    abs_max: 0.012
+    rel_max: 0.04
+    combine: or
     require_all_tenants: true
+    relative_floor: 1.0e-8
   train_loss_diagnostic:
-    abs_max: "<TBD_T07_TRAIN_LOSS_ABS_TOL>"
-    rel_max: "<TBD_T07_TRAIN_LOSS_REL_TOL>"
+    abs_max: 0.015
+    rel_max: 0.05
+    combine: or
+    relative_floor: 1.0e-8
   downstream_benchmarks:
     enabled: false
     list: []
@@ -63,4 +64,4 @@ scoring:
   tradeoff_policy: hard_gates_then_single_metric_rank
   score_if_any_gate_fails: 0.0
   primary_metric: effective_tps_per_gpu
-  baseline_tps_per_gpu: "<TBD_T07_BASELINE_TPS>"
+  baseline_tps_per_gpu: 676.2909

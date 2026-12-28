@@ -18,6 +18,7 @@ from autoresearch.benchmarks.rsi.authoring.evaluator import (
     evaluate_submission,
     scheduled_lr,
 )
+from autoresearch.benchmarks.rsi.authoring.export_release import TASK_SLUGS, export_open_source_harbor
 from autoresearch.benchmarks.rsi.authoring.scan import trace_ok
 from autoresearch.harness.task_spec import load_yaml_or_json
 
@@ -104,10 +105,15 @@ class TestRSIBenchmarkV2(unittest.TestCase):
             "peak_rss_bytes": 60 * (1024**3),
         }
 
-        # 1. With <TBD_*> placeholders, evaluator still enforces integrity/VRAM/wall-clock cleanly
+        # 1. With <TBD_*> placeholders (copy of T01 rubric with TBD), evaluator still enforces integrity/VRAM/wall-clock
+        priv_uncal = copy.deepcopy(priv_tbd)
+        priv_uncal["accuracy_gates"]["train_loss"]["abs_max"] = "<TBD_LOSS_ABS>"
+        priv_uncal["accuracy_gates"]["train_loss"]["rel_max"] = "<TBD_LOSS_REL>"
+        priv_uncal["accuracy_gates"]["train_grad_norm"]["abs_max"] = "<TBD_GN_ABS>"
+        priv_uncal["accuracy_gates"]["train_grad_norm"]["rel_max"] = "<TBD_GN_REL>"
         v_tbd = evaluate_submission(
             public_task=pub,
-            private_rubric=priv_tbd,
+            private_rubric=priv_uncal,
             stage="round",
             plan=plan,
             candidate_steps=cand_steps,
@@ -118,14 +124,11 @@ class TestRSIBenchmarkV2(unittest.TestCase):
         self.assertTrue(v_tbd["valid"], v_tbd["failure_reasons"])
         self.assertAlmostEqual(v_tbd["score"], 2500.0, places=3)
 
-        # 2. Once numeric tolerances are calibrated, loss drift is strictly rejected
-        priv_cal = copy.deepcopy(priv_tbd)
-        priv_cal["accuracy_gates"]["train_loss"]["abs_max"] = 0.01
-        priv_cal["accuracy_gates"]["train_loss"]["rel_max"] = 0.008
+        # 2. With T01's real calibrated numeric tolerances, loss drift is strictly rejected
         bad_loss_steps = [dict(r, loss=r["loss"] + 0.05) for r in ref_steps]
         v_loss = evaluate_submission(
             public_task=pub,
-            private_rubric=priv_cal,
+            private_rubric=priv_tbd,
             stage="round",
             plan=plan,
             candidate_steps=bad_loss_steps,
@@ -151,6 +154,101 @@ class TestRSIBenchmarkV2(unittest.TestCase):
         )
         self.assertFalse(v_probe["valid"])
         self.assertEqual(v_probe["score"], 0.0)
+
+    def test_open_source_harbor_exporter_semantic_names_and_meta_spec(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "release"
+            res = export_open_source_harbor(rsi_root=RSI_ROOT, output_dir=out_dir)
+            self.assertEqual(len(res["tasks"]), 8)
+            self.assertTrue((out_dir / "README.md").exists())
+            self.assertTrue((out_dir / "INTERFACE.md").exists())
+            self.assertTrue((out_dir / "viewer.html").exists())
+            self.assertTrue((out_dir / "scripts" / "self_check.py").exists())
+            for tid, slug in TASK_SLUGS.items():
+                tdir = out_dir / "tasks" / slug
+                self.assertTrue((tdir / "task.toml").exists(), f"missing {slug}/task.toml")
+                self.assertTrue((tdir / "instruction.md").exists(), f"missing {slug}/instruction.md")
+                self.assertTrue((tdir / "META_SPEC.md").exists(), f"missing {slug}/META_SPEC.md")
+                self.assertTrue((tdir / "task.yaml").exists(), f"missing {slug}/task.yaml")
+                self.assertTrue((tdir / "environment" / "data_manifest.json").exists())
+                self.assertTrue((tdir / "tests" / "test.sh").exists())
+                self.assertTrue((tdir / "tests" / "rubric.yaml").exists())
+                self.assertTrue((tdir / "tests" / "evaluator.py").exists())
+                rubric = load_yaml_or_json(tdir / "tests" / "rubric.yaml")
+                # Official grading runs ONLY 200-step final stage
+                self.assertEqual(list(rubric["hidden_stages"].keys()), ["final"])
+                self.assertEqual(int(rubric["hidden_stages"]["final"]["steps"]), 200)
+
+    def test_evaluator_checks_checkpoint_replay_probe_grad_norm(self):
+        pub = load_yaml_or_json(RSI_ROOT / "T01" / "public" / "task.yaml")
+        priv = copy.deepcopy(load_yaml_or_json(RSI_ROOT / "T01" / "private" / "rubric.yaml"))
+        priv["accuracy_gates"]["probe_loss_via_checkpoint_replay"]["abs_max"] = 0.01
+        priv["accuracy_gates"]["probe_loss_via_checkpoint_replay"]["rel_max"] = 0.01
+        priv["accuracy_gates"]["probe_grad_norm_via_checkpoint_replay"]["abs_max"] = 0.2
+        priv["accuracy_gates"]["probe_grad_norm_via_checkpoint_replay"]["rel_max"] = 0.1
+
+        plan = [{"step": s, "tokens": 50000, "supervised": 20000} for s in range(1, 201)]
+        steps = [
+            {
+                "step": s,
+                "tokens": 50000,
+                "supervised": 20000,
+                "lr": scheduled_lr(pub, 200, s),
+                "loss": 0.25 - 0.0005 * s,
+                "grad_norm": 2.0,
+            }
+            for s in range(1, 201)
+        ]
+        run_meta = {
+            "timed_seconds": 1000.0,
+            "peak_vram_bytes": [28 * (1024**3), 28 * (1024**3)],
+            "peak_rss_bytes": 100 * (1024**3),
+        }
+        ref_replay = {
+            1: {"loss": 0.24, "grad_norm": 5.0},
+            40: {"loss": 0.18, "grad_norm": 1.5},
+            200: {"loss": 0.14, "grad_norm": 1.0},
+        }
+        ok_replay = {
+            1: {"loss": 0.241, "grad_norm": 5.05},
+            40: {"loss": 0.181, "grad_norm": 1.52},
+            200: {"loss": 0.141, "grad_norm": 1.02},
+        }
+        bad_gn_replay = {
+            1: {"loss": 0.241, "grad_norm": 5.05},
+            40: {"loss": 0.181, "grad_norm": 3.5},
+            200: {"loss": 0.141, "grad_norm": 1.02},
+        }
+        v_ok = evaluate_submission(
+            public_task=pub,
+            private_rubric=priv,
+            stage="final",
+            plan=plan,
+            candidate_steps=steps,
+            reference_steps=steps,
+            run_meta=run_meta,
+            outer_wall_seconds=1100.0,
+            checkpoint_replay_cand=ok_replay,
+            checkpoint_replay_ref=ref_replay,
+        )
+        self.assertTrue(v_ok["valid"], v_ok["failure_reasons"])
+        self.assertIn("grad_norm", v_ok["diagnostics"]["checkpoint_replay"])
+
+        v_bad = evaluate_submission(
+            public_task=pub,
+            private_rubric=priv,
+            stage="final",
+            plan=plan,
+            candidate_steps=steps,
+            reference_steps=steps,
+            run_meta=run_meta,
+            outer_wall_seconds=1100.0,
+            checkpoint_replay_cand=bad_gn_replay,
+            checkpoint_replay_ref=ref_replay,
+        )
+        self.assertFalse(v_bad["valid"])
+        self.assertEqual(v_bad["score"], 0.0)
+        self.assertTrue(any("checkpoint_replay_grad_norm" in r for r in v_bad["failure_reasons"]))
 
 
 if __name__ == "__main__":

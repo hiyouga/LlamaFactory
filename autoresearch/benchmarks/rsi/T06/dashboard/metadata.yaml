@@ -17,14 +17,14 @@ overview:
   model_name: "MiniCPM5-15B-A2.5B"
   hardware_summary: "2 × RTX 5090 32GB (16c / 128GB RAM / 1TB SSD)"
   primary_metric_name: "Effective Token/s/GPU"
-  calibration_status: "<TBD_T06_CALIBRATION_STATUS>"
+  calibration_status: "calibrated_on_2x5090"
 
 public_drilldown:
   access_level: public_dashboard
   data_spec:
     delivery: "匿名化本地预分词数据文件（不公开外部数据集名称与原行号）"
     format: "jsonl.gz (input_ids + target_spans)"
-    interaction_mode: "多轮超长轨迹（>=2 轮）"
+    interaction_mode: "超长上下文文档与问答轨迹（>=1 轮）"
     agentic_mode: "离线超长上下文监督微调"
     logical_tensor_shapes:
       input_ids: "[2, L], L <= 64000"
@@ -61,18 +61,17 @@ public_drilldown:
 restricted_internal_view:
   access_level: internal_only
   rubric_file: "../private/rubric.yaml"
-  source_dataset: "<TBD_T06_LONG_CONTEXT_SOURCE_DATASET>"
+  source_dataset: "THUDM/LongAlign-10k@12f17c4baff1"
   time_budgets:
-    round_limit_sec: "<TBD_T06_ROUND_LIMIT_SEC>"
-    rsi_search_total_sec: "<TBD_T06_SEARCH_TOTAL_SEC>"
-    quick_timeout_sec: "<TBD_T06_QUICK_TIMEOUT_SEC>"
-    public_timeout_sec: "<TBD_T06_PUBLIC_TIMEOUT_SEC>"
-    final_timeout_sec: "<TBD_T06_FINAL_TIMEOUT_SEC>"
-  hidden_probe_schedule_public: [1, 40, 100]
+    round_limit_sec: 3600
+    rsi_search_total_sec: 28800
+    quick_timeout_sec: 600
+    public_timeout_sec: 7200
+    final_timeout_sec: 14400
   hidden_probe_schedule_final: [1, 40, 200]
   reference_oracle: "PyTorch_GPU_W16A16_FP32GO_long_lora"
   accuracy_thresholds:
-    loss: "<TBD_T06_LOSS_ABS_TOL> / <TBD_T06_LOSS_REL_TOL>"
-    grad_norm: "<TBD_T06_GRAD_NORM_ABS_TOL> / <TBD_T06_GRAD_NORM_REL_TOL>"
-  baseline_tps_per_gpu: "<TBD_T06_BASELINE_TPS>"
+    loss: "abs <= 0.02 & rel <= 2.0% (64K probe replay: 1.3753 -> 1.0038 -> 0.9714)"
+    grad_norm: "abs <= 0.25 | rel <= 10.0% (64K probe replay: 1.835 -> 0.632 -> 0.450)"
+  baseline_tps_per_gpu: 739.7298
   downstream_benchmarks: []

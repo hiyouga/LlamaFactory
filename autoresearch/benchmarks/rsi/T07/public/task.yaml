@@ -82,7 +82,7 @@ training:
     alpha_multiplier: 2.0
     dropout: 0.0
     init_dir: "data/init_adapters/"
-    init_manifest_sha256: "<TBD_T07_LORA_INIT_MANIFEST_SHA256>"
+    init_manifest_sha256: "4f7501bb624664c06d2f8df35eef26ae5cc7f9a99b601a9ff40cb7571f10cbd0"
   seed: 42
   optimizer:
     name: AdamW

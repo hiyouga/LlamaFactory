@@ -71,7 +71,6 @@ restricted_internal_view:
     public_timeout_sec: "<TBD_T02_PUBLIC_TIMEOUT_SEC>"
     final_timeout_sec: "<TBD_T02_FINAL_TIMEOUT_SEC>"
   swap_delta_gb_max: "<TBD_T02_SWAP_DELTA_LIMIT_GB>"
-  hidden_probe_schedule_public: [1, 40, 100]
   hidden_probe_schedule_final: [1, 40, 200]
   hidden_train_samples: 400
   hidden_probe_samples: 32
