@@ -687,6 +687,11 @@ def get_train_args(args: dict[str, Any] | list[str] | None = None) -> _TRAIN_CLS
     data_args.packing = data_args.packing if data_args.packing is not None else finetuning_args.stage == "pt"
     model_args.device_map = {"": get_current_device()}
     model_args.model_max_length = data_args.cutoff_len
+    if data_args.template == "minicpmo5_5":
+        if training_args.per_device_train_batch_size != 1 or data_args.packing or data_args.neat_packing:
+            raise ValueError("MiniCPM-o 5.5 requires per-device batch size 1 and packing disabled.")
+        model_args.minicpmo55_sft = True
+        training_args.remove_unused_columns = False
     model_args.block_diag_attn = data_args.neat_packing
 
     # Log on each process the small summary

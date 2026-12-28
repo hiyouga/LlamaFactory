@@ -763,6 +763,11 @@ class ModelArguments(
         init=False,
         metadata={"help": "Whether use block diag attention or not, derived from `neat_packing`. Do not specify it."},
     )
+    minicpmo55_sft: bool = field(
+        default=False,
+        init=False,
+        metadata={"help": "Whether the MiniCPM-o 5.5 multimodal SFT path is active. Do not specify it."},
+    )
 
     def __post_init__(self):
         BaseModelArguments.__post_init__(self)

@@ -62,3 +62,28 @@ def test_sharegpt_converter():
         "_videos": None,
         "_audios": None,
     }
+
+
+def test_o55_agent_converter_resolves_relative_item(tmp_path):
+    dataset_attr = DatasetAttr(
+        "file",
+        "nested/agent.jsonl",
+        formatting="o55_agent",
+        agent_item="agent_item",
+    )
+    data_args = DataArguments(dataset_dir=str(tmp_path))
+    dataset_converter = get_dataset_converter("o55_agent", dataset_attr, data_args)
+    item = dataset_converter({"agent_item": "fixtures/agent.pt"})
+    assert item["_agent_item"] == str(tmp_path / "nested/fixtures/agent.pt")
+    with pytest.raises(ValueError, match="messages"):
+        dataset_converter({"agent_item": "fixtures/agent.pt", "messages": []})
+    assert item["_prompt"] == []
+    assert item["_response"] == []
+
+
+def test_o55_agent_default_column(tmp_path):
+    attr = DatasetAttr("file", "agent.jsonl", formatting="o55_agent")
+    convert = get_dataset_converter("o55_agent", attr, DataArguments(dataset_dir=str(tmp_path)))
+    assert convert({"agent_item": "file.pt"})["_agent_item"] == str(tmp_path / "file.pt")
+    with pytest.raises(ValueError, match="agent_item"):
+        convert({"agent_item": ""})

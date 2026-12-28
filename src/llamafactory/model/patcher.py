@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import os
 from types import MethodType
 from typing import TYPE_CHECKING, Any
 
@@ -350,6 +351,11 @@ def patch_processor(
     model_args: "ModelArguments",
 ) -> None:
     setattr(processor, "tokenizer", tokenizer)
+    if getattr(model_args, "minicpmo55_sft", False):
+        from o55_toolkit.batch import validate_processor
+
+        validate_processor(processor)
+
     setattr(processor, "image_max_pixels", model_args.image_max_pixels)
     setattr(processor, "image_min_pixels", model_args.image_min_pixels)
     setattr(processor, "image_do_pan_and_scan", model_args.image_do_pan_and_scan)
@@ -391,9 +397,15 @@ def patch_config(
         for dtype_name, dtype in [("fp16", torch.float16), ("bf16", torch.bfloat16), ("fp32", torch.float32)]:
             setattr(config, dtype_name, model_args.compute_dtype == dtype)
 
+    if getattr(model_args, "minicpmo55_sft", False):
+        from o55_toolkit.batch import validate_config
+
+        validate_config(config)
+
     if getattr(config, "model_type", None) == "minicpmo":
         setattr(config, "init_audio", True)
-        setattr(config, "init_tts", False)
+        train_tts = getattr(model_args, "minicpmo55_sft", False) and os.environ.get("O55_TTS") == "1"
+        setattr(config, "init_tts", train_tts)
 
     # replace the top-k gating method
     if getattr(config, "model_type", None) == "kimi_vl" and is_trainable:
@@ -456,6 +468,11 @@ def patch_model(
         model.generate.__func__
     ):
         model.generate = MethodType(GenerationMixin.generate, model)
+
+    if getattr(model_args, "minicpmo55_sft", False):
+        from o55_toolkit.model import prepare_model
+
+        prepare_model(model, tokenizer)
 
     if add_valuehead:
         prepare_valuehead_model(model)

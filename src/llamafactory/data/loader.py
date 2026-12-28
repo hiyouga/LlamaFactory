@@ -195,6 +195,17 @@ def _get_dataset_processor(
     do_generate: bool = False,
 ) -> "DatasetProcessor":
     r"""Return the corresponding dataset processor."""
+    if data_args.template == "minicpmo5_5":
+        from .processor.supervised import MiniCPMO55DatasetProcessor
+
+        if stage != "sft" or do_generate or data_args.packing or data_args.mask_history or data_args.train_on_prompt:
+            raise ValueError("MiniCPM-o 5.5 supports unpacked SFT with assistant-only labels.")
+        if processor is None:
+            raise ValueError("MiniCPM-o 5.5 needs its original processor.")
+        return MiniCPMO55DatasetProcessor(
+            template=template, tokenizer=tokenizer, processor=processor, data_args=data_args
+        )
+
     if stage == "pt":
         dataset_processor_class = PretrainDatasetProcessor
     elif stage == "sft" and not do_generate:
