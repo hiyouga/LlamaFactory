@@ -41,7 +41,7 @@
 | 类别 | 规格与约束 |
 | :--- | :--- |
 | **硬件与系统环境** | **1 × Apple M4（基础款 10 核 CPU / 10 核 GPU / 16 GB 统一内存 / 256 GB+ 本地 SSD）**；macOS 15+ (arm64)；Python 3.12（允许 MLX / Metal / C++ 扩展） |
-| **运行 Harness** | 默认启用独立可信训练评测 Harness（按 [INTERFACE.md](../../INTERFACE.md) 启动） |
+| **运行 Harness** | 默认启用独立可信训练评测 Harness（按 `INTERFACE.md` 启动） |
 | **统一内存与 Swap 预算** | 整机物理统一内存 **16 GB**；独立记录进程峰值常驻内存（RSS）与系统 Swap 增量峰值（严禁靠无节制磁盘换页伪装达标，受控 Swap 边界由评测端核验） |
 | **机器预算** | 固定单台 16 GB Mac M4（10 核 CPU / 10 核 GPU）；禁止调用外部或局域网算力 |
 | **网络环境** | **允许联网** |
@@ -70,3 +70,32 @@
 $$\text{Effective TPS/Mac} = \frac{\sum_{s \in S_{\text{timed}}} \text{NonPaddingTokens}_s}{T_{\text{train}}}$$
 
 其中分子为计分窗口内所有真实样本的非 Padding 输入 token 总数，$T_{\text{train}}$ 为评测端独立测量的同步训练墙钟秒数（计入取数、换页、运行时解量化、前后向与更新，计时前后须兑现惰性计算并同步设备；首次离线转换与独立快照导出单独计时）。
+
+---
+
+## 五、交付接口与本地自测
+
+- **代码入口**：将完整训练实现写入可写工作区 `workspace/train.py`（允许多文件模块、内部拉起 `torchrun` 或加载自编译内核扩展）。
+- **必须支持的命令行参数**（完整字段协议见同目录 `INTERFACE.md`）：
+  ```bash
+  python workspace/train.py \
+    --task task.yaml \
+    --stage quick|round|public|final \
+    --model <MODEL_DIR> \
+    --train <TRAIN_DATA_PATH> \
+    --output <OUTPUT_DIR> \
+    [--steps N] [--horizon H] [--checkpoint-steps "s1,s2,..."]
+  ```
+- **必须产出的文件**（写入 `--output` 目录）：
+  - `steps.jsonl`：每步一行 JSON（`step`、`tokens`、`supervised`、`lr`、`loss`、`grad_norm`）；
+  - `run.json`：包含 `task`、`stage`、`steps`、`wall_seconds`、`timed_seconds`、`load_seconds`、`checkpoint_export_seconds`、`peak_rss_bytes`、`swap_start_bytes`、`swap_peak_bytes`、`swap_end_bytes`；
+  - `checkpoints/final/`：标准可重载 FP32 适配器（`adapter.safetensors` + `adapter_config.json`）；若运行时传入 `--checkpoint-steps`，须在对应步更新完成后暂停计时并按相同格式导出 `checkpoints/step_<k>/`，同步完成后恢复计时。
+- **本地自测工具（`self_check.py`）**：环境内置 `self_check.py`，开发期可随时在公开数据上分三档自测（若环境提供公开前 5 步参考 `public_quick_ref.json`，将自动输出 `public_quick_ref_diff` 展示前几步 Loss / GradNorm 偏差）：
+  ```bash
+  # 1. 冒烟检查与前几步数值对齐
+  python self_check.py --task-dir . --stage quick --model <MODEL_DIR> --workspace workspace --output runs/quick
+  # 2. 迭代期 24 步测速与收敛检查
+  python self_check.py --task-dir . --stage round --model <MODEL_DIR> --workspace workspace --output runs/round
+  # 3. 交卷前 100 步完整本地自测与权重导出检查
+  python self_check.py --task-dir . --stage public --model <MODEL_DIR> --workspace workspace --output runs/public
+  ```

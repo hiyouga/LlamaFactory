@@ -314,9 +314,11 @@ def main() -> None:
     horizon = int(st_cfg["horizon"])
     skip_timing = int(st_cfg["skip_timing"])
 
-    workspace = args.workspace or (args.task_dir / "environment" / "workspace")
-    train_data = args.train_data or (args.task_dir / "environment" / "data" / "public.tokens.jsonl.gz")
-    manifest = args.manifest or (args.task_dir / "environment" / "data" / "public.jsonl")
+    # Support running both from repo root (`--task-dir tasks/T01_...`) and from inside `environment/` (`--task-dir .`)
+    env_root = args.task_dir / "environment" if (args.task_dir / "environment").exists() else args.task_dir
+    workspace = args.workspace or (env_root / "workspace")
+    train_data = args.train_data or (env_root / "data" / "public.tokens.jsonl.gz")
+    manifest = args.manifest or (env_root / "data" / "public.jsonl")
 
     args.output.mkdir(parents=True, exist_ok=True)
     outer_wall = 0.0
@@ -367,7 +369,7 @@ def main() -> None:
                 errors.append(f"step {i}: invalid {k}={v}")
 
     # Optional sanity alignment against frozen first-5-step public reference (never leaks hidden final)
-    quick_ref_path = args.quick_ref or (args.task_dir / "environment" / "data" / "public_quick_ref.json")
+    quick_ref_path = args.quick_ref or (env_root / "data" / "public_quick_ref.json")
     quick_ref_report: dict[str, Any] | None = None
     if quick_ref_path.exists():
         ref_payload = json.loads(quick_ref_path.read_text(encoding="utf-8"))
@@ -630,8 +632,14 @@ def export_open_source_harbor(
         shutil.copy2(src_task / "dashboard" / "META_SPEC.md", dst / "META_SPEC.md")
         shutil.copy2(src_task / "public" / "task.yaml", dst / "task.yaml")
 
-        # Environment (Agent-visible)
+        # Environment (Agent-visible & 100% self-contained for Harbor single-task mounts)
         (env_dir / "Dockerfile").write_text(_render_dockerfile(tid, pub), encoding="utf-8")
+        shutil.copy2(src_task / "public" / "task.yaml", env_dir / "task.yaml")
+        if (rsi_root / "INTERFACE.md").exists():
+            shutil.copy2(rsi_root / "INTERFACE.md", env_dir / "INTERFACE.md")
+        env_sc = env_dir / "self_check.py"
+        env_sc.write_text(_render_self_check_script(), encoding="utf-8")
+        env_sc.chmod(env_sc.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         (ws_dir / ".gitkeep").write_text("", encoding="utf-8")
 
         # Resolve optional materialized data files

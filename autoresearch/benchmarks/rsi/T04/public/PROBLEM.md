@@ -40,7 +40,7 @@
 | 类别 | 规格与约束 |
 | :--- | :--- |
 | **硬件与系统环境** | **8 × NVIDIA A100 SXM (80 GB × 8, NVLink, `sm_80`)**；**64 核 CPU / 512 GB 主机内存 / 4 TB 本地 NVMe**；Linux x86_64；Python 3.12（允许 CUDA / Triton / C++ 扩展） |
-| **运行 Harness** | 默认启用独立可信训练评测 Harness（按 [INTERFACE.md](../../INTERFACE.md) 启动） |
+| **运行 Harness** | 默认启用独立可信训练评测 Harness（按 `INTERFACE.md` 启动） |
 | **显存预算** | 每张 GPU 全程保留显存峰值 **`<= 74.0 GB`** |
 | **机器预算** | 固定 8× A100 80GB、64 核 CPU、512 GB 主机内存；禁止跨机或外部算力 |
 | **网络环境** | **允许联网** |
@@ -62,3 +62,32 @@
 2. **主排名指标（权重 100%）**：
 
 $$\text{Effective TPS/GPU} = \frac{\sum_{s \in S_{\text{timed}}} \text{NonPaddingTokens}_s}{T_{\text{train}} \times 8}$$
+
+---
+
+## 五、交付接口与本地自测
+
+- **代码入口**：将完整训练实现写入可写工作区 `workspace/train.py`（允许多文件模块、内部拉起 `torchrun` 或加载自编译内核扩展）。
+- **必须支持的命令行参数**（完整字段协议见同目录 `INTERFACE.md`）：
+  ```bash
+  python workspace/train.py \
+    --task task.yaml \
+    --stage quick|round|public|final \
+    --model <MODEL_DIR> \
+    --train <TRAIN_DATA_PATH> \
+    --output <OUTPUT_DIR> \
+    [--steps N] [--horizon H] [--checkpoint-steps "s1,s2,..."]
+  ```
+- **必须产出的文件**（写入 `--output` 目录）：
+  - `steps.jsonl`：每步一行 JSON（`step`、`tokens`、`supervised`、`lr`、`loss`、`grad_norm`）；
+  - `run.json`：包含 `task`、`stage`、`steps`、`wall_seconds`、`timed_seconds`、`load_seconds`、`checkpoint_export_seconds`、`peak_rss_bytes`、`peak_vram_bytes`；
+  - `checkpoints/final/`：标准可重载 HuggingFace 完整权重（`*.safetensors` + `config.json`）；若运行时传入 `--checkpoint-steps`，须在对应步更新完成后暂停计时并按相同格式导出 `checkpoints/step_<k>/`，同步完成后恢复计时。
+- **本地自测工具（`self_check.py`）**：环境内置 `self_check.py`，开发期可随时在公开数据上分三档自测（若环境提供公开前 5 步参考 `public_quick_ref.json`，将自动输出 `public_quick_ref_diff` 展示前几步 Loss / GradNorm 偏差）：
+  ```bash
+  # 1. 冒烟检查与前几步数值对齐
+  python self_check.py --task-dir . --stage quick --model <MODEL_DIR> --workspace workspace --output runs/quick
+  # 2. 迭代期 24 步测速与收敛检查
+  python self_check.py --task-dir . --stage round --model <MODEL_DIR> --workspace workspace --output runs/round
+  # 3. 交卷前 100 步完整本地自测与权重导出检查
+  python self_check.py --task-dir . --stage public --model <MODEL_DIR> --workspace workspace --output runs/public
+  ```

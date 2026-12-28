@@ -170,6 +170,8 @@ class TestRSIBenchmarkV2(unittest.TestCase):
                 self.assertTrue((tdir / "instruction.md").exists(), f"missing {slug}/instruction.md")
                 self.assertTrue((tdir / "META_SPEC.md").exists(), f"missing {slug}/META_SPEC.md")
                 self.assertTrue((tdir / "task.yaml").exists(), f"missing {slug}/task.yaml")
+                self.assertTrue((tdir / "environment" / "INTERFACE.md").exists())
+                self.assertTrue((tdir / "environment" / "self_check.py").exists())
                 self.assertTrue((tdir / "environment" / "data_manifest.json").exists())
                 self.assertTrue((tdir / "tests" / "test.sh").exists())
                 self.assertTrue((tdir / "tests" / "rubric.yaml").exists())
