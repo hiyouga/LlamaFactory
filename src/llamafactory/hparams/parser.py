@@ -690,6 +690,7 @@ def get_train_args(args: dict[str, Any] | list[str] | None = None) -> _TRAIN_CLS
     if data_args.template == "minicpmo5_5":
         if training_args.per_device_train_batch_size != 1 or data_args.packing or data_args.neat_packing:
             raise ValueError("MiniCPM-o 5.5 requires per-device batch size 1 and packing disabled.")
+        check_version("o55_toolkit==0.2.0", mandatory=True)
         model_args.minicpmo55_sft = True
         training_args.remove_unused_columns = False
     model_args.block_diag_attn = data_args.neat_packing

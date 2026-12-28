@@ -1,3 +1,4 @@
+### Install model-specific dependencies: `pip install -r requirements/minicpmo5_5.txt`
 model_name_or_path: openbmb/MiniCPM-o-5_5
 trust_remote_code: true
 template: minicpmo5_5
