@@ -124,6 +124,16 @@ class UlyssesAttention(torch.nn.Module):
         Returns:
             * output (Tensor): context output
         """
+        sp_world_size = get_ulysses_sequence_parallel_world_size(self.spg)
+        kv_heads = key.shape[self.scatter_idx]
+        if kv_heads < sp_world_size:
+            if sp_world_size % kv_heads != 0:
+                raise ValueError(f"cp_size ({sp_world_size}) must be divisible by num_key_value_heads ({kv_heads}).")
+            # Replicate KV heads contiguously so each CP rank receives the KV head matching its Q head shard.
+            repeat_factor = sp_world_size // kv_heads
+            key = key.repeat_interleave(repeat_factor, dim=self.scatter_idx)
+            value = value.repeat_interleave(repeat_factor, dim=self.scatter_idx)
+
         # TODO Merge three alltoall calls into one
         # TODO (Reza): change the api on the megatron-deepspeed side so that we only receive all data (q,k, and v) together!
         # in shape : e.g.,  [s/p:h:]
@@ -136,7 +146,6 @@ class UlyssesAttention(torch.nn.Module):
         if softmax_scale is None:
             softmax_scale = q.shape[-1] ** -0.5
 
-        sp_world_size = get_ulysses_sequence_parallel_world_size(self.spg)
         # HF FlashAttention only uses 2-D position IDs to detect packed sequences.
         position_ids = _get_text_position_ids(position_ids)
         if position_ids is not None:
@@ -261,7 +270,10 @@ def apply_ulysses_attention(model, cp_size: int, group: dist.ProcessGroup) -> No
         )
 
     assert num_attention_heads % cp_size == 0, "num_attention_heads must be divisible by cp_size"
-    assert num_key_value_heads % cp_size == 0, "num_key_value_heads must be divisible by cp_size"
+    assert num_key_value_heads % cp_size == 0 or cp_size % num_key_value_heads == 0, (
+        f"Either num_key_value_heads ({num_key_value_heads}) must be divisible by cp_size ({cp_size}) "
+        f"or cp_size must be divisible by num_key_value_heads."
+    )
 
     origin_attn = transformers.modeling_flash_attention_utils._flash_attention_forward
     new_flash_attention_forward = partial(
