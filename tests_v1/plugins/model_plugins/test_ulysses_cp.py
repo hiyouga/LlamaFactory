@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+import torch.distributed as dist
 import torch.multiprocessing as mp
 from torch import nn
 
@@ -26,6 +27,7 @@ from llamafactory.v1.config.training_args import TrainingArguments
 from llamafactory.v1.core.model_engine import ModelEngine
 from llamafactory.v1.plugins.model_plugins.parallelization import ulysses
 from llamafactory.v1.plugins.model_plugins.parallelization.batch import prepare_sequence_parallel_batch
+from llamafactory.v1.plugins.model_plugins.parallelization.seq_comm import SeqAllToAll4D, SeqAllToAllPacked4D
 from llamafactory.v1.plugins.model_plugins.parallelization.sequence_parallel import (
     SequenceParallelModelPlugin,
     sequence_parallel_loss,
@@ -42,6 +44,7 @@ def test_qwen3_5_broadcast_position_ids_keep_packed_boundaries(monkeypatch: pyte
     captured = {}
 
     monkeypatch.setattr(ulysses.SeqAllToAll4D, "apply", lambda _, tensor, *__: tensor)
+    monkeypatch.setattr(ulysses.SeqAllToAllPacked4D, "apply", lambda _g, _s, _ga, *tensors: tensors)
     monkeypatch.setattr(ulysses, "get_ulysses_sequence_parallel_world_size", lambda _: 2)
 
     def fake_all_gather(outputs, tensor, **_):
@@ -204,3 +207,218 @@ def test_prepare_multimodal_sequence_parallel_batch_preserves_encoder_inputs_and
         assert prepared.local_shift_labels.tolist() == ([[2, 3]] if rank == 0 else [[IGNORE_INDEX, IGNORE_INDEX]])
         assert prepared.local_shift_loss_weights.tolist() == ([[0.5, 2.0]] if rank == 0 else [[0.0, 0.0]])
         assert prepared.global_loss_weight_sum.item() == 2.5
+
+
+def _test_packed_all_to_all_worker(rank: int, world_size: int, master_port: int):
+    dist.init_process_group(
+        backend="gloo",
+        init_method=f"tcp://127.0.0.1:{master_port}",
+        rank=rank,
+        world_size=world_size,
+    )
+    try:
+        group = dist.group.WORLD
+        torch.manual_seed(100 + rank)
+
+        # Case 1: GQA (different Q vs K/V head counts), scatter=2 -> gather=1
+        q_ref = torch.randn(2, 3, 8, 16, requires_grad=True)
+        k_ref = torch.randn(2, 3, 2, 16, requires_grad=True)
+        v_ref = torch.randn(2, 3, 2, 16, requires_grad=True)
+
+        q_p = q_ref.detach().clone().requires_grad_(True)
+        k_p = k_ref.detach().clone().requires_grad_(True)
+        v_p = v_ref.detach().clone().requires_grad_(True)
+
+        ref_outs = (
+            SeqAllToAll4D.apply(group, q_ref, 2, 1),
+            SeqAllToAll4D.apply(group, k_ref, 2, 1),
+            SeqAllToAll4D.apply(group, v_ref, 2, 1),
+        )
+        packed_outs = SeqAllToAllPacked4D.apply(group, 2, 1, q_p, k_p, v_p)
+
+        weights = [torch.randn_like(o) for o in ref_outs]
+        for ref_o, pack_o in zip(ref_outs, packed_outs):
+            torch.testing.assert_close(pack_o, ref_o, rtol=0, atol=0)
+
+        sum((o * w).sum() for o, w in zip(ref_outs, weights)).backward()
+        sum((o * w).sum() for o, w in zip(packed_outs, weights)).backward()
+        for ref_in, pack_in in zip((q_ref, k_ref, v_ref), (q_p, k_p, v_p)):
+            torch.testing.assert_close(pack_in.grad, ref_in.grad, rtol=0, atol=0)
+
+        # Case 2: Heterogeneous GDN shapes + mixed dtypes + non-grad tensor
+        gdn_refs = [
+            torch.randn(1, 4, 4, 8, dtype=torch.bfloat16, requires_grad=True),
+            torch.randn(1, 4, 4, 8, dtype=torch.bfloat16, requires_grad=True),
+            torch.randn(1, 4, 8, 12, dtype=torch.bfloat16, requires_grad=True),
+            torch.randn(1, 4, 8, 12, dtype=torch.bfloat16, requires_grad=False),
+            torch.randn(1, 4, 8, 1, dtype=torch.float32, requires_grad=True),
+            torch.randn(1, 4, 8, 1, dtype=torch.float32, requires_grad=True),
+        ]
+        gdn_packed = [t.detach().clone().requires_grad_(t.requires_grad) for t in gdn_refs]
+
+        gdn_ref_outs = tuple(SeqAllToAll4D.apply(group, t, 2, 1) for t in gdn_refs)
+        gdn_pack_outs = SeqAllToAllPacked4D.apply(group, 2, 1, *gdn_packed)
+        gdn_weights = [torch.randn_like(o) for o in gdn_ref_outs]
+
+        for ref_o, pack_o in zip(gdn_ref_outs, gdn_pack_outs):
+            torch.testing.assert_close(pack_o, ref_o, rtol=0, atol=0)
+
+        sum((o * w).sum() for o, w in zip(gdn_ref_outs, gdn_weights) if o.requires_grad).backward()
+        sum((o * w).sum() for o, w in zip(gdn_pack_outs, gdn_weights) if o.requires_grad).backward()
+        for ref_in, pack_in in zip(gdn_refs, gdn_packed):
+            if ref_in.requires_grad:
+                torch.testing.assert_close(pack_in.grad, ref_in.grad, rtol=0, atol=0)
+            else:
+                assert pack_in.grad is None
+
+        # Case 3: Reverse direction (scatter=1, gather=2)
+        rev_a = torch.randn(2, 6, 4, 8, requires_grad=True)
+        rev_b = torch.randn(2, 6, 2, 4, requires_grad=True)
+        rev_a_p = rev_a.detach().clone().requires_grad_(True)
+        rev_b_p = rev_b.detach().clone().requires_grad_(True)
+
+        rev_ref = (SeqAllToAll4D.apply(group, rev_a, 1, 2), SeqAllToAll4D.apply(group, rev_b, 1, 2))
+        rev_pack = SeqAllToAllPacked4D.apply(group, 1, 2, rev_a_p, rev_b_p)
+        rev_w = [torch.randn_like(o) for o in rev_ref]
+        for ref_o, pack_o in zip(rev_ref, rev_pack):
+            torch.testing.assert_close(pack_o, ref_o, rtol=0, atol=0)
+
+        sum((o * w).sum() for o, w in zip(rev_ref, rev_w)).backward()
+        sum((o * w).sum() for o, w in zip(rev_pack, rev_w)).backward()
+        torch.testing.assert_close(rev_a_p.grad, rev_a.grad, rtol=0, atol=0)
+        torch.testing.assert_close(rev_b_p.grad, rev_b.grad, rtol=0, atol=0)
+    finally:
+        dist.destroy_process_group()
+
+
+def test_seq_all_to_all_packed_matches_individual_distributed():
+    master_port = find_available_port()
+    mp.spawn(_test_packed_all_to_all_worker, args=(2, master_port), nprocs=2)
+
+
+def test_ulysses_reuses_hook_metadata_without_all_gather(monkeypatch: pytest.MonkeyPatch):
+    fake_group = object()
+    all_gather_calls = 0
+
+    def fail_if_all_gather(*_, **__):
+        nonlocal all_gather_calls
+        all_gather_calls += 1
+        raise AssertionError("Unexpected dist.all_gather when hook metadata is cached.")
+
+    monkeypatch.setattr(ulysses.dist, "all_gather", fail_if_all_gather)
+    monkeypatch.setattr(ulysses.SeqAllToAll4D, "apply", lambda _, tensor, *__: tensor)
+    monkeypatch.setattr(ulysses.SeqAllToAllPacked4D, "apply", lambda _g, _s, _ga, *tensors: tensors)
+    monkeypatch.setattr(ulysses, "get_ulysses_sequence_parallel_world_size", lambda _: 2)
+
+    device_mesh = {"cp": SimpleNamespace(size=lambda: 2, get_local_rank=lambda: 0, get_group=lambda: fake_group)}
+    monkeypatch.setattr(
+        hook_module, "DistributedInterface", lambda: SimpleNamespace(get_device_mesh=lambda _d: device_mesh)
+    )
+
+    model = nn.Module()
+    boundary = _RecordingLanguageModel()
+    model.base_model = boundary
+    hook_module.install_sequence_parallel_hook(model)
+
+    captured = []
+
+    def fake_attention(query, _key, _value, attention_mask, **kwargs):
+        captured.append((kwargs["position_ids"], attention_mask))
+        return query
+
+    attention = ulysses.UlyssesAttention(sequence_process_group=fake_group, attn_fn=fake_attention)
+    q = torch.zeros(1, 3, 4, 8)
+    k = torch.zeros(1, 3, 2, 8)
+    v = torch.zeros(1, 3, 2, 8)
+
+    try:
+        # 1) All-ones 2D mask collapses to None once in hook; repeated calls (layers + recompute) do 0 all_gathers.
+        global_pos = torch.tensor([[0, 1, 2, 0, 1, 2]])
+        out = boundary(
+            input_ids=torch.zeros(1, 6, dtype=torch.long),
+            attention_mask=torch.ones(1, 6, dtype=torch.long),
+            position_ids=global_pos,
+        )
+        attention(q, k, v, out["attention_mask"], 6, position_ids=out["position_ids"])
+        attention(q, k, v, None, 6, position_ids=out["position_ids"])  # recompute / HF-dropped local mask
+        assert all_gather_calls == 0
+        assert len(captured) == 2
+        for pos, mask in captured:
+            assert pos.tolist() == [[0, 1, 2, 0, 1, 2]]
+            assert mask is None
+
+        # 2) Padded 2D mask preserved even if local rank's shard had its all-ones mask dropped to None by HF.
+        captured.clear()
+        padded_mask = torch.tensor([[1, 1, 1, 1, 0, 0]])
+        out = boundary(
+            input_ids=torch.zeros(1, 6, dtype=torch.long),
+            attention_mask=padded_mask,
+            position_ids=global_pos,
+        )
+        attention(q, k, v, None, 6, position_ids=out["position_ids"])
+        assert all_gather_calls == 0
+        assert captured[0][1].tolist() == [[1, 1, 1, 1, 0, 0]]
+        assert captured[0][1].dtype == torch.int64
+    finally:
+        ulysses.clear_sequence_parallel_metadata()
+
+
+def test_gdn_forward_packs_all_six_projections(monkeypatch: pytest.MonkeyPatch):
+    import llamafactory.v1.plugins.model_plugins.parallelization.gdn_attention as gdn_module
+
+    fake_group = object()
+    packed_calls = []
+    single_calls = []
+
+    def fake_packed(_group, scatter_dim, gather_dim, *tensors):
+        packed_calls.append((scatter_dim, gather_dim, len(tensors)))
+        return tuple(t.reshape(t.shape[0], t.shape[1] * 2, t.shape[2] // 2, t.shape[3]) for t in tensors)
+
+    def fake_single(_group, tensor, scatter_dim, gather_dim):
+        single_calls.append((scatter_dim, gather_dim))
+        return tensor.reshape(tensor.shape[0], tensor.shape[1] // 2, tensor.shape[2] * 2, tensor.shape[3])
+
+    monkeypatch.setattr(gdn_module, "get_ulysses_sequence_parallel_world_size", lambda: 2)
+    monkeypatch.setattr(gdn_module, "get_ulysses_sequence_parallel_group", lambda: fake_group)
+    monkeypatch.setattr(gdn_module.SeqAllToAllPacked4D, "apply", fake_packed)
+    monkeypatch.setattr(gdn_module.SeqAllToAll4D, "apply", fake_single)
+    monkeypatch.setattr(
+        gdn_module,
+        "get_parameter_local_cp",
+        lambda param, dim, cp_group=None, split_sections=None: (
+            torch.cat([p[: p.shape[dim] // 2] for p in torch.split(param, split_sections, dim=dim)], dim=dim)
+            if split_sections
+            else param[: param.shape[dim] // 2]
+        ),
+    )
+
+    class _DummyGDN(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.num_k_heads = 2
+            self.num_v_heads = 4
+            self.head_k_dim = 4
+            self.head_v_dim = 4
+            self.key_dim = self.num_k_heads * self.head_k_dim
+            self.value_dim = self.num_v_heads * self.head_v_dim
+            self.conv_dim = self.key_dim * 2 + self.value_dim
+            self.in_proj_qkv = nn.Linear(8, self.conv_dim, bias=False)
+            self.in_proj_z = nn.Linear(8, self.value_dim, bias=False)
+            self.in_proj_b = nn.Linear(8, self.num_v_heads, bias=False)
+            self.in_proj_a = nn.Linear(8, self.num_v_heads, bias=False)
+            self.conv1d = nn.Conv1d(self.conv_dim, self.conv_dim, kernel_size=1, groups=self.conv_dim, bias=False)
+            self.causal_conv1d_fn = None
+            self.act = nn.Identity()
+            self.A_log = nn.Parameter(torch.zeros(self.num_v_heads))
+            self.dt_bias = nn.Parameter(torch.zeros(self.num_v_heads))
+            self.norm = lambda x, _z: x
+            self.out_proj = nn.Linear(self.value_dim, 8, bias=False)
+
+        def chunk_gated_delta_rule(self, q, _k, v, **_kwargs):
+            return v, None
+
+    gdn = _DummyGDN()
+    out = gdn_module.gdn_forward_with_cp(gdn, torch.randn(1, 3, 8))
+    assert out.shape == (1, 3, 8)
+    assert packed_calls == [(2, 1, 6)]
+    assert single_calls == [(1, 2)]

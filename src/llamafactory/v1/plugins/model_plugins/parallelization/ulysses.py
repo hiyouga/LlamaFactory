@@ -16,6 +16,7 @@
 # limitations under the License.
 
 import sys
+from dataclasses import dataclass
 from functools import partial
 from typing import Any, Optional
 
@@ -26,18 +27,86 @@ from torch import Tensor
 from torch.distributed import ProcessGroup
 
 from ....utils import logging
-from .seq_comm import SeqAllToAll4D
+from .seq_comm import SeqAllToAll4D, SeqAllToAllPacked4D
 
 
 logger = logging.get_logger(__name__)
 
 _ULYSSES_SEQUENCE_PARALLEL_GROUP = None
+_SEQUENCE_PARALLEL_METADATA: Optional["_SequenceParallelMetadata"] = None
+
+
+@dataclass(frozen=True)
+class _SequenceParallelMetadata:
+    group: Optional[dist.ProcessGroup]
+    batch_size: int
+    global_seq_len: int
+    device: torch.device
+    position_ids: Optional[Tensor]
+    attention_mask: Optional[Tensor]
+    attention_mask_valid: bool
+
+
+def set_sequence_parallel_metadata(
+    *,
+    group: Optional[dist.ProcessGroup],
+    batch_size: int,
+    global_seq_len: int,
+    device: torch.device,
+    position_ids: Optional[Tensor],
+    attention_mask: Optional[Tensor],
+) -> None:
+    """Cache global CP metadata before the language-boundary split so layers skip redundant collectives."""
+    global _SEQUENCE_PARALLEL_METADATA
+    text_position_ids = _get_text_position_ids(position_ids)
+    cached_mask: Optional[Tensor] = None
+    attention_mask_valid = attention_mask is None or attention_mask.ndim == 2
+    if attention_mask is not None and attention_mask.ndim == 2:
+        # Collapse an all-ones 2-D padding mask once per forward; preserve 0/1 padding and multi-doc masks.
+        if not bool(torch.all(attention_mask == 1)):
+            cached_mask = attention_mask.to(torch.int64).contiguous()
+
+    _SEQUENCE_PARALLEL_METADATA = _SequenceParallelMetadata(
+        group=group,
+        batch_size=batch_size,
+        global_seq_len=global_seq_len,
+        device=device,
+        position_ids=text_position_ids,
+        attention_mask=cached_mask,
+        attention_mask_valid=attention_mask_valid,
+    )
+
+
+def get_sequence_parallel_metadata(
+    *,
+    group: Optional[dist.ProcessGroup],
+    batch_size: int,
+    global_seq_len: int,
+    device: torch.device,
+) -> Optional[_SequenceParallelMetadata]:
+    """Return cached global CP metadata when it matches the active group and tensor layout."""
+    meta = _SEQUENCE_PARALLEL_METADATA
+    if (
+        meta is not None
+        and meta.group is group
+        and meta.batch_size == batch_size
+        and meta.global_seq_len == global_seq_len
+        and meta.device == device
+    ):
+        return meta
+    return None
+
+
+def clear_sequence_parallel_metadata() -> None:
+    global _SEQUENCE_PARALLEL_METADATA
+    _SEQUENCE_PARALLEL_METADATA = None
 
 
 def set_ulysses_sequence_parallel_group(group: dist.ProcessGroup):
     """Set ulysses sequence parallel process group."""
     global _ULYSSES_SEQUENCE_PARALLEL_GROUP
     _ULYSSES_SEQUENCE_PARALLEL_GROUP = group
+    clear_sequence_parallel_metadata()
 
 
 def get_ulysses_sequence_parallel_group() -> Optional[dist.ProcessGroup]:
@@ -124,48 +193,62 @@ class UlyssesAttention(torch.nn.Module):
         Returns:
             * output (Tensor): context output
         """
-        # TODO Merge three alltoall calls into one
-        # TODO (Reza): change the api on the megatron-deepspeed side so that we only receive all data (q,k, and v) together!
         # in shape : e.g.,  [s/p:h:]
         # (bs, seq_len/N, head_cnt, head_size) -> (bs, seq_len, head_cnt/N, head_size)
         # scatter 2, gather 1
-        q = SeqAllToAll4D.apply(self.spg, query, self.scatter_idx, self.gather_idx)
-        k = SeqAllToAll4D.apply(self.spg, key, self.scatter_idx, self.gather_idx)
-        v = SeqAllToAll4D.apply(self.spg, value, self.scatter_idx, self.gather_idx)
+        q, k, v = SeqAllToAllPacked4D.apply(self.spg, self.scatter_idx, self.gather_idx, query, key, value)
 
         if softmax_scale is None:
             softmax_scale = q.shape[-1] ** -0.5
 
-        sp_world_size = get_ulysses_sequence_parallel_world_size(self.spg)
+        meta = get_sequence_parallel_metadata(
+            group=self.spg,
+            batch_size=query.shape[0],
+            global_seq_len=query_length,
+            device=query.device,
+        )
+
         # HF FlashAttention only uses 2-D position IDs to detect packed sequences.
         position_ids = _get_text_position_ids(position_ids)
-        if position_ids is not None:
+        if meta is not None and ((position_ids is None) == (meta.position_ids is None)):
+            position_ids = meta.position_ids
+        elif position_ids is not None:
+            sp_world_size = get_ulysses_sequence_parallel_world_size(self.spg)
             global_position_ids = [torch.empty_like(position_ids) for _ in range(sp_world_size)]
             dist.all_gather(global_position_ids, position_ids, group=self.spg)
             position_ids = torch.cat(global_position_ids, dim=-1).contiguous()
 
-        # HF may turn an all-ones local attention_mask into None before this
-        # function. Under CP, different ranks can then disagree: some local
-        # shards still contain padding and keep a mask, while others see None.
-        # Synchronize that boolean first so every rank takes the same collective
-        # path below.
-        has_attention_mask = torch.tensor([attention_mask is not None], dtype=torch.int64, device=query.device)
-        global_has_attention_mask = [torch.empty_like(has_attention_mask) for _ in range(sp_world_size)]
-        dist.all_gather(global_has_attention_mask, has_attention_mask, group=self.spg)
+        use_cached_mask = (
+            meta is not None
+            and meta.attention_mask_valid
+            and (attention_mask is None or (attention_mask.ndim == 2 and attention_mask.shape == query.shape[:2]))
+        )
+        if use_cached_mask:
+            attention_mask = meta.attention_mask
+        else:
+            sp_world_size = get_ulysses_sequence_parallel_world_size(self.spg)
+            # HF may turn an all-ones local attention_mask into None before this
+            # function. Under CP, different ranks can then disagree: some local
+            # shards still contain padding and keep a mask, while others see None.
+            # Synchronize that boolean first so every rank takes the same collective
+            # path below.
+            has_attention_mask = torch.tensor([attention_mask is not None], dtype=torch.int64, device=query.device)
+            global_has_attention_mask = [torch.empty_like(has_attention_mask) for _ in range(sp_world_size)]
+            dist.all_gather(global_has_attention_mask, has_attention_mask, group=self.spg)
 
-        # Padded path: at least one shard has real padding, so rebuild the full
-        # sequence mask for all ranks. Ranks whose local mask was optimized away
-        # contribute an all-ones shard.
-        if torch.any(torch.stack(global_has_attention_mask)):
-            if attention_mask is None:
-                attention_mask = torch.ones(query.shape[0], query.shape[1], dtype=torch.int64, device=query.device)
-            else:
-                attention_mask = attention_mask.to(torch.int64)
+            # Padded path: at least one shard has real padding, so rebuild the full
+            # sequence mask for all ranks. Ranks whose local mask was optimized away
+            # contribute an all-ones shard.
+            if torch.any(torch.stack(global_has_attention_mask)):
+                if attention_mask is None:
+                    attention_mask = torch.ones(query.shape[0], query.shape[1], dtype=torch.int64, device=query.device)
+                else:
+                    attention_mask = attention_mask.to(torch.int64)
 
-            attention_mask = attention_mask.contiguous()
-            global_attention_mask = [torch.empty_like(attention_mask) for _ in range(sp_world_size)]
-            dist.all_gather(global_attention_mask, attention_mask, group=self.spg)
-            attention_mask = torch.cat(global_attention_mask, dim=1).contiguous()
+                attention_mask = attention_mask.contiguous()
+                global_attention_mask = [torch.empty_like(attention_mask) for _ in range(sp_world_size)]
+                dist.all_gather(global_attention_mask, attention_mask, group=self.spg)
+                attention_mask = torch.cat(global_attention_mask, dim=1).contiguous()
 
         # Packed/dense path: no rank has a mask, so leave attention_mask as None.
         # HF can then use position_ids for padding-free packed varlen attention,

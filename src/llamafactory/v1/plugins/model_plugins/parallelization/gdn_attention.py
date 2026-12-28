@@ -18,8 +18,9 @@ import torch.distributed as dist
 import torch.nn.functional as F
 
 from ....utils import logging
-from .seq_comm import SeqAllToAll4D
+from .seq_comm import SeqAllToAll4D, SeqAllToAllPacked4D
 from .ulysses import (
+    get_sequence_parallel_metadata,
     get_ulysses_sequence_parallel_group,
     get_ulysses_sequence_parallel_world_size,
 )
@@ -78,10 +79,10 @@ def get_parameter_local_cp(param, dim, cp_group, split_sections=None):
 def gdn_forward_with_cp(self, hidden_states, attention_mask=None, **kwargs):
     """GDN forward with Context Parallel support.
 
-    Uses SeqAllToAll4D (same as UlyssesAttention) for all all_to_all operations.
-    Each component (Q/K/V/z/b/a) is independently reshaped to 4D and all_to_all'd
-    with scatter heads / gather seq, avoiding the bug where uniform hidden-split on
-    merged qkv gives rank-0 [Q+K] and rank-1 [V].
+    Packs Q/K/V/z/b/a into a single SeqAllToAllPacked4D call (scatter heads,
+    gather seq) so each sub-group keeps proportional head distribution across
+    ranks without issuing six separate collectives, and uses SeqAllToAll4D for
+    the output transpose back to CP layout.
 
     Falls back to self.original_forward when cp_size <= 1.
     """
@@ -106,9 +107,18 @@ def gdn_forward_with_cp(self, hidden_states, attention_mask=None, **kwargs):
     position_ids = kwargs.get("position_ids", None)
     cu_seqlens = None
     if position_ids is not None and batch_size == 1:
-        global_position_ids = [torch.empty_like(position_ids) for _ in range(cp_size)]
-        dist.all_gather(global_position_ids, position_ids, group=cp_group)
-        global_position_ids = torch.cat(global_position_ids, dim=-1).contiguous()
+        meta = get_sequence_parallel_metadata(
+            group=cp_group,
+            batch_size=batch_size,
+            global_seq_len=full_seq_len,
+            device=hidden_states.device,
+        )
+        if meta is not None and meta.position_ids is not None:
+            global_position_ids = meta.position_ids
+        else:
+            global_position_ids = [torch.empty_like(position_ids) for _ in range(cp_size)]
+            dist.all_gather(global_position_ids, position_ids, group=cp_group)
+            global_position_ids = torch.cat(global_position_ids, dim=-1).contiguous()
         try:
             from transformers.modeling_flash_attention_utils import prepare_fa_kwargs_from_position_ids
 
@@ -126,25 +136,19 @@ def gdn_forward_with_cp(self, hidden_states, attention_mask=None, **kwargs):
     # proportional head distribution across ranks.
     q_proj, k_proj, v_proj = torch.split(qkv, [self.key_dim, self.key_dim, self.value_dim], dim=-1)
 
-    # CP->HP all_to_all for each component: scatter heads (dim=2), gather seq (dim=1)
+    # Fused CP->HP all_to_all across all six components: scatter heads (dim=2), gather seq (dim=1)
     # [B, S/cp, heads, head_dim] -> [B, S, heads/cp, head_dim]
-    q_proj = q_proj.reshape(batch_size, seq_len, self.num_k_heads, self.head_k_dim)
-    q_proj = SeqAllToAll4D.apply(cp_group, q_proj, 2, 1)
-
-    k_proj = k_proj.reshape(batch_size, seq_len, self.num_k_heads, self.head_k_dim)
-    k_proj = SeqAllToAll4D.apply(cp_group, k_proj, 2, 1)
-
-    v_proj = v_proj.reshape(batch_size, seq_len, self.num_v_heads, self.head_v_dim)
-    v_proj = SeqAllToAll4D.apply(cp_group, v_proj, 2, 1)
-
-    z = z.reshape(batch_size, seq_len, self.num_v_heads, self.head_v_dim)
-    z = SeqAllToAll4D.apply(cp_group, z, 2, 1)
-
-    b = b.reshape(batch_size, seq_len, self.num_v_heads, 1)
-    b = SeqAllToAll4D.apply(cp_group, b, 2, 1)
-
-    a = a.reshape(batch_size, seq_len, self.num_v_heads, 1)
-    a = SeqAllToAll4D.apply(cp_group, a, 2, 1)
+    q_proj, k_proj, v_proj, z, b, a = SeqAllToAllPacked4D.apply(
+        cp_group,
+        2,
+        1,
+        q_proj.reshape(batch_size, seq_len, self.num_k_heads, self.head_k_dim),
+        k_proj.reshape(batch_size, seq_len, self.num_k_heads, self.head_k_dim),
+        v_proj.reshape(batch_size, seq_len, self.num_v_heads, self.head_v_dim),
+        z.reshape(batch_size, seq_len, self.num_v_heads, self.head_v_dim),
+        b.reshape(batch_size, seq_len, self.num_v_heads, 1),
+        a.reshape(batch_size, seq_len, self.num_v_heads, 1),
+    )
 
     # Merge Q/K/V for conv1d (conv1d requires merged qkv)
     q_flat = q_proj.reshape(batch_size, full_seq_len, self.key_dim // cp_size)
