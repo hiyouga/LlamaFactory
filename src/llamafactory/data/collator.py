@@ -544,6 +544,9 @@ class SFTDataCollatorWith4DAttentionMask(MultiModalDataCollatorForSeq2Seq):
                 features[key] = value.index_select(1, non_padding_indices)
 
     def __call__(self, features: list[dict[str, Any]]) -> dict[str, "torch.Tensor"]:
+        if hasattr(self.template.mm_plugin, "collate_sft"):
+            return self.template.mm_plugin.collate_sft(features, self.processor)
+
         features = super().__call__(features)
         has_dummy_image = features.pop("has_dummy_image", False)
         if self.block_diag_attn and self.attn_implementation != "flash_attention_2":

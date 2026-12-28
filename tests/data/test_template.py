@@ -167,6 +167,81 @@ def test_exaone45_ignores_malformed_tool_call(payload: str):
     assert TEMPLATES["exaone4_5"].extract_tool(content) == content
 
 
+def test_minicpmo55_registration():
+    name = "MiniCPM-o-5_5"
+    assert SUPPORTED_MODELS[name][DownloadSource.DEFAULT] == "openbmb/MiniCPM-o-5_5"
+    assert name in MULTIMODAL_SUPPORTED_MODELS
+    assert DEFAULT_TEMPLATE[name] == "minicpmo5_5"
+    assert DEFAULT_TEMPLATE["MiniCPM-o-4_5"] == "minicpm_o"
+    assert TEMPLATES["minicpmo5_5"].mm_plugin.__class__.__name__ == "MiniCPMO55Plugin"
+
+
+def test_minicpmo55_rejects_packed_examples():
+    plugin = TEMPLATES["minicpmo5_5"].mm_plugin
+    with pytest.raises(ValueError, match="batch size 1"):
+        plugin.collate_sft([{}, {}], None)
+
+
+def test_minicpmo55_sparse_ordinary(monkeypatch):
+    import torch
+
+    data = pytest.importorskip("o55_toolkit.data")
+
+    monkeypatch.setenv("O55_SPARSE_LOGITS", "1")
+    batch = {"data": {}, "attention_mask": None, "labels": torch.tensor([[-100, -100, 7, 8]]), "use_cache": False}
+    monkeypatch.setattr(data, "encode_chat", lambda *args, **kwargs: batch)
+    row = {
+        "_prompt": [{"role": "user", "content": "hi"}],
+        "_response": [{"role": "assistant", "content": "hello"}],
+        "_images": None,
+        "_videos": None,
+        "_audios": None,
+        "_system": "",
+        "_tools": "",
+        "cutoff_len": 128,
+    }
+    result = TEMPLATES["minicpmo5_5"].mm_plugin.collate_sft([row], None)
+    assert result["logits_to_keep"].tolist() == [1, 2, 3]
+    assert result["labels"].tolist() == [[-100, 7, 8]]
+
+
+def test_minicpmo55_preserves_generic_sft():
+    from llamafactory.data.loader import _get_dataset_processor
+    from llamafactory.data.processor.supervised import SupervisedDatasetProcessor
+
+    for name in ("default", "minicpm_o"):
+        args = SimpleNamespace(template=name, packing=False)
+        processor = _get_dataset_processor(args, "sft", TEMPLATES[name], None, None)
+        assert type(processor) is SupervisedDatasetProcessor
+
+
+def test_minicpmo55_lazy_processing():
+    from llamafactory.data.loader import _get_dataset_processor
+
+    args = SimpleNamespace(
+        template="minicpmo5_5", packing=False, mask_history=False, train_on_prompt=False, cutoff_len=1024
+    )
+    template = TEMPLATES[args.template]
+    processor = _get_dataset_processor(args, "sft", template, None, object())
+    rows = {
+        "_prompt": [[{"role": "user", "content": "<video_audio>What do you hear?"}]],
+        "_response": [[{"role": "assistant", "content": "A tone."}]],
+        "_system": [""],
+        "_tools": [""],
+        "_images": [None],
+        "_videos": [["clip.mp4"]],
+        "_audios": [None],
+    }
+    assert processor.preprocess_dataset(rows) == {**rows, "cutoff_len": [1024]}
+    with pytest.raises(ValueError, match="processor"):
+        _get_dataset_processor(args, "sft", template, None, None)
+    with pytest.raises(ValueError, match="assistant-only"):
+        _get_dataset_processor(args, "sft", template, None, object(), do_generate=True)
+    args.packing = True
+    with pytest.raises(ValueError, match="unpacked"):
+        _get_dataset_processor(args, "sft", template, None, object())
+
+
 def test_moss_vl_registration():
     model_name = "MOSS-VL-Instruct-0708"
 

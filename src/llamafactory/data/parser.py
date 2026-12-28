@@ -30,7 +30,7 @@ class DatasetAttr:
     # basic configs
     load_from: Literal["hf_hub", "ms_hub", "om_hub", "script", "file"]
     dataset_name: str
-    formatting: Literal["alpaca", "sharegpt", "openai", "gs1"] = "alpaca"
+    formatting: Literal["alpaca", "sharegpt", "openai", "gs1", "o55_agent"] = "alpaca"
     ranking: bool = False
     # extra configs
     subset: str | None = None
@@ -43,6 +43,7 @@ class DatasetAttr:
     images: str | None = None
     videos: str | None = None
     audios: str | None = None
+    agent_item: str | None = None
     # dpo columns
     chosen: str | None = None
     rejected: str | None = None
@@ -79,7 +80,7 @@ class DatasetAttr:
 
         if "columns" in attr:
             column_names = ["prompt", "query", "response", "history", "messages", "system", "tools"]
-            column_names += ["images", "videos", "audios", "chosen", "rejected", "kto_tag"]
+            column_names += ["images", "videos", "audios", "agent_item", "chosen", "rejected", "kto_tag"]
             for column_name in column_names:
                 self.set_attr(column_name, attr["columns"])
 

@@ -150,6 +150,20 @@ def _gradient_checkpointing_enable(
     else:
         gradient_checkpointing_func = partial(checkpoint, **gradient_checkpointing_kwargs)
 
+    if hasattr(self, "_o55_original_forward"):
+        # Recompute frozen linear attention blocks that propagate gradients to earlier adapters.
+        self.llm._set_gradient_checkpointing(enable=True, gradient_checkpointing_func=gradient_checkpointing_func)
+        self.llm.enable_input_require_grads()
+        # The custom Whisper encoder uses its own checkpoint function. Its
+        # frozen convolution input is compatible with non-reentrant recompute.
+        if os.environ.get("O55_AUDIO") in ("apm", "both"):
+            self.apm._set_gradient_checkpointing(enable=True, gradient_checkpointing_func=gradient_checkpointing_func)
+        if hasattr(self, "tts"):
+            self.tts.model._set_gradient_checkpointing(
+                enable=True, gradient_checkpointing_func=gradient_checkpointing_func
+            )
+        return
+
     gradient_checkpointing_func = get_custom_gradient_checkpointing_func(gradient_checkpointing_func)
     if "value" in inspect.signature(self._set_gradient_checkpointing).parameters:  # old GC format
         self.apply(partial(self._set_gradient_checkpointing, value=True))

@@ -367,10 +367,39 @@ class OpenAIDatasetConverter(DatasetConverter):
         return output
 
 
+@dataclass
+class O55AgentDatasetConverter(DatasetConverter):
+    """Keep an expanded O5.5 record opaque until the collator sees one sample.
+
+    The regular converters intentionally render text and media.  An Agent item
+    has already gone through Canvas expansion, so rendering it a
+    second time would change every boundary.  Only the local path is forwarded.
+    """
+
+    def __call__(self, example: dict[str, Any]) -> dict[str, Any]:
+        value = example.get(self.dataset_attr.agent_item or "agent_item")
+        if not isinstance(value, str) or not value or "messages" in example:
+            raise ValueError("An o55_agent row requires agent_item and cannot contain messages.")
+        if not os.path.isabs(value):
+            source = os.path.join(self.data_args.dataset_dir, self.dataset_attr.dataset_name)
+            value = os.path.abspath(os.path.join(os.path.dirname(source), value))
+        return {
+            "_prompt": [],
+            "_response": [],
+            "_system": "",
+            "_tools": "",
+            "_images": None,
+            "_videos": None,
+            "_audios": None,
+            "_agent_item": value,
+        }
+
+
 DATASET_CONVERTERS = {
     "alpaca": AlpacaDatasetConverter,
     "sharegpt": SharegptDatasetConverter,
     "openai": OpenAIDatasetConverter,
+    "o55_agent": O55AgentDatasetConverter,
 }
 
 

@@ -143,6 +143,21 @@ class SupervisedDatasetProcessor(DatasetProcessor):
 
 
 @dataclass
+class MiniCPMO55DatasetProcessor(DatasetProcessor):
+    def preprocess_dataset(self, examples):
+        """Preserve the framework's aligned conversations for multimodal collation."""
+        columns = ("_prompt", "_response", "_system", "_tools", "_images", "_videos", "_audios")
+        rows = {key: examples[key] for key in columns}
+        if "_agent_item" in examples:
+            rows["_agent_item"] = examples["_agent_item"]
+        rows["cutoff_len"] = [self.data_args.cutoff_len] * len(rows["_prompt"])
+        return rows
+
+    def print_data_example(self, example):
+        logger.info_rank0(f"MiniCPM-o 5.5 SFT, maximum expanded length {example['cutoff_len']}")
+
+
+@dataclass
 class PackedSupervisedDatasetProcessor(SupervisedDatasetProcessor):
     def preprocess_dataset(self, examples: dict[str, list[Any]]) -> dict[str, list[Any]]:
         # TODO: use `position_ids` to achieve packing
