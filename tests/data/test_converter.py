@@ -104,3 +104,48 @@ def test_minicpmo55_system_tag():
     assert row["_system"] == "Use one word."
     assert row["_prompt"] == messages[1:2]
     assert row["_response"] == messages[2:]
+
+
+@pytest.mark.parametrize("formatting", ["sharegpt", "openai"])
+def test_minicpmo55_optional_media_columns(formatting, tmp_path):
+    example_dir = Path(__file__).resolve().parents[2] / "examples" / "minicpmo5_5"
+    (attr,) = get_dataset_list(["mixed"], str(example_dir))
+    attr.images = "photos"
+    convert = get_dataset_converter(formatting, attr, DataArguments(template="minicpmo5_5", media_dir=str(tmp_path)))
+    messages = [{"role": "user", "content": "Hello"}, {"role": "assistant", "content": "Hi"}]
+    text = {"messages": messages}
+    row = convert(text)
+    assert row["_images"] is row["_videos"] is row["_audios"] is None
+    assert list(text) == ["messages"]
+
+    image = tmp_path / "photo.png"
+    image.touch()
+    row = convert({**text, "photos": [image.name]})
+    assert row["_images"] == [str(image)]
+    assert row["_videos"] is row["_audios"] is None
+    with pytest.raises(ValueError, match="chat_template_kwargs"):
+        convert({**text, "chat_template_kwargs": {"max_pixels": 1024}})
+
+
+@pytest.mark.parametrize("formatting", ["sharegpt", "openai"])
+@pytest.mark.parametrize(("field", "value"), [("loss", False), ("loss_scale", 0)])
+def test_minicpmo55_rejects_turn_weights(formatting, field, value):
+    attr = DatasetAttr(
+        "file",
+        "mixed.jsonl",
+        messages="messages",
+        role_tag="role",
+        content_tag="content",
+        user_tag="user",
+        assistant_tag="assistant",
+    )
+    reply = {"role": "assistant", "content": "Hi"}
+    messages = [{"role": "user", "content": "Hello"}, {**reply, field: value}]
+    convert = get_dataset_converter(formatting, attr, DataArguments(template="minicpmo5_5"))
+    with pytest.raises(ValueError, match=field):
+        convert({"messages": messages})
+
+    regular = get_dataset_converter(formatting, attr, DataArguments(template="minicpm_o"))
+    assert regular({"messages": messages})["_response"] == [reply]
+    messages[1][field] = None  # Arrow can fill missing fields with null.
+    assert convert({"messages": messages})["_response"] == [reply]

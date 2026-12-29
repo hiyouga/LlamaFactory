@@ -1,2 +1,2 @@
 o55_toolkit==0.2.1
-transformers==5.26.0
+transformers==5.24.0

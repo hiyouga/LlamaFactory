@@ -368,6 +368,26 @@ class OpenAIDatasetConverter(DatasetConverter):
 
 
 @dataclass
+class MiniCPMO55DatasetConverter(DatasetConverter):
+    r"""Validate original turns before the standard converter keeps only role and content."""
+
+    converter: DatasetConverter
+
+    def __call__(self, example: dict[str, Any]) -> dict[str, Any]:
+        if example.get("chat_template_kwargs"):
+            raise ValueError("MiniCPM-o 5.5 uses fixed media settings. Remove chat_template_kwargs.")
+
+        messages = example[self.dataset_attr.messages]
+        if any(msg.get("loss") is not None or msg.get("loss_scale") is not None for msg in messages):
+            raise ValueError("MiniCPM-o 5.5 supervises every assistant turn. Remove loss and loss_scale.")
+
+        # A text-only or single-modality file may omit entire media columns.
+        columns = (self.dataset_attr.images, self.dataset_attr.audios, self.dataset_attr.videos)
+        missing = {key: None for key in columns if key and key not in example}
+        return self.converter({**example, **missing} if missing else example)
+
+
+@dataclass
 class O55AgentDatasetConverter(DatasetConverter):
     """Keep an expanded O5.5 record opaque until the collator sees one sample.
 
@@ -377,6 +397,9 @@ class O55AgentDatasetConverter(DatasetConverter):
     """
 
     def __call__(self, example: dict[str, Any]) -> dict[str, Any]:
+        if example.get("chat_template_kwargs"):
+            raise ValueError("Pre-aligned o55_agent records cannot use chat_template_kwargs.")
+
         value = example.get(self.dataset_attr.agent_item or "agent_item")
         if not isinstance(value, str) or not value or "messages" in example:
             raise ValueError("An o55_agent row requires agent_item and cannot contain messages.")
@@ -416,7 +439,11 @@ def get_dataset_converter(name: str, dataset_attr: "DatasetAttr", data_args: "Da
     if name not in DATASET_CONVERTERS:
         raise ValueError(f"Dataset converter {name} not found.")
 
-    return DATASET_CONVERTERS[name](dataset_attr, data_args)
+    converter = DATASET_CONVERTERS[name](dataset_attr, data_args)
+    if data_args.template == "minicpmo5_5" and name in ("sharegpt", "openai"):
+        return MiniCPMO55DatasetConverter(dataset_attr, data_args, converter)
+
+    return converter
 
 
 def align_dataset(

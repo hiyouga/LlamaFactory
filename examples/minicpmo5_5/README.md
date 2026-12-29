@@ -32,9 +32,9 @@ python -m pip install -r "$RUN/requirements/lf.txt" -e .
 python -m pip check
 ```
 
-This recipe selects Transformers 5.26.0. For loss evaluation during training, set `per_device_eval_batch_size: 1`. Use step 4 for generation. Cached conversations still use the current `cutoff_len` when media are expanded.
+This recipe uses Transformers 5.24.0 and datasets 4.0.0. For reproducibility, use a clean environment without flash-linear-attention. Keep the default loss and disable label smoothing, DFT, EAFT and ASFT so the model receives the training labels. For loss evaluation during training, set `per_device_eval_batch_size: 1`. Use step 4 for generation. Cached conversations still use the current `cutoff_len` when media are expanded.
 
-本例使用 Transformers 5.26.0。训练时如需评估损失，请设置 `per_device_eval_batch_size: 1`。生成回答请参考第 4 步。即使加载缓存，展开媒体时仍按本次设置的 `cutoff_len` 检查长度。
+本例使用 Transformers 5.24.0 和 datasets 4.0.0。为复现实验，请使用未安装 flash-linear-attention 的独立环境。请保留默认损失函数，关闭标签平滑、DFT、EAFT 和 ASFT，以确保模型收到训练标签。训练时如需评估损失，请设置 `per_device_eval_batch_size: 1`。生成回答请参考第 4 步。即使加载缓存，展开媒体时仍按本次设置的 `cutoff_len` 检查长度。
 
 ## 2. Prepare the model and data / 准备模型和数据
 
@@ -112,11 +112,13 @@ Start again at step 1 from the repository root to create a fresh run directory. 
 | `<video>` | `videos` | Video frames only / 仅视频画面 |
 | `<video_audio>` | `videos` | Video frames and audio / 视频画面和声音 |
 
-- Put markers in user messages only. For each media type, list local files in marker order. Relative paths start at the JSONL directory. Do not mix `<video>` and `<video_audio>` in the same row.
+- Put markers in user messages only. For each media type, list local files in marker order. You can omit unused media columns. Relative paths start at the JSONL directory. Do not mix `<video>` and `<video_audio>` in the same row.
+- Use short video clips and 0.09–30 seconds per recording. All assistant turns are supervised. Omit per-message `loss` and `loss_scale`. Media settings are fixed, so omit `chat_template_kwargs` from the row.
 - Keep each conversation within 8,192 tokens after media expansion. Keep the batch size at one per GPU and packing disabled.
 - In step 4, use the checkpoint you actually saved and replace `evaluation.jsonl` with separate conversations that include reference answers.
 
-- 媒体标记只放在用户消息中。同类文件按标记出现的顺序填写，路径相对于 JSONL 所在目录。同一行不能混用 `<video>` 和 `<video_audio>`。
+- 媒体标记只放在用户消息中。同类文件按标记出现的顺序填写，路径相对于 JSONL 所在目录。未使用的媒体列可省略。同一行不能混用 `<video>` 和 `<video_audio>`。
+- 请先把长视频切成短片，每段录音为 0.09 至 30 秒。每轮助手回答都参与训练，消息中请省略 `loss` 和 `loss_scale`。媒体处理参数固定，请勿在样本中添加 `chat_template_kwargs`。
 - 图片、音频和视频转换成模型输入后，每条对话的总长度不能超过 8192 个 token。保持每卡一条样本，关闭样本拼接。
 - 第 4 步改用实际保存的检查点，并把 `evaluation.jsonl` 换成带参考答案的独立对话。
 

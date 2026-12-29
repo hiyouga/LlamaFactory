@@ -96,6 +96,9 @@ def test_minicpmo55_sdk_requirement(monkeypatch, tmp_path, template, sdk_version
         ({"mask_history": True, "tokenized_path": "cache"}, "assistant-only"),
         ({"include_effective_tokens_per_second": True}, "include_effective_tokens_per_second"),
         ({"use_asft_loss": True}, "use_asft_loss"),
+        ({"use_dft_loss": True}, "use_dft_loss"),
+        ({"use_eaft_loss": True}, "use_eaft_loss"),
+        ({"label_smoothing_factor": 0.1}, "label_smoothing_factor"),
     ],
 )
 def test_minicpmo55_invalid_settings(tmp_path, options, message):

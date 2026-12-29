@@ -308,9 +308,18 @@ def _verify_minicpmo55_args(
             "Disable `packing`, `train_on_prompt` and `mask_history`."
         )
 
-    if finetuning_args.include_effective_tokens_per_second or finetuning_args.use_asft_loss:
+    if finetuning_args.include_effective_tokens_per_second:
+        raise ValueError("MiniCPM-o 5.5 encodes media at collation. Disable `include_effective_tokens_per_second`.")
+
+    if (
+        training_args.label_smoothing_factor
+        or finetuning_args.use_asft_loss
+        or finetuning_args.use_dft_loss
+        or finetuning_args.use_eaft_loss
+    ):
         raise ValueError(
-            "MiniCPM-o 5.5 encodes media at collation. Disable `include_effective_tokens_per_second` and `use_asft_loss`."
+            "MiniCPM-o 5.5 needs labels in the model forward. Disable `use_asft_loss`, `use_dft_loss`, "
+            "`use_eaft_loss` and set `label_smoothing_factor=0`."
         )
 
     if getattr(training_args, "train_sampling_strategy", None) in ("group_by_length", "batch_rebalance"):
