@@ -20,7 +20,7 @@ from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from transformers import PreTrainedTokenizerFast, ProcessorMixin
 
-from llamafactory.data.collator import MultiModalDataCollatorForSeq2Seq
+from llamafactory.data.collator import MultiModalDataCollatorForSeq2Seq, SFTDataCollatorWith4DAttentionMask
 from llamafactory.data.mm_plugin import get_mm_plugin
 from llamafactory.extras.packages import is_transformers_version_greater_than
 
@@ -30,7 +30,10 @@ def processor():
     if not hasattr(ProcessorMixin, "create_mm_token_type_ids"):
         pytest.skip("Requires a processor with multimodal token type support.")
     processor = SimpleNamespace(image_processor=object(), video_processor=object())
-    processor.image_ids, processor.video_ids, processor.audio_ids = [10], [11], []
+    # ProcessorMixin renamed these attributes between Transformers 5.8 and 5.26.
+    processor.image_ids = processor.image_token_ids = [10]
+    processor.video_ids = processor.video_token_ids = [11]
+    processor.audio_ids = processor.audio_token_ids = []
     processor.create_mm_token_type_ids = ProcessorMixin.create_mm_token_type_ids.__get__(processor)
     return processor
 
@@ -42,8 +45,8 @@ def plugin(monkeypatch):
     return plugin
 
 
-def _collator(plugin, processor, padding_side="right", pad_to_multiple_of=None, model=None):
-    tokenizer = PreTrainedTokenizerFast(
+def _tokenizer(padding_side):
+    return PreTrainedTokenizerFast(
         tokenizer_object=Tokenizer(
             WordLevel({"<pad>": 0, "<unk>": 1, "<image>": 10, "<video>": 11}, unk_token="<unk>")
         ),
@@ -51,8 +54,11 @@ def _collator(plugin, processor, padding_side="right", pad_to_multiple_of=None, 
         unk_token="<unk>",
         padding_side=padding_side,
     )
+
+
+def _collator(plugin, processor, padding_side="right", pad_to_multiple_of=None, model=None):
     return MultiModalDataCollatorForSeq2Seq(
-        tokenizer=tokenizer,
+        tokenizer=_tokenizer(padding_side),
         model=model,
         template=SimpleNamespace(mm_plugin=plugin),
         processor=processor,
@@ -100,6 +106,28 @@ def test_qwen3_vl_predict_collator(plugin, processor, batch_ids, expected, paddi
     assert torch.equal(batch["image_grid_thw"], torch.tensor([[1, 2, 2]]))
 
 
+def test_qwen3_vl_preserves_provided_modality_ids(plugin, processor, monkeypatch):
+    # Deliberately differ from the IDs inferred from input_ids to detect overwrites.
+    monkeypatch.setattr(plugin, "_get_mm_inputs", lambda *args: {"mm_token_type_ids": [[0, 2]]})
+    monkeypatch.setattr(processor, "create_mm_token_type_ids", lambda _: pytest.fail("Unexpected recomputation"))
+    batch = _collator(plugin, processor)([{"input_ids": [1, 10], "attention_mask": [1, 1], "images": [object()]}])
+    assert batch["mm_token_type_ids"].tolist() == [[0, 2]]
+
+
+def test_qwen3_vl_unpads_modality_ids(plugin, processor):
+    collator = SFTDataCollatorWith4DAttentionMask(
+        tokenizer=_tokenizer("left"),
+        template=SimpleNamespace(mm_plugin=plugin),
+        processor=processor,
+        neat_packing=True,
+        attn_implementation="flash_attention_2",
+        pad_to_multiple_of=8,
+    )
+    batch = collator([{"input_ids": [5, 10, 6, 1], "attention_mask": [1] * 4, "images": [object()]}])
+    assert batch["input_ids"].tolist() == [[5, 10, 6, 1]]
+    assert batch["mm_token_type_ids"].tolist() == [[0, 1, 0, 0]]
+
+
 def test_qwen3_vl_older_processor(plugin):
     processor = SimpleNamespace(image_processor=object(), video_processor=object())
     batch = _collator(plugin, processor)([{"input_ids": [1, 10], "attention_mask": [1, 1], "images": [object()]}])
@@ -125,7 +153,7 @@ def test_qwen3_vl_dummy_image(plugin, processor, monkeypatch, padding_side):
 
 @pytest.mark.skipif(not is_transformers_version_greater_than("5.8.0"), reason="Requires transformers>=5.8.0")
 @pytest.mark.parametrize("training", [False, True])
-def test_qwen3_vl_predict_mrope(plugin, processor, training):
+def test_qwen3_vl_predict_mrope(plugin, processor, training, monkeypatch):
     from transformers import Qwen3VLConfig, Qwen3VLForConditionalGeneration
 
     config = Qwen3VLConfig(
@@ -158,18 +186,22 @@ def test_qwen3_vl_predict_mrope(plugin, processor, training):
     )
     torch.manual_seed(0)
     model = Qwen3VLForConditionalGeneration(config).eval()
-    collator = _collator(plugin, processor, pad_to_multiple_of=8, model=model if training else None)
-    batch = collator([{"input_ids": [5, 10, 6, 1], "attention_mask": [1, 1, 1, 1], "images": [object()]}])
-    batch["pixel_values"] = torch.zeros(4, 24)
+    # A single visual token would give the same RoPE delta as the text-only fallback.
+    monkeypatch.setattr(plugin, "_get_mm_inputs", lambda *args: {"image_grid_thw": torch.tensor([[1, 4, 4]])})
+    collator = _collator(
+        plugin, processor, padding_side="left", pad_to_multiple_of=8, model=model if training else None
+    )
+    batch = collator([{"input_ids": [5, 10, 10, 10, 10, 6, 1], "attention_mask": [1] * 7, "images": [object()]}])
+    batch["pixel_values"] = torch.zeros(16, 24)
     assert ("mm_token_type_ids" in batch) is not training
     with torch.no_grad():
-        output = model(**batch)
         if not training:
             generated = model.generate(**batch, max_new_tokens=2, do_sample=False, pad_token_id=0)
             assert generated.shape[1] > batch["input_ids"].shape[1]
+            # Four image tokens on a 2x2 grid advance positions by two, not four.
+            assert model.model.rope_deltas.item() == -2
+        output = model(**batch)
     assert output.logits.shape == (1, 8, 32)
     assert torch.isfinite(output.logits).all()
-    if not training:
-        assert model.model.rope_deltas is not None
-    else:
+    if training:
         assert "position_ids" in batch
