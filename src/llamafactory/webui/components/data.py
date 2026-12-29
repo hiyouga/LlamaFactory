@@ -74,13 +74,25 @@ def get_preview(dataset_dir: str, dataset: list, page_index: int) -> tuple[int, 
 
     data_path = os.path.join(dataset_dir, dataset_info[dataset[0]]["file_name"])
     if os.path.isfile(data_path):
-        data = _load_data_file(data_path)
+        files = [data_path]
     else:
-        data = []
-        for file_name in os.listdir(data_path):
-            data.extend(_load_data_file(os.path.join(data_path, file_name)))
+        files = [os.path.join(data_path, name) for name in os.listdir(data_path)]
 
-    return len(data), data[PAGE_SIZE * page_index : PAGE_SIZE * (page_index + 1)], gr.Column(visible=True)
+    start = PAGE_SIZE * page_index
+    if files and all(path.endswith(".parquet") for path in files):
+        import pyarrow.dataset as ds
+
+        parquet = ds.dataset(sorted(files), format="parquet")
+        total = parquet.count_rows()
+        indices = range(start, min(start + PAGE_SIZE, total))
+        samples = parquet.take(indices, batch_size=PAGE_SIZE).to_pylist() if indices else []
+        return total, samples, gr.Column(visible=True)
+
+    data = _load_data_file(files[0]) if files else []
+    for file_path in files[1:]:
+        data.extend(_load_data_file(file_path))
+
+    return len(data), data[start : start + PAGE_SIZE], gr.Column(visible=True)
 
 
 def create_preview_box(dataset_dir: "gr.Textbox", dataset: "gr.Dropdown") -> dict[str, "Component"]:
