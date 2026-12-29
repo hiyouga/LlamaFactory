@@ -138,6 +138,28 @@ def _check_video_is_nested_images(video: "VideoInput") -> bool:
     return isinstance(video, list) and all(isinstance(frame, (str, BinaryIO, dict, ImageObject)) for frame in video)
 
 
+def _get_video_duration(stream: "Stream") -> float | None:
+    r"""Get video duration in seconds or an initial estimate for unindexed containers."""
+    if stream.duration:
+        return float(stream.duration * stream.time_base)
+    if stream.frames and (rate := stream.average_rate or stream.guessed_rate):
+        return float(stream.frames / rate)
+    if stream.container.duration:
+        return stream.container.duration / av.time_base
+
+    return None
+
+
+def _uniform_video_indices(
+    total_frames: int, duration: float | None, video_fps: float, video_maxlen: int
+) -> "NDArray[np.int32]":
+    if not total_frames or not duration:
+        return np.arange(min(total_frames or video_maxlen, video_maxlen), dtype=np.int32)
+
+    sample_frames = min(total_frames, video_maxlen, max(1, math.floor(duration * video_fps)))
+    return np.linspace(0, total_frames - 1, sample_frames).astype(np.int32)
+
+
 @dataclass
 class MMPluginMixin:
     image_token: str | None
@@ -237,15 +259,89 @@ class MMPluginMixin:
 
     def _get_video_sample_indices(
         self, video_stream: "Stream", video_fps: float, video_maxlen: int, **kwargs
-    ) -> list[int]:
+    ) -> "NDArray[np.int32]":
         r"""Compute video sample indices according to fps."""
+        duration = _get_video_duration(video_stream)
         total_frames = video_stream.frames
-        if total_frames == 0:  # infinite video
-            return np.linspace(0, video_maxlen - 1, video_maxlen).astype(np.int32)
+        if not total_frames and duration:
+            # Estimate only for the first decode pass. The actual count is checked below.
+            source_fps = video_stream.average_rate or video_stream.guessed_rate
+            if source_fps:
+                total_frames = round(duration * source_fps)
 
-        sample_frames = max(1, math.floor(float(video_stream.duration * video_stream.time_base) * video_fps))
-        sample_frames = min(total_frames, video_maxlen, sample_frames)
-        return np.linspace(0, total_frames - 1, sample_frames).astype(np.int32)
+        return _uniform_video_indices(total_frames, duration, video_fps, video_maxlen)
+
+    def _read_video(
+        self, video: "VideoInput", video_fps: float, video_maxlen: int, **kwargs
+    ) -> tuple[list["ImageObject"], float, list[float]]:
+        r"""Sample a video and return its duration and frame times in units of the requested frame rate."""
+        with av.open(video, "r") as container:
+            stream = next(stream for stream in container.streams if stream.type == "video")
+            duration = _get_video_duration(stream)
+            source_fps = stream.average_rate or stream.guessed_rate
+            indices = self._get_video_sample_indices(stream, video_fps, video_maxlen)
+            # Decode once when the estimate is correct. Only seek and retry if
+            # the actual video length calls for different frames.
+            expected_count = None
+            for attempt in range(2):
+                if attempt:
+                    container.seek(0)
+                selected = set(indices)
+                frames, times = [], []
+                count = 0
+                for i, frame in enumerate(container.decode(stream)):
+                    if i == 0:
+                        start_time = frame.time
+                    if i in selected:
+                        frames.append(frame.to_image())
+                        times.append(frame.time)
+                    count += 1
+                    if duration is None and count >= video_maxlen:  # unbounded stream
+                        break
+
+                if attempt and count != expected_count:
+                    raise ValueError("Could not reread the entire video after seeking. Please use a seekable input.")
+                if not count:
+                    raise ValueError("Video has no decodable frames.")
+                if stream.frames or duration is None or attempt:
+                    break
+
+                if stream.duration is None:
+                    # The container may include a longer audio track. Prefer the video
+                    # timeline, allowing for timestamp rounding to the stream time base.
+                    if source_fps:
+                        duration = count / float(source_fps)
+                    if start_time is not None and frame.time is not None:
+                        span = frame.time - start_time
+                        if getattr(frame, "duration", 0):
+                            span += float(frame.duration * frame.time_base)
+                        elif source_fps:  # Older PyAV versions lack VideoFrame.duration.
+                            span += 1 / float(source_fps)
+                        elif count > 1:
+                            span += span / (count - 1)
+                        if span > 0:
+                            # For example, a 24 fps frame in Matroska can be rounded to 41 ms.
+                            if source_fps:
+                                duration = round(span * source_fps) / float(source_fps)
+                            if not duration or abs(span - duration) > 2 * frame.time_base:
+                                duration = span
+
+                exact = _uniform_video_indices(count, duration, video_fps, video_maxlen)
+                if np.array_equal(indices, exact):
+                    break
+                expected_count = count
+                indices = exact
+
+            duration = duration or len(frames) / video_fps
+            # Indexed clips must match Qwen's metadata-only path. With no index,
+            # use presentation times when available, including for variable frame rates.
+            if not stream.frames and start_time is not None and None not in times:
+                sample_times = [(time - start_time) * video_fps for time in times]
+            else:
+                source_fps = float(source_fps or count / duration)
+                sample_times = [idx / source_fps * video_fps for idx in indices[: len(frames)]]
+
+            return frames, duration, sample_times
 
     def _get_video_token_metadata(
         self,
@@ -289,18 +385,8 @@ class MMPluginMixin:
                 frames = video
                 durations.append(len(frames) / kwargs.get("video_fps", 2.0))
             else:
-                container = av.open(video, "r")
-                video_stream = next(stream for stream in container.streams if stream.type == "video")
-                sample_indices = self._get_video_sample_indices(video_stream, **kwargs)
-                container.seek(0)
-                for frame_idx, frame in enumerate(container.decode(video_stream)):
-                    if frame_idx in sample_indices:
-                        frames.append(frame.to_image())
-
-                if video_stream.duration is None:
-                    durations.append(len(frames) / kwargs.get("video_fps", 2.0))
-                else:
-                    durations.append(float(video_stream.duration * video_stream.time_base))
+                frames, duration, _ = self._read_video(video, **kwargs)
+                durations.append(duration)
 
             frames = self._regularize_images(frames, **kwargs)["images"]
             results.append(frames)
@@ -981,21 +1067,9 @@ class Gemma4Plugin(BasePlugin):
                 durations.append(len(frames) / kwargs.get("video_fps", 2.0))
                 frames_indices.append(list(range(len(frames))))
             else:
-                container = av.open(video, "r")
-                video_stream = next(stream for stream in container.streams if stream.type == "video")
-                sample_indices = self._get_video_sample_indices(video_stream, **kwargs)
-                original_fps = float(video_stream.average_rate)
-                # for correctly calculate timestamps
-                frames_indices.append([idx / original_fps * kwargs.get("video_fps", 2.0) for idx in sample_indices])
-                container.seek(0)
-                for frame_idx, frame in enumerate(container.decode(video_stream)):
-                    if frame_idx in sample_indices:
-                        frames.append(frame.to_image())
-
-                if video_stream.duration is None:
-                    durations.append(len(frames) / kwargs.get("video_fps", 2.0))
-                else:
-                    durations.append(float(video_stream.duration * video_stream.time_base))
+                frames, duration, indices = self._read_video(video, **kwargs)
+                durations.append(duration)
+                frames_indices.append(indices)
 
             frames = self._regularize_images(frames, **kwargs)["images"]
             results.append(frames)
@@ -2291,25 +2365,10 @@ class Qwen2VLPlugin(BasePlugin):
                 durations.append(len(frames) / kwargs.get("video_fps", 2.0))
                 frames_indices.append(list(range(len(frames))))
             else:
-                container = av.open(video, "r")
-                video_stream = next(stream for stream in container.streams if stream.type == "video")
-                sample_indices = self._get_video_sample_indices(video_stream, **kwargs)
-                original_fps = float(video_stream.average_rate)
-                # for qwen3vl video timestamp calculation
-                frames_indices.append(
-                    [idx / original_fps * kwargs.get("video_fps", 2.0) for idx in sample_indices]
-                )  # hack usage when do_sample_frames=False
-                container.seek(0)
-                for frame_idx, frame in enumerate(container.decode(video_stream)):
-                    if frame_idx in sample_indices:
-                        frames.append(frame.to_image())
-
-                if video_stream.duration is None:
-                    fps_per_video.append(kwargs.get("video_fps", 2.0))
-                    durations.append(len(frames) / kwargs.get("video_fps", 2.0))
-                else:
-                    fps_per_video.append(len(sample_indices) / float(video_stream.duration * video_stream.time_base))
-                    durations.append(float(video_stream.duration * video_stream.time_base))
+                frames, duration, indices = self._read_video(video, **kwargs)
+                durations.append(duration)
+                fps_per_video.append(len(frames) / duration)
+                frames_indices.append(indices)
 
             if len(frames) % 2 != 0:
                 frames.append(frames[-1])
@@ -2366,7 +2425,7 @@ class Qwen2VLPlugin(BasePlugin):
             if video_stream is None:
                 return None
 
-            if video_stream.duration is None or video_stream.average_rate is None:
+            if not video_stream.frames or video_stream.duration is None or video_stream.average_rate is None:
                 return None
 
             average_fps = float(video_stream.average_rate)

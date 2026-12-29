@@ -470,6 +470,56 @@ def test_qwen3_vl_plugin():
     ]
 
 
+@pytest.mark.skipif(not is_pyav_available(), reason="Requires pyav")
+@pytest.mark.parametrize(
+    ("extension", "codec", "gap", "expected_pts"),
+    [
+        ("ts", "mpeg2video", 0, [0, 15, 31, 47]),
+        ("mkv", "ffv1", 0, [0, 15, 31, 47]),
+        ("mkv", "ffv1", 24, [0, 9, 18, 52, 61, 71]),
+    ],
+)
+def test_qwen_video_without_frame_count(tmp_path, extension, codec, gap, expected_pts):
+    import av
+
+    # These containers store the duration but do not index the number of frames.
+    video_path = str(tmp_path / f"clip.{extension}")
+    with av.open(video_path, "w") as container:
+        stream = container.add_stream(codec, rate=24)
+        stream.width = stream.height = 64
+        stream.pix_fmt = "yuv420p"
+        if extension == "mkv":
+            audio = container.add_stream("pcm_s16le", rate=16000)
+            audio.layout = "mono"
+
+        for i in range(48):
+            frame = av.VideoFrame.from_ndarray(np.full((64, 64, 3), i * 4, dtype=np.uint8), format="rgb24")
+            frame.pts = i if i < 24 else i + gap  # An optional one-second gap yields a three-second VFR video.
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+
+        if extension == "mkv":  # A longer audio track must not increase the sampled frame count.
+            silence = av.AudioFrame.from_ndarray(np.zeros((1, 64000), dtype=np.int16), format="s16", layout="mono")
+            silence.sample_rate = 16000
+            for packet in audio.encode(silence):
+                container.mux(packet)
+
+    plugin = get_mm_plugin(name="qwen3_vl", video_token="<|video_pad|>")
+    kwargs = {"video_fps": 2.0, "video_maxlen": 128}
+    # The metadata-only path cannot know the frame indices without a frame count.
+    assert plugin._get_qwen_video_stream_metadata(video_path, **kwargs) is None
+    result = plugin._regularize_videos([video_path], image_max_pixels=65536, image_min_pixels=256, **kwargs)
+    assert len(result["videos"][0]) == len(expected_pts)
+    assert result["videos"][0][0].getpixel((0, 0))[0] < 10
+    assert result["videos"][0][-1].getpixel((0, 0))[0] > 180
+    # Matroska rounds frame presentation times to milliseconds.
+    assert result["frames_indices"][0] == pytest.approx([i / 24 * 2 for i in expected_pts], abs=0.002)
+    assert result["durations"] == pytest.approx([(48 + gap) / 24])
+    assert result["fps_per_video"] == pytest.approx([2.0])
+
+
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
 @pytest.mark.skipif(not is_transformers_version_greater_than("4.57.0"), reason="Requires transformers>=4.57.0")
 @pytest.mark.skipif(not is_pyav_available(), reason="Requires pyav")
