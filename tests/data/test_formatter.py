@@ -294,6 +294,14 @@ def test_qwen_xml_tool_extractor(tool_format):
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_qwen_xml_tool_extractor_preserves_markup_in_arguments():
+    arguments = {"query": "find <tool_call> in the guide", "filters": {"syntax": "<parameter=limit>"}}
+    formatter = FunctionFormatter(slots=["{{content}}"], tool_format="qwen3_5")
+    (content,) = formatter.apply(content=json.dumps({"name": "search", "arguments": arguments}))
+    assert ToolFormatter(tool_format="qwen3_5").extract(content) == [("search", json.dumps(arguments))]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
 @pytest.mark.parametrize(
     "call",
     [
