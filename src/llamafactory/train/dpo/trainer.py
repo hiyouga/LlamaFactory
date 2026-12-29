@@ -232,7 +232,7 @@ class CustomDPOTrainer(DPOTrainer):
             logits=all_logits, labels=labels, ld_alpha=(self.ld_alpha if not is_ref_model else None)
         )
         if self.loss_type in ["ipo", "orpo", "simpo"]:
-            all_logps = all_logps / valid_length
+            all_logps = all_logps / valid_length.clamp(min=1)
 
         batch_size = batch["input_ids"].size(0) // 2
         chosen_logps, rejected_logps = all_logps.split(batch_size, dim=0)
@@ -241,7 +241,7 @@ class CustomDPOTrainer(DPOTrainer):
         if self.loss_type in ["ipo", "orpo", "simpo"]:
             chosen_logps_avg = chosen_logps
         else:
-            chosen_logps_avg = chosen_logps / chosen_length
+            chosen_logps_avg = chosen_logps / chosen_length.clamp(min=1)
 
         return {
             "chosen_logps": chosen_logps,
