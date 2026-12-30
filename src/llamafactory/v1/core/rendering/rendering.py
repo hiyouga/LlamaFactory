@@ -29,7 +29,7 @@ import numpy as np
 import torch
 
 from ...utils.constants import IGNORE_INDEX
-from ...utils.helper import get_tokenizer, is_tokenizer
+from ...utils.helper import get_loss_weight, get_tokenizer, is_tokenizer
 from ...utils.types import Message, ModelInput, Processor, Sample
 from ..utils.collation import _MULTIMODAL_PASSTHROUGH_KEYS
 from .escape import _escape_special, _escape_special_in_messages, _special_token_strings
@@ -156,7 +156,7 @@ def _render_messages(
             "prefix-stable for this turn, so diff-based labeling is unsafe."
         )
 
-    weight = messages[-1].get("loss_weight", 1.0)
+    weight = get_loss_weight(messages[-1])
     supervised = weight > 1e-6
     labels = [IGNORE_INDEX] * len(prompt_ids)
     loss_weights = [0.0] * len(prompt_ids)
