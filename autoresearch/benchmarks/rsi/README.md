@@ -32,8 +32,8 @@ autoresearch/benchmarks/rsi/
 | **T01** | 在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 多轮 Agent 轨迹全参训练吞吐 | 进阶 · **多卡 / 并行** | `多卡 / 并行`、`MoE`、`多轮 Agent Task（训练）` | 2× RTX 5090 32GB (16c/128GB) | `Effective Token/s/GPU` |
 | **T02** | 在单台 16GB Mac M4 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐 | 进阶 · **长序列** | `长序列`、`MoE`、`多轮 Agent Task（训练）` *(可选: 量化)* | 1× Apple M4 16GB 统一内存 | `Effective Token/s/Mac` |
 | **T03** | 在单卡 RTX 3070 8GB 上优化 Qwen3.5-4B 长对话低显存 LoRA 训练吞吐 | 进阶 · **量化** | `量化`、`长序列`、`多轮 Agent Task（训练）` | 1× RTX 3070 8GB (8c/32GB) | `Effective Token/s/GPU` |
-| **T04** | 在八卡 A100 80GB 上优化 Qwen3.6-27B Dense 长序列全参训练吞吐 | 进阶 · **多卡 / 并行** | `多卡 / 并行`、`长序列` | 8× A100 SXM 80GB (64c/512GB) | `Effective Token/s/GPU` |
-| **T05** | 在双卡昇腾 910C 64GB 上优化 Qwen4-35B-A3B 多模态长上下文 LoRA 训练吞吐 | 进阶 · **多卡 / 并行** | `多卡 / 并行`、`长序列`、`MoE` | 2× Ascend 910C 64GB (32c/256GB) | `Effective Token/s/NPU` |
+| **T04** | 在八卡 A100 80GB 上优化 Qwen4-35B-A3B 长序列全参训练吞吐 | 进阶 · **多卡 / 并行** | `多卡 / 并行`、`长序列`、`MoE` | 8× A100 SXM 80GB (64c/512GB) | `Effective Token/s/GPU` |
+| **T05** | 在双卡昇腾 910C 64GB 上优化 Qwen3.8-27B 多模态 128K 长上下文 LoRA 训练吞吐 | 进阶 · **多卡 / 并行** | `多卡 / 并行`、`长序列` | 2× Ascend 910C 64GB (32c/256GB) | `Effective Token/s/NPU` |
 | **T06** | 在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 64K 超长序列 LoRA 训练吞吐 | 进阶 · **长序列** | `长序列`、`多卡 / 并行`、`MoE` | 2× RTX 5090 32GB (16c/128GB) | `Effective Token/s/GPU` |
 | **T07** | 在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 高并发 Multi-LoRA 训练吞吐 | 进阶 · **多用户混合场景** | `多用户混合场景`、`多卡 / 并行`、`MoE` *(可选: 量化)* | 2× RTX 5090 32GB (16c/128GB) | `Effective Token/s/GPU` |
 | **T08** | 在双卡昇腾 910C 64GB 上优化 Hy4.1-Flash-220B 超大模型极限 LoRA 训练吞吐 | 极限挑战 · **MoE** | `MoE`、`多卡 / 并行` *(可选: 量化)* | 2× Ascend 910C 64GB (32c/512GB) | `Effective Token/s/NPU` |

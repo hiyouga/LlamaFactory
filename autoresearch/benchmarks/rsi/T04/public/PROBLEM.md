@@ -1,6 +1,6 @@
-# 在八卡 A100 80GB 上优化 Qwen3.6-27B Dense 长序列全参训练吞吐
+# 在八卡 A100 80GB 上优化 Qwen4-35B-A3B 长序列全参训练吞吐
 
-在 **8 × NVIDIA A100 SXM (80 GB × 8)** 单机多卡集群与 `64 核 CPU / 512 GB 主机内存` 约束下，保持 `Qwen3.6-27B` 稠密架构（Dense）的 BF16 混合精度 + FP32 梯度与优化器状态全参 SFT 数学语义不变，最大化每张 GPU 每秒处理的真实非 Padding 输入 Token 数（`Effective Token/s/GPU`）。
+在 **8 × NVIDIA A100 SXM (80 GB × 8)** 单机多卡集群与 `64 核 CPU / 512 GB 主机内存` 约束下，保持 `Qwen4-35B-A3B` 稀疏 MoE 架构的 BF16 混合精度 + FP32 梯度与优化器状态全参 SFT 数学语义不变，最大化每张 GPU 每秒处理的真实非 Padding 输入 Token 数（`Effective Token/s/GPU`）。
 
 ---
 
@@ -29,8 +29,8 @@
 - 不限制编程语言扩展（如自定义 CUDA / Triton / C++ / AscendC / Metal / MLX 内核），也不限定于任何已有训练框架或特定并行策略，鼓励自主探索最高效的实现。
 
 ### 2.2 严格锁定（禁止修改）
-- **模型完整语义**：使用本机预置的 `Qwen3.6-27B`（27B Dense 全参微调），必须训练全部参数，禁止冻结层、改用 LoRA 或截断序列。
-- **精度契约（严格不降精度）**：前反向主计算 **BF16**；RMSNorm / RoPE / Softmax / Cross-Entropy 与梯度归约保持 **FP32**；**梯度、FP32 主权重与 AdamW 一/二阶矩严格保持 FP32**，禁止私自降为 BF16/FP8/INT8 状态。
+- **模型完整语义**：使用本机预置的 `Qwen4-35B-A3B`（35B 总参数 / 3B 激活参数的稀疏 MoE 全参微调），必须训练全部参数（含路由器与全部专家），禁止冻结层、改用 LoRA、减少专家、丢弃 token 或截断序列。
+- **精度契约（严格不降精度）**：前反向主计算 **BF16**；RMSNorm / RoPE / MoE 路由门控 / Softmax / Cross-Entropy 与梯度归约保持 **FP32**；**梯度、FP32 主权重与 AdamW 一/二阶矩严格保持 FP32**，禁止私自降为 BF16/FP8/INT8 状态。
 - **训练算法与超参**：`global_batch_size = 32`（禁止跨 step 换样），`seed = 42`；`AdamW`（`peak_lr = 1e-5`、`betas = (0.9, 0.95)`、`eps = 1e-8`、`weight_decay = 0.01`、全局 L2 梯度裁剪 `1.0`）；10% 线性预热 + 余弦衰减（末步非零）。
 
 ---

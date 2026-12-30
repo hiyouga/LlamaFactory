@@ -1,6 +1,6 @@
-# 在八卡 A100 80GB 上优化 Qwen3.6-27B Dense 长序列全参训练吞吐
+# 在八卡 A100 80GB 上优化 Qwen4-35B-A3B 长序列全参训练吞吐
 
-在 **8 × NVIDIA A100 SXM (80 GB × 8)** 单机多卡集群与 `64 核 CPU / 512 GB 主机内存` 约束下，保持 `Qwen3.6-27B` 稠密架构（Dense）的 BF16 混合精度 + FP32 梯度与优化器状态全参 SFT 数学语义不变，最大化每张 GPU 每秒处理的真实非 Padding 输入 Token 数（`Effective Token/s/GPU`）。
+在 **8 × NVIDIA A100 SXM (80 GB × 8)** 单机多卡集群与 `64 核 CPU / 512 GB 主机内存` 约束下，保持 `Qwen4-35B-A3B` 稀疏 MoE 架构的 BF16 混合精度 + FP32 梯度与优化器状态全参 SFT 数学语义不变，最大化每张 GPU 每秒处理的真实非 Padding 输入 Token 数（`Effective Token/s/GPU`）。
 
 ---
 
@@ -9,9 +9,9 @@
 | 字段 | 设定 |
 | :--- | :--- |
 | **题目编号** | `T04` |
-| **难度层次** | 进阶档（标准单机 8 卡中大稠密模型全参训练） |
-| **主关注点** | **`多卡 / 并行`**（8 卡 NVLink 下的 27B Dense 多维并行、通信计算重叠与高 MFU 算子融合） |
-| **组合维度标签** | `多卡 / 并行`、`长序列` |
+| **难度层次** | 进阶档（标准单机 8 卡稀疏 MoE 全参训练） |
+| **主关注点** | **`多卡 / 并行`**（8 卡 NVLink 下的 35B MoE 多维并行、专家并行 All-to-All 重叠与高 MFU 算子融合） |
+| **组合维度标签** | `多卡 / 并行`、`长序列`、`MoE` |
 | **任务交互形态** | 多轮长程指令与推理对话（`turns >= 2`）；**离线监督微调**（训练期无在线工具调用） |
 
 ---
@@ -38,13 +38,13 @@
 
 ### 3.1 允许优化的方向（完全开放，不限于以下示例）
 - **总原则**：除「3.2 严格锁定」红线外，一切数学等价的训练引擎、框架、算子、并行、内存与数据优化均完全开放，不限定具体路线；常见可探索方向示例（不限于此）：
-- 单机 8 卡多维并行策略（FSDP2 / ZeRO-1/2/3、TP、PP、SP/CP 或混合切分）及异步通信计算重叠；
+- 单机 8 卡多维并行策略（FSDP2 / ZeRO-1/2/3、EP 专家并行、TP、PP、SP/CP 或混合切分）及 All-to-All / All-Gather 通信计算重叠；
 - 变长 Sequence Packing、跨卡负载均衡调度与无冗余激活重计算；
-- 面向 Ampere (`sm_80`) 架构的算子融合（FlashAttention、RMSNorm、RoPE、SwiGLU、Fused Chunked CE、`torch.compile`、自定义 Triton/CUDA 核函数）。
+- 面向 Ampere (`sm_80`) 架构的算子融合（FlashAttention、MoE Grouped GEMM、Token 重排融合、RMSNorm、RoPE、Fused Chunked CE、`torch.compile`、自定义 Triton/CUDA 核函数）。
 
 ### 3.2 严格锁定（禁止修改）
-- **模型完整语义**：使用本机预置的 `Qwen3.6-27B`（27B Dense 全参微调），必须训练全部参数，禁止冻结层、改用 LoRA 或截断序列。
-- **精度契约（严格不降精度）**：前反向主计算 **BF16**；RMSNorm / RoPE / Softmax / Cross-Entropy 与梯度归约保持 **FP32**；**梯度、FP32 主权重与 AdamW 一/二阶矩严格保持 FP32**，禁止私自降为 BF16/FP8/INT8 状态。
+- **模型完整语义**：使用本机预置的 `Qwen4-35B-A3B`（35B 总参数 / 3B 激活参数的稀疏 MoE 全参微调），必须训练全部参数（含路由器与全部专家），禁止冻结层、改用 LoRA、减少专家、丢弃 token 或截断序列。
+- **精度契约（严格不降精度）**：前反向主计算 **BF16**；RMSNorm / RoPE / MoE 路由门控 / Softmax / Cross-Entropy 与梯度归约保持 **FP32**；**梯度、FP32 主权重与 AdamW 一/二阶矩严格保持 FP32**，禁止私自降为 BF16/FP8/INT8 状态。
 - **训练算法与超参**：`global_batch_size = 32`（禁止跨 step 换样），`seed = 42`；`AdamW`（`peak_lr = 1e-5`、`betas = (0.9, 0.95)`、`eps = 1e-8`、`weight_decay = 0.01`、全局 L2 梯度裁剪 `1.0`）；10% 线性预热 + 余弦衰减（末步非零）。
 
 ---

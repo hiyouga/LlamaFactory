@@ -1,7 +1,7 @@
 schema: rsi.training.public.v2.1
 id: T04
-title: "在八卡 A100 80GB 上优化 Qwen3.6-27B Dense 长序列全参训练吞吐"
-one_line_goal: "在 8× A100 80GB 集群上保持 Qwen3.6-27B Dense 的 BF16 计算与严格 FP32 梯度/优化器全参语义，最大化每卡有效输入吞吐。"
+title: "在八卡 A100 80GB 上优化 Qwen4-35B-A3B 长序列全参训练吞吐"
+one_line_goal: "在 8× A100 80GB 集群上保持 Qwen4-35B-A3B 稀疏 MoE 的 BF16 计算与严格 FP32 梯度/优化器全参语义，最大化每卡有效输入吞吐。"
 
 classification:
   task_type: training
@@ -11,6 +11,7 @@ classification:
   dimension_labels:
     - "多卡 / 并行"
     - "长序列"
+    - "MoE"
   optional_optimization_dimensions: []
   interaction_mode: multi_turn
   agentic_mode: offline_multi_turn_sft
@@ -38,10 +39,11 @@ budgets_public:
   network_access: allowed
 
 model:
-  repo: "Qwen/Qwen3.6-27B"
+  repo: "Qwen/Qwen4-35B-A3B"
   revision: "<TBD_T04_MODEL_REVISION>"
-  architecture: "dense_transformer"
-  total_params_b: 27.0
+  architecture: "sparse_moe"
+  total_params_b: 35.0
+  active_params_b: 3.0
 
 data:
   delivery: "local_anonymized_pretokenized_jsonl_gz"
@@ -72,7 +74,7 @@ training:
     gradients: fp32
     moments: fp32
     master_weights: true
-    high_precision_ops: [rmsnorm, rope, softmax, cross_entropy, grad_reduction]
+    high_precision_ops: [rmsnorm, rope, router_gate, softmax, cross_entropy, grad_reduction]
   seed: 42
   optimizer:
     name: AdamW

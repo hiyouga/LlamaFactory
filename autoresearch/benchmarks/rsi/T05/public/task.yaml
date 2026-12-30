@@ -1,7 +1,7 @@
 schema: rsi.training.public.v2.1
 id: T05
-title: "在双卡昇腾 910C 64GB 上优化 Qwen4-35B-A3B 多模态长上下文 LoRA 训练吞吐"
-one_line_goal: "在双卡昇腾 910C（2×64GB 逻辑 NPU）上完成 Qwen4-35B-A3B 最长 32K 图文联合 LoRA 微调，保持 BF16 主计算与 FP32 LoRA 梯度/优化器语义，最大化每卡有效多模态吞吐。"
+title: "在双卡昇腾 910C 64GB 上优化 Qwen3.8-27B 多模态 128K 长上下文 LoRA 训练吞吐"
+one_line_goal: "在双卡昇腾 910C（2×64GB 逻辑 NPU）上完成 Qwen3.8-27B 最长 128K 图文联合 LoRA 微调，保持 BF16 主计算与 FP32 LoRA 梯度/优化器语义，最大化每卡有效多模态吞吐。"
 
 classification:
   task_type: training
@@ -11,7 +11,6 @@ classification:
   dimension_labels:
     - "多卡 / 并行"
     - "长序列"
-    - "MoE"
   optional_optimization_dimensions: []
   interaction_mode: multi_turn_multimodal
   agentic_mode: offline_multimodal_document_sft
@@ -39,11 +38,10 @@ budgets_public:
   network_access: allowed
 
 model:
-  repo: "Qwen/Qwen4-35B-A3B"
+  repo: "Qwen/Qwen3.8-27B"
   revision: "<TBD_T05_MODEL_REVISION>"
-  backbone_params_b: 35.0
-  ngram_embedding_params_b: 20.0
-  mtp_trained: false
+  architecture: "dense_multimodal"
+  total_params_b: 27.0
   vision_tower_lora_enabled: true
   offline_vision_feature_cache_allowed: false
 
@@ -53,14 +51,14 @@ data:
   public_manifest: "data/public.jsonl"
   public_tokens: "data/public.tokens.jsonl.gz"
   images_per_sample_inclusive: [1, 8]
-  max_seq_len: 32768
+  max_seq_len: 128000
   global_batch_size: 4
   logical_tensor_shapes:
-    sample_input_ids: "[L_i], L_i <= 32768"
+    sample_input_ids: "[L_i], L_i <= 128000"
     sample_pixel_values: "[N_patches_i, D_patch]"
     sample_image_grid_thw: "[N_images_i, 3], 1 <= N_images_i <= 8"
-    padded_batch_input_ids: "[4, L], L <= 32768"
-    padded_batch_labels: "[4, L], L <= 32768"
+    padded_batch_input_ids: "[4, L], L <= 128000"
+    padded_batch_labels: "[4, L], L <= 128000"
   label_policy: "assistant_text_only"
   ignore_index: -100
   truncate: false
@@ -76,7 +74,7 @@ training:
     gradients: fp32
     moments: fp32
     master_weights: true
-    high_precision_ops: [rmsnorm, rope, router_gate, softmax, cross_entropy, grad_reduction]
+    high_precision_ops: [rmsnorm, rope, softmax, cross_entropy, grad_reduction]
   lora:
     rank: 16
     alpha: 32

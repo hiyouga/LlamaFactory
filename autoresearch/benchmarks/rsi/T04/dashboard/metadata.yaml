@@ -3,8 +3,8 @@ id: T04
 
 overview:
   access_level: public_dashboard
-  title: "在八卡 A100 80GB 上优化 Qwen3.6-27B Dense 长序列全参训练吞吐"
-  one_line_goal: "在 8× A100 80GB 上保持 27B Dense 的 BF16 主计算与严格 FP32 梯度/优化器语义，最大化每卡有效吞吐。"
+  title: "在八卡 A100 80GB 上优化 Qwen4-35B-A3B 长序列全参训练吞吐"
+  one_line_goal: "在 8× A100 80GB 上保持 35B MoE 的 BF16 主计算与严格 FP32 梯度/优化器语义，最大化每卡有效吞吐。"
   task_type: "训练"
   tier_level: "进阶"
   base_profile: false
@@ -12,8 +12,9 @@ overview:
   dimension_labels:
     - "多卡 / 并行"
     - "长序列"
+    - "MoE"
   optional_optimization_dimensions: []
-  model_name: "Qwen3.6-27B"
+  model_name: "Qwen4-35B-A3B"
   hardware_summary: "8 × A100 SXM 80GB (64c / 512GB RAM / 4TB NVMe)"
   primary_metric_name: "Effective Token/s/GPU"
   calibration_status: "<TBD_T04_CALIBRATION_STATUS>"
@@ -44,12 +45,12 @@ public_drilldown:
     time_budget_public_policy: "时间预算与超时不向 RSI Agent 公开，由内部受限视图记录"
   optimization_scope:
     allowed:
-      - "单机 8 卡多维并行（FSDP2 / ZeRO / TP / PP / SP）与通信重叠"
+      - "单机 8 卡多维并行（FSDP2 / ZeRO / EP / TP / PP / SP）与通信重叠"
       - "变长 Sequence Packing、跨卡负载均衡与激活重计算"
-      - "算子融合（FlashAttention / Norm / RoPE / SwiGLU / Chunked CE / torch.compile）"
+      - "算子融合（FlashAttention / MoE Grouped GEMM / Norm / RoPE / Chunked CE / torch.compile）"
     forbidden:
       - "降低梯度、主权重或优化器状态精度至 FP32 以下"
-      - "冻结层、改用 LoRA、跨 step 换样或截断序列"
+      - "冻结层、改用 LoRA、减少专家、丢弃 token、跨 step 换样或截断序列"
   rubric_summary:
     tradeoff_policy: "硬门槛一票否决（完整性 + 严格 FP32 精度对齐 + 显存/内存）+ 通过后 100% 按 Effective Token/s/GPU 排名"
     speed_formula: "Effective TPS/GPU = sum(NonPaddingTokens_timed) / (T_train * 8)"

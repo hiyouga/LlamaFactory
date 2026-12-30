@@ -3,8 +3,8 @@ id: T05
 
 overview:
   access_level: public_dashboard
-  title: "在双卡昇腾 910C 64GB 上优化 Qwen4-35B-A3B 多模态长上下文 LoRA 训练吞吐"
-  one_line_goal: "在 2×64GB 昇腾 910C 上完成 最长 32K 图文联合 LoRA 微调，优化多模态与大 N-gram 表的双卡协同，最大化每 NPU 有效吞吐。"
+  title: "在双卡昇腾 910C 64GB 上优化 Qwen3.8-27B 多模态 128K 长上下文 LoRA 训练吞吐"
+  one_line_goal: "在 2×64GB 昇腾 910C 上完成 Qwen3.8-27B 最长 128K 图文联合 LoRA 微调，最大化每 NPU 有效吞吐。"
   task_type: "训练"
   tier_level: "进阶"
   base_profile: false
@@ -12,9 +12,8 @@ overview:
   dimension_labels:
     - "多卡 / 并行"
     - "长序列"
-    - "MoE"
   optional_optimization_dimensions: []
-  model_name: "Qwen4-35B-A3B"
+  model_name: "Qwen3.8-27B"
   hardware_summary: "2 × Ascend 910C 64GB 逻辑设备 (32c / 256GB RAM / 2TB SSD)"
   primary_metric_name: "Effective Token/s/NPU"
   calibration_status: "<TBD_T05_CALIBRATION_STATUS>"
@@ -27,7 +26,7 @@ public_drilldown:
     interaction_mode: "多轮图文（单条 1～8 张动态分辨率图像）"
     agentic_mode: "离线多模态长文档监督微调"
     logical_tensor_shapes:
-      input_ids: "[4, L], L <= 32768"
+      input_ids: "[4, L], L <= 128000"
       pixel_values: "[N_patches, D_patch]"
       image_grid_thw: "[N_images, 3]"
     selection_and_split_summary: "按图像页数与总长度分桶配比；公开输入 96 条（24 步），终审与盲测集由评测端严格互斥保管。"
@@ -46,11 +45,11 @@ public_drilldown:
   optimization_scope:
     allowed:
       - "面向昇腾 CANN / AscendC 的算子融合与 HCCL 通信重叠"
-      - "55B（含 20B N-gram 表）冻结底座双卡分片与主机内存协同查表"
-      - "动态视觉塔与语言主干间的跨卡负载均衡与长序列显存优化"
+      - "27B 冻结多模态底座双卡分片与 128K 长序列显存/主机内存协同优化"
+      - "动态视觉塔与语言主干间的跨卡负载均衡与 128K 注意力高效实现"
     forbidden:
-      - "离线预缓存视觉特征、冻结视觉 LoRA 或裁剪图像分辨率"
-      - "跳过 N-gram 表、降低 LoRA 梯度/优化器精度至 FP32 以下"
+      - "离线预缓存视觉特征、冻结视觉 LoRA、裁剪图像分辨率或截断 128K 序列"
+      - "降低 LoRA 梯度/优化器精度至 FP32 以下"
   rubric_summary:
     tradeoff_policy: "硬门槛一票否决（完整性 + 视觉在线更新 + 精度对齐 + NPU/主机内存）+ 通过后 100% 按 Effective Token/s/NPU 排名"
     speed_formula: "Effective TPS/NPU = sum(NonPaddingMultimodalTokens_timed) / (T_train * 2)"
