@@ -10,12 +10,24 @@
       "quick": {
         "steps": 2,
         "samples": 8,
-        "timed_steps": 0
+        "min_length": 2221,
+        "max_length": 7959,
+        "tokens": 32673,
+        "supervised": 12362,
+        "timed_steps": 0,
+        "timed_tokens": 0,
+        "timed_supervised": 0
       },
       "round": {
         "steps": 24,
         "samples": 280,
-        "timed_steps": 20
+        "min_length": 1977,
+        "max_length": 7971,
+        "tokens": 1245240,
+        "supervised": 444440,
+        "timed_steps": 20,
+        "timed_tokens": 1180978,
+        "timed_supervised": 418663
       }
     }
   },

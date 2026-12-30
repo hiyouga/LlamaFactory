@@ -14,10 +14,7 @@
         "supervised": 20310,
         "timed_steps": 0,
         "timed_tokens": 0,
-        "timed_supervised": 0,
-        "min_turns": 2,
-        "max_turns": 7,
-        "median_turns": 4
+        "timed_supervised": 0
       },
       "round": {
         "steps": 24,
@@ -28,10 +25,7 @@
         "supervised": 490340,
         "timed_steps": 20,
         "timed_tokens": 983367,
-        "timed_supervised": 409168,
-        "min_turns": 2,
-        "max_turns": 11,
-        "median_turns": 5
+        "timed_supervised": 409168
       }
     }
   },

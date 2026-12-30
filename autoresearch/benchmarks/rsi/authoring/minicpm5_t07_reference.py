@@ -403,12 +403,13 @@ def run_train(args: argparse.Namespace, device: torch.device, rank: int, world_s
     pub_stages = task_cfg.get("public_stages", {})
     by_step = load_steps_data(args.train)
     num_steps = int(args.steps) if args.steps is not None else (int(pub_stages[args.stage]["steps"]) if args.stage in pub_stages else len(by_step))
+    horizon_steps = int(args.horizon) if args.horizon is not None else (int(pub_stages[args.stage]["horizon"]) if args.stage in pub_stages else num_steps)
     skip_timing = int(pub_stages[args.stage]["skip_timing"]) if args.stage in pub_stages else 4
     ckpt_steps = {int(x) for x in args.checkpoint_steps.split(",") if x.strip()} if args.checkpoint_steps else set()
 
-    # Determine each tenant's horizon for this run
+    # Determine each tenant's horizon across the full stage horizon (so quick prefix matches round LR exactly)
     tenant_horizon: dict[int, int] = defaultdict(int)
-    for s in range(1, num_steps + 1):
+    for s in range(1, horizon_steps + 1):
         for r in by_step.get(s, []):
             tenant_horizon[int(r["adapter_id"])] += 1
 
