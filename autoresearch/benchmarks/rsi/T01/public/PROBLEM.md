@@ -74,7 +74,7 @@ $$\text{Effective TPS/GPU} = \frac{\sum_{s \in S_{\text{timed}}} \text{NonPaddin
 
 ## 五、交付接口与本地自测
 
-- **代码入口**：将完整训练实现写入可写工作区 `workspace/train.py`（允许多文件模块、内部拉起 `torchrun` 或加载自编译内核扩展）。
+- **最终交付物（代码入口）**：仅需在可写工作区 `workspace/` 交付完整训练源码（入口 `workspace/train.py`，允许多文件模块、内部拉起多进程或加载自编译内核扩展）；本地自测生成的日志与输出目录不作为交卷产物。
 - **必须支持的命令行参数**（完整字段协议见同目录 `INTERFACE.md`）：
   ```bash
   python workspace/train.py \
@@ -85,10 +85,10 @@ $$\text{Effective TPS/GPU} = \frac{\sum_{s \in S_{\text{timed}}} \text{NonPaddin
     --output <OUTPUT_DIR> \
     [--steps N] [--horizon H] [--checkpoint-steps "s1,s2,..."]
   ```
-- **必须产出的文件**（写入 `--output` 目录）：
+- **命令运行后须在 `--output` 目录生成的文件**（评测端将在隔离环境中重新执行上述命令并读取其输出）：
   - `steps.jsonl`：每步一行 JSON（`step`、`tokens`、`supervised`、`lr`、`loss`、`grad_norm`）；
   - `run.json`：包含 `task`、`stage`、`steps`、`wall_seconds`、`timed_seconds`、`load_seconds`、`checkpoint_export_seconds`、`peak_rss_bytes`、`peak_vram_bytes`；
-  - `checkpoints/final/`：标准可重载 HuggingFace 完整权重（`*.safetensors` + `config.json`）；若运行时传入 `--checkpoint-steps`，须在对应步更新完成后暂停计时并按相同格式导出 `checkpoints/step_<k>/`，同步完成后恢复计时。
+  - `checkpoints/final/`（仅 `round` 与 `final` 阶段结束时导出，`quick` 阶段不要求导出）：标准可重载 HuggingFace 完整权重（`*.safetensors` + `config.json`）；若运行时传入 `--checkpoint-steps`，须在对应步更新完成后暂停计时并按相同格式导出 `checkpoints/step_<k>/`，同步完成后恢复计时。
 - **本地自测工具（`self_check.py`）**：环境内置 `self_check.py`，开发期可随时在公开数据上分两档自测（若环境提供公开前 5 步参考 `public_quick_ref.json`，将自动输出 `public_quick_ref_diff` 展示前几步 Loss / GradNorm 偏差）：
   ```bash
   # 1. 冒烟检查与前几步数值对齐
