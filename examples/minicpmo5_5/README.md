@@ -4,6 +4,10 @@ Fine-tune [MiniCPM-o 5.5](https://huggingface.co/openbmb/MiniCPM-o-5_5) with LLa
 
 本例用 LLaMA-Factory v0 在单卡上微调 [MiniCPM-o 5.5](https://huggingface.co/openbmb/MiniCPM-o-5_5)。先生成 8 条包含图片、音频或视频的训练样本，训练 8 步，再对比加载 LoRA 前后的文本回答。
 
+> **Model compatibility** — `o55_toolkit==0.2.1` cannot prepare the public revision [`b2edea7`](https://huggingface.co/openbmb/MiniCPM-o-5_5/tree/b2edea784972888c43d42ce5c76d97ea5814d4b9). If step 2 reports `unrecognized model source`, stop and wait for a compatible release. Keep the original model files and the source check intact.
+>
+> **模型兼容性**　`o55_toolkit==0.2.1` 还不支持公开版本 [`b2edea7`](https://huggingface.co/openbmb/MiniCPM-o-5_5/tree/b2edea784972888c43d42ce5c76d97ea5814d4b9)。如果第 2 步提示 `unrecognized model source`，请暂停并等待兼容版本。请勿修改模型文件或跳过源码检查。
+
 ## Before you start / 准备环境
 
 - Use Linux, a fresh Python 3.12 environment and one GPU with BF16 support. The reference setup uses an H100 80 GB.
@@ -46,10 +50,11 @@ This recipe uses Transformers 5.24.0 and datasets 4.0.0. For reproducibility, us
 export USE_V1=0 CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 USE_HUB_KERNELS=NO
 export O55_SPARSE_LOGITS=1 O55_AUDIO=frozen O55_TTS=0 O55_REFERENCE_GDN=1
 export PYTORCH_ALLOC_CONF=expandable_segments:True
-MODEL=$(python -c 'import sys, o55_toolkit as o; print(o.prepare_model_dir(*sys.argv[1:]))' "$MODEL_DIR" "$RUN/model-view")
-export MODEL
-python -c 'import sys, o55_toolkit as o; o.make_examples(sys.argv[1], count=12, evaluation=True)' "$RUN/demo"
-cd "$RUN/demo"
+unset MODEL
+MODEL=$(python -c 'import sys, o55_toolkit as o; print(o.prepare_model_dir(*sys.argv[1:]))' "$MODEL_DIR" "$RUN/model-view") &&
+    export MODEL &&
+    python -c 'import sys, o55_toolkit as o; o.make_examples(sys.argv[1], count=12, evaluation=True)' "$RUN/demo" &&
+    cd "$RUN/demo"
 ```
 
 Run this check from `$RUN/demo`. It should print **8**, the number of conversations in `mixed.jsonl`. The `count=12` argument controls a separate set of color examples in `colors.jsonl`.
@@ -68,7 +73,7 @@ Stay in `$RUN/demo`, where `dataset_info.json` maps `dataset=mixed` to `mixed.js
 
 ```bash
 llamafactory-cli train "$REPO/examples/minicpmo5_5/train.yaml" \
-    model_name_or_path="$MODEL" dataset=mixed output_dir="$PWD/out" save_steps=4
+    model_name_or_path="${MODEL:?Run step 2 first}" dataset=mixed output_dir="$PWD/out" save_steps=4
 ```
 
 ## 4. Compare answers / 对比微调前后的回答
@@ -124,9 +129,13 @@ Start again at step 1 from the repository root to create a fresh run directory. 
 
 ## Optional offline duplex training / 离线双工训练（可选）
 
-Omit `default_system` for duplex records because their labels are already aligned. For ordinary conversations, a system message in the row takes precedence over `default_system`.
+Offline duplex records already contain aligned labels. Omit `default_system` and leave the row's `system` field empty, including any column mapped to `system` in `dataset_info.json`. In ordinary conversations, the row's system message takes precedence over `default_system`.
 
-双工记录的标签已经对齐，请勿设置 `default_system`。普通对话优先使用样本中的系统消息，缺省时才使用 `default_system`。
+离线双工记录的标签已经对齐。请勿设置 `default_system`，每条记录的 `system` 字段也应省略或留空。在 `dataset_info.json` 中映射到 `system` 的自定义列同样适用。普通对话优先使用样本中的系统消息，缺省时才使用 `default_system`。
+
+If you previously saved duplex records with `tokenized_path`, rebuild them from the original JSONL in a new directory. Loading a saved dataset skips the row checks.
+
+如果之前用 `tokenized_path` 保存过双工数据，请从原始 JSONL 重新处理并保存到新目录。直接加载旧数据会跳过逐行检查。
 
 After step 2, you can train the model to decide when to listen or speak. Run the following from `$RUN/demo` to export 12 labeled conversations and train a separate adapter in `duplex-out/`. Tool results provide context only. Training does not call tools or synthesize speech.
 

@@ -396,9 +396,16 @@ class O55AgentDatasetConverter(DatasetConverter):
     second time would change every boundary.  Only the local path is forwarded.
     """
 
+    def __post_init__(self) -> None:
+        # Include the checked columns in the datasets.map fingerprint to invalidate older, unchecked rows.
+        column = self.dataset_attr.system
+        self._system_columns = ("system", column) if column and column != "system" else ("system",)
+
     def __call__(self, example: dict[str, Any]) -> dict[str, Any]:
         if example.get("chat_template_kwargs"):
             raise ValueError("Pre-aligned o55_agent records cannot use chat_template_kwargs.")
+        if any(example.get(key) for key in self._system_columns):
+            raise ValueError("Pre-aligned o55_agent records cannot override the system message.")
 
         value = example.get(self.dataset_attr.agent_item or "agent_item")
         if not isinstance(value, str) or not value or "messages" in example:

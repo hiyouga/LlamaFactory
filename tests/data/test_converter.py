@@ -91,6 +91,17 @@ def test_o55_agent_default_column(tmp_path):
         convert({"agent_item": ""})
 
 
+@pytest.mark.parametrize("column,key", [(None, "system"), ("instruction", "instruction"), ("instruction", "system")])
+def test_o55_agent_system_override(tmp_path, column, key):
+    attr = DatasetAttr("file", "agent.jsonl", formatting="o55_agent", system=column)
+    convert = get_dataset_converter("o55_agent", attr, DataArguments(dataset_dir=str(tmp_path)))
+    row = {"agent_item": "file.pt"}
+    for empty in (None, ""):
+        assert convert({**row, key: empty}) == convert(row)
+    with pytest.raises(ValueError, match="system"):
+        convert({**row, key: "Answer in one word."})
+
+
 def test_minicpmo55_system_tag():
     example_dir = Path(__file__).resolve().parents[2] / "examples" / "minicpmo5_5"
     (attr,) = get_dataset_list(["mixed"], str(example_dir))
