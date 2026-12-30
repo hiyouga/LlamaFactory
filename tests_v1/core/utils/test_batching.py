@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from types import SimpleNamespace
+
+import pytest
+
 from llamafactory.v1.config import DataArguments, ModelArguments, TrainingArguments
 from llamafactory.v1.core.data_engine import DataEngine
 from llamafactory.v1.core.model_engine import ModelEngine
@@ -177,6 +181,32 @@ def test_dynamic_batching_fill_buffer_restarts_until_micro_batch_is_complete():
     assert len(batch) == 1
     assert batch[0]["input_ids"].shape == (3, 6)
     assert len(batch_generator._buffer) == 1
+
+
+def test_small_dataset_requires_a_complete_batch_only_for_fixed_batching():
+    renderer = SimpleNamespace(process_samples=list)
+    samples = [_make_model_input(4)]
+    with pytest.raises(ValueError, match="batch size"):
+        BatchGenerator(samples, renderer, global_batch_size=2)
+
+    # Dynamic batching can restart a one-row provider to fill the same budget.
+    generator = BatchGenerator(
+        samples, renderer, global_batch_size=2, cutoff_len=4, batching_strategy="dynamic_batching"
+    )
+    assert len(next(iter(generator))) == 2
+
+
+def test_truncation_leaves_too_few_samples_for_one_batch():
+    truncated = _make_model_input(6)
+    truncated["loss_weights"] = [0.0] * 4 + [1.0] * 2
+    generator = BatchGenerator(
+        [_make_model_input(4), truncated],
+        SimpleNamespace(process_samples=list),
+        global_batch_size=2,
+        cutoff_len=4,
+    )
+    with pytest.raises(ValueError, match="cutoff_len"):
+        next(iter(generator))
 
 
 def test_normal_batching():
@@ -559,7 +589,6 @@ def test_audio_truncation_keeps_all_when_complete():
 
 def test_drop_unsupervised_samples():
     """Samples whose supervised tokens fall entirely beyond cutoff_len are dropped (warn once)."""
-    from types import SimpleNamespace
 
     def _s(weights):  # a sample's input_ids length matches its loss_weights length
         return {"input_ids": list(range(len(weights))), "loss_weights": weights}
