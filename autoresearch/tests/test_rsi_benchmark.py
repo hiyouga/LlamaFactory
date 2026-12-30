@@ -159,7 +159,7 @@ class TestRSIBenchmarkV2(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "release"
             res = export_open_source_harbor(rsi_root=RSI_ROOT, output_dir=out_dir)
-            self.assertEqual(len(res["tasks"]), 8)
+            self.assertEqual(len(res["tasks"]), len(ALL_TASK_IDS))
             self.assertTrue((out_dir / "README.md").exists())
             self.assertTrue((out_dir / "INTERFACE.md").exists())
             self.assertTrue((out_dir / "viewer.html").exists())

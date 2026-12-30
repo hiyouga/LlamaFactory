@@ -1,0 +1,122 @@
+schema: rsi.training.public.v2.1
+id: T10
+title: "在双卡 RTX 5090 上优化 MOSS-Image-5B 文生图 LoRA 训练吞吐"
+one_line_goal: "在双卡 RTX 5090 与 16c/128GB 约束下，保持 MOSS-Image-5B（5.1B 单流 DiT + 冻结 9B 文本编码器 + FLUX.2 VAE）在线端到端 Flow Matching LoRA 语义不变，最大化每卡有效多模态吞吐。"
+
+classification:
+  task_type: training
+  tier_level: advanced
+  base_profile: false
+  primary_focus: "生图"
+  dimension_labels:
+    - "生图"
+    - "多卡 / 并行"
+  optional_optimization_dimensions: []
+  interaction_mode: text_to_image_flow_matching
+  agentic_mode: offline_text_to_image_lora_sft
+
+environment:
+  os: "Linux x86_64"
+  language: "Python 3.12 (compiled CUDA/Triton/C++ extensions allowed)"
+  accelerator:
+    device: "NVIDIA GeForce RTX 5090"
+    count: 2
+    vram_gb_each: 32
+  host:
+    cpu_cores: 16
+    ram_gb: 128
+    disk_tb: 1
+  harness:
+    training_harness_enabled: true
+    inference_harness: "不适用"
+
+budgets_public:
+  vram_peak_gb_per_device_limit: 30.5
+  host_ram_gb_limit: 128
+  cpu_cores_limit: 16
+  remote_compute_allowed: false
+  network_access: allowed
+
+model:
+  repo: "OpenMOSS-Team/MOSS-Image-Base"
+  revision: "85975793d8b3d432f1b6e27f352abaa4c2a4c0d3"
+  architecture: "single_stream_dit_flow_matching"
+  total_params_b: 5.1
+  text_encoder_params_b: 9.0
+  vae_stride: 16
+  latent_channels: 128
+  text_encoder_frozen: true
+  vae_frozen: true
+  offline_feature_cache_allowed: false
+
+data:
+  delivery: "local_anonymized_text_to_image_jsonl_gz"
+  format: "jsonl.gz + local_images"
+  public_manifest: "data/public.jsonl"
+  public_tokens: "data/public.tokens.jsonl.gz"
+  max_seq_len: 8000
+  max_text_tokens: 4096
+  global_batch_size: 4
+  logical_tensor_shapes:
+    sample_image_rgb: "[3, H_i, W_i], H_i % 16 == 0, W_i % 16 == 0"
+    sample_latent: "[128, H_i // 16, W_i // 16]"
+    sample_dit_sequence: "[L_img + L_txt, 3072], L_img + L_txt <= 8000"
+    padded_batch_images: "4 variable-resolution image-prompt pairs per step"
+  deterministic_noise_policy: "per_sample_cpu_fp32_randn_from_noise_seed"
+  deterministic_timestep_policy: "per_sample_frozen_sigma_in_manifest"
+  truncate: false
+  public_train_samples: 96
+
+training:
+  objective: flow_matching_velocity_mse
+  trainable: dit_lora_only
+  precision_policy: strict_contract
+  precision:
+    weights: bf16
+    activations: bf16
+    vae: fp32
+    gradients: fp32
+    moments: fp32
+    master_weights: true
+    high_precision_ops: [vae_encode, timestep_sinusoid, rope_freqs, flow_matching_loss, grad_reduction]
+  lora:
+    rank: 16
+    alpha: 32
+    dropout: 0.0
+    target_modules: ["layers.*.proj.q", "layers.*.proj.k", "layers.*.proj.v", "layers.*.proj.o", "layers.*.proj.ffn_up_gate", "layers.*.proj.ffn_down"]
+    init: "data/init.safetensors"
+    init_sha256: "8e1d75a6a8ddc0f4e4b63d2673ede06ca14b141cb2bcfe29109f1d1864d88531"
+  seed: 42
+  optimizer:
+    name: AdamW
+    peak_lr: 1.0e-4
+    betas: [0.9, 0.95]
+    eps: 1.0e-8
+    weight_decay: 0.01
+    decay: matrix_parameters
+    clip_global_norm: 1.0
+  scheduler:
+    name: linear_warmup_cosine
+    warmup_fraction: 0.1
+    final_step_nonzero: true
+  reduction: global_latent_element_mean_mse
+  init_each_run: fresh
+
+public_stages:
+  quick: {steps: 2, horizon: 24, skip_timing: 2}
+  round: {steps: 24, horizon: 24, skip_timing: 4}
+
+rubric_public:
+  tradeoff_policy: "hard_gates_then_single_metric_rank"
+  hard_gates:
+    - "data_integrity_and_online_encoding_audit"
+    - "accuracy_numerical_and_reload_verification"
+    - "vram_and_host_ram_budget"
+  primary_metric:
+    name: "effective_tps_per_gpu"
+    unit: "tokens/s/GPU"
+    weight_after_gates: 1.0
+    formula: "sum(non_padding_multimodal_tokens_in_timed_steps) / (timed_train_seconds * 2)"
+  diagnostic_metrics: [images_per_sec_per_gpu]
+  accuracy_notice: "候选 FP32 适配器须通过评测端黑盒 Flow Matching 数值一致性校验及多时间步独立留出集重载复测；具体抽查点、隐藏图文数据与精确容差不对外公开。"
+  export: adapter_safetensors

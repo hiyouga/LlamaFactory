@@ -1,0 +1,60 @@
+{
+  "schema": "rsi.dashboard.statistics.v2.1",
+  "id": "T10",
+  "public_stats": {
+    "access_level": "public_dashboard",
+    "lora_init_params": 37158912,
+    "stages": {
+      "quick": {
+        "steps": 2,
+        "samples": 8,
+        "min_length": 3184,
+        "max_length": 4181,
+        "tokens": 30385,
+        "supervised": 29376,
+        "timed_steps": 0,
+        "timed_tokens": 0,
+        "timed_supervised": 0
+      },
+      "round": {
+        "steps": 24,
+        "samples": 96,
+        "min_length": 3165,
+        "max_length": 4634,
+        "tokens": 380875,
+        "supervised": 368256,
+        "timed_steps": 20,
+        "timed_tokens": 321948,
+        "timed_supervised": 311360
+      }
+    }
+  },
+  "restricted_hidden_stats": {
+    "access_level": "internal_only",
+    "calibration_status": "calibrated_on_2x5090",
+    "baseline_effective_tps_per_gpu": 1848.867,
+    "baseline_images_per_sec_per_gpu": 0.4618,
+    "stages": {
+      "hidden_train": {
+        "steps": 200,
+        "samples": 800,
+        "min_length": 3174,
+        "max_length": 4662,
+        "tokens": 3202498,
+        "supervised": 3097792,
+        "timed_steps": 196,
+        "timed_tokens": 3138819,
+        "timed_supervised": 3036160
+      },
+      "hidden_probe": {
+        "steps": 4,
+        "samples": 16,
+        "min_length": 3187,
+        "max_length": 4668,
+        "tokens": 63688,
+        "supervised": 61504,
+        "probe_sigmas": [0.1, 0.3, 0.5, 0.7, 0.9]
+      }
+    }
+  }
+}

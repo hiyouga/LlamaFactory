@@ -49,6 +49,7 @@ TASK_SLUGS: dict[str, str] = {
     "T06": "T06_minicpm5_64k_lora",
     "T07": "T07_minicpm5_multi_lora",
     "T08": "T08_hy41_flash_220b_lora",
+    "T10": "T10_moss_image_5b_lora",
 }
 
 
@@ -222,6 +223,15 @@ elif [[ -f "$TESTS_DIR/minicpm5_t07_reference.py" && "{tid}" == "T07" ]]; then
     --model "$MODEL_DIR" \\
     --replay \\
     --tenants "$TASK_DIR/environment/data/tenants.json" \\
+    --checkpoints-dir "$OUTPUT_DIR/checkpoints" \\
+    --checkpoint-steps "{probe_steps}" \\
+    --probe-data "$PROBE_DATA" \\
+    --output "$REPLAY_JSON"
+elif [[ -f "$TESTS_DIR/moss_image_t10_reference.py" && "{tid}" == "T10" ]]; then
+  PYTHONPATH="$TESTS_DIR:${{PYTHONPATH:-}}" "$PYTHON_BIN" "$TESTS_DIR/moss_image_t10_reference.py" \\
+    --task "$TASK_DIR/task.yaml" \\
+    --model "$MODEL_DIR" \\
+    --replay \\
     --checkpoints-dir "$OUTPUT_DIR/checkpoints" \\
     --checkpoint-steps "{probe_steps}" \\
     --probe-data "$PROBE_DATA" \\
@@ -667,7 +677,7 @@ def export_open_source_harbor(
                     "public_prefix_steps_1_to_5_reference",
                 )
             )
-        if tid in ("T02", "T06"):
+        if tid in ("T02", "T06", "T10"):
             pub_files.append(
                 _build_manifest_entry(
                     (pub_data_src / "init.safetensors") if pub_data_src else None,
@@ -675,6 +685,10 @@ def export_open_source_harbor(
                     "fixed_lora_init",
                 )
             )
+        if tid == "T10" and pub_data_src and (pub_data_src / "images").exists():
+            for imf in sorted((pub_data_src / "images").glob("*")):
+                if imf.is_file():
+                    pub_files.append(_build_manifest_entry(imf, f"images/{imf.name}", "public_t2i_image"))
         if tid == "T07":
             pub_files.append(
                 _build_manifest_entry(
@@ -715,6 +729,11 @@ def export_open_source_harbor(
                 ep = rsi_root / "authoring" / extra
                 if ep.exists():
                     shutil.copy2(ep, tests_dir / extra)
+        elif tid == "T10":
+            for extra in ("moss_image_t10_reference.py",):
+                ep = rsi_root / "authoring" / extra
+                if ep.exists():
+                    shutil.copy2(ep, tests_dir / extra)
 
         hid_files = [
             _build_manifest_entry(
@@ -743,6 +762,10 @@ def export_open_source_harbor(
                 "calibrated_reference_oracle",
             ),
         ]
+        if tid == "T10" and hid_data_src and (hid_data_src / "images").exists():
+            for imf in sorted((hid_data_src / "images").glob("*")):
+                if imf.is_file():
+                    hid_files.append(_build_manifest_entry(imf, f"images/{imf.name}", "hidden_t2i_image"))
         (tests_dir / "hidden_manifest.json").write_text(
             json.dumps({"task_id": tid, "slug": slug, "split": "final_200step_grading", "files": hid_files}, indent=2)
             + "\n",
@@ -765,7 +788,9 @@ def export_open_source_harbor(
                 for item in hid_files:
                     sp = hid_data_src / item["filename"]
                     if sp.exists():
-                        shutil.copy2(sp, dst_hid_data / item["filename"])
+                        dp = dst_hid_data / item["filename"]
+                        dp.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(sp, dp)
 
         exported[tid] = {"slug": slug, "path": str(dst)}
 

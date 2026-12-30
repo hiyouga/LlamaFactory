@@ -37,6 +37,7 @@ autoresearch/benchmarks/rsi/
 | **T06** | 在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 64K 超长序列 LoRA 训练吞吐 | 进阶 · **长序列** | `长序列`、`多卡 / 并行`、`MoE` | 2× RTX 5090 32GB (16c/128GB) | `Effective Token/s/GPU` |
 | **T07** | 在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 高并发 Multi-LoRA 训练吞吐 | 进阶 · **多用户混合场景** | `多用户混合场景`、`多卡 / 并行`、`MoE` *(可选: 量化)* | 2× RTX 5090 32GB (16c/128GB) | `Effective Token/s/GPU` |
 | **T08** | 在双卡昇腾 910C 64GB 上优化 Hy4.1-Flash-220B 超大模型极限 LoRA 训练吞吐 | 极限挑战 · **MoE** | `MoE`、`多卡 / 并行` *(可选: 量化)* | 2× Ascend 910C 64GB (32c/512GB) | `Effective Token/s/NPU` |
+| **T10** | 在双卡 RTX 5090 上优化 MOSS-Image-5B 文生图 LoRA 训练吞吐 | 进阶 · **生图** | `生图`、`多卡 / 并行` | 2× RTX 5090 32GB (16c/128GB) | `Effective Token/s/GPU` |
 
 ## 三项强制防 Hack 隔离红线（`authoring/audit.py` 自动拦截）
 

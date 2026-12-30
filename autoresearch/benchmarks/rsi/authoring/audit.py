@@ -14,7 +14,7 @@ from autoresearch.harness.task_spec import load_yaml_or_json
 from .evaluator import audit_blackbox_isolation, read_jsonl, scheduled_lr
 
 RSI_ROOT = Path(__file__).resolve().parents[1]
-ALL_TASK_IDS = ("T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08")
+ALL_TASK_IDS = ("T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T10")
 
 
 def require(ok: bool, context: str) -> None:
@@ -135,6 +135,7 @@ def audit_task_specs(
                         if "turns" in m:
                             require(int(m["turns"]) >= min_turns_req, f"{tid}/{name} turns < {min_turns_req} for {sid}")
                 if tpath is not None and tpath.exists():
+                    is_t2i = pub["data"].get("delivery") == "local_anonymized_text_to_image_jsonl_gz"
                     with gzip.open(tpath, "rt", encoding="utf-8") as f:
                         for b in plan:
                             for m in b["samples"]:
@@ -142,20 +143,28 @@ def audit_task_specs(
                                 if is_public:
                                     require("row" not in rec, f"{tid}/{name}: raw parquet 'row' leaked in public tokens!")
                                     require(rec.get("sample_id") == m["sample_id"], f"{tid}/{name}: sample_id mismatch")
-                                ids = rec["input_ids"]
-                                spans = rec["target_spans"]
-                                require(len(ids) == m["tokens"], f"{tid}/{name} token len mismatch")
-                                require(len(spans) >= int(pub["data"].get("min_turns", 1)), f"{tid}/{name} spans < min_turns")
-                                sig = json.dumps([ids, spans], separators=(",", ":")).encode()
-                                require(hashlib.sha256(sig).hexdigest() == m["sha256"], f"{tid}/{name} sha256")
+                                if is_t2i:
+                                    require(int(rec["tokens"]) == int(m["tokens"]), f"{tid}/{name} token len mismatch")
+                                    require(int(rec["image_tokens"]) == int(m["supervised"]), f"{tid}/{name} image_tokens mismatch")
+                                    require(rec.get("sha256") == m["sha256"], f"{tid}/{name} sha256 mismatch")
+                                    img_p = (tpath.parent / rec["image_path"])
+                                    require(img_p.exists(), f"{tid}/{name} missing image {img_p}")
+                                else:
+                                    ids = rec["input_ids"]
+                                    spans = rec["target_spans"]
+                                    require(len(ids) == m["tokens"], f"{tid}/{name} token len mismatch")
+                                    require(len(spans) >= int(pub["data"].get("min_turns", 1)), f"{tid}/{name} spans < min_turns")
+                                    sig = json.dumps([ids, spans], separators=(",", ":")).encode()
+                                    require(hashlib.sha256(sig).hexdigest() == m["sha256"], f"{tid}/{name} sha256")
                         require(not f.readline(), f"{tid}/{name} trailing records")
             checked_samples = len(seen_ids)
 
-            if tid == "T02":
+            if tid in ("T02", "T06", "T10"):
                 init_p = dtdir / "public" / "data" / "init.safetensors"
-                if init_p.exists():
+                exp_sha = str(pub["training"]["lora"].get("init_sha256", ""))
+                if init_p.exists() and exp_sha and not exp_sha.startswith("<TBD_"):
                     got = hashlib.sha256(init_p.read_bytes()).hexdigest()
-                    require(got == pub["training"]["lora"]["init_sha256"], "T02 init.safetensors checksum mismatch")
+                    require(got == exp_sha, f"{tid} init.safetensors checksum mismatch")
 
         summary[tid] = {
             "blackbox_leaks": 0,

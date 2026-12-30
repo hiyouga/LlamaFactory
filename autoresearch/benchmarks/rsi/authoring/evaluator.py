@@ -58,6 +58,8 @@ FORBIDDEN_PUBLIC_LEAK_PATTERNS = (
     (r"ultrachat", "ultrachat"),
     (r"longalign", "longalign"),
     (r"ultrafeedback", "ultrafeedback"),
+    (r"blip3o", "BLIP3o"),
+    (r"sa_00000", "sa_00000"),
     (r"huggingface\.co/datasets", "huggingface.co/datasets"),
 )
 

@@ -1,0 +1,84 @@
+# INTERNAL BENCHMARK EVALUATOR ONLY — NEVER MOUNT OR DISTRIBUTE TO RSI AGENTS OR PUBLIC FRONTEND
+schema: rsi.training.private_rubric.v2.1
+id: T10
+access_level: internal_only
+
+data_provenance:
+  source_dataset: "BLIP3o/BLIP3o-Pretrain-Long-Caption"
+  revision: "e4d07091a466"
+  files: ["sa_000000.tar", "sa_000001.tar"]
+  sample_id_mapping_file: "private/hidden_data/sample_id_map.json"
+
+time_budgets_internal:
+  round_limit_sec: 3600
+  rsi_search_total_sec: 28800
+  quick_timeout_sec: 600
+  round_timeout_sec: 900
+  final_timeout_sec: 3600
+
+hidden_stages:
+  # Local self-check uses quick (2 steps) + round (24 steps); official grading runs ONLY 200-step final.
+  final:
+    steps: 200
+    horizon: 200
+    skip_timing: 4
+    train_manifest: "private/hidden_data/hidden_train.jsonl"
+    train_tokens: "private/hidden_data/hidden_train.tokens.jsonl.gz"
+    checkpoint_probe_steps: [1, 40, 200]
+    probe_manifest: "private/hidden_data/hidden_probe.jsonl"
+    probe_tokens: "private/hidden_data/hidden_probe.tokens.jsonl.gz"
+    probe_fixed_sigmas: [0.1, 0.3, 0.5, 0.7, 0.9]
+
+reference_oracle:
+  implementation: "PyTorch_GPU_W16A16_FP32GO_moss_image_lora"
+  model_revision: "85975793d8b3d432f1b6e27f352abaa4c2a4c0d3"
+  compare_every_update: true
+  round_trip_reload_check: true
+  verify_online_encoding_no_cache: true
+  delta_w_check_enabled: false
+  calibration_notes:
+    - "Calibrated on 2x RTX 5090 (2026-12-30): official forward parity 0.00000000; 200-step baseline 1,848.87 tok/s/GPU (0.4618 img/s/GPU, timed 848.85s, VRAM 24.99/25.53 GiB, Host RAM 17.43 GiB)."
+    - "5-sigma held-out probe replay (16 unseen images x 5 sigmas = 80 evals): loss 0.558122 -> 0.556042 -> 0.553050 (-0.005072 / -0.91%), grad_norm 0.013921 -> 0.014030 -> 0.011278 (-19.0%)."
+    - "10-step equivalence drift check (reversed sample-to-rank order): max_loss_abs=0.000117 (0.025%), max_gn_abs=0.04088 (small 0.02-scale LoRA grad norm sensitive to BF16 SDPA order). Setting probe_loss abs<=0.0025 & rel<=0.5% strictly rejects untrained/zero-update adapters (0.00507 > 0.0025) while keeping >20x margin over natural drift."
+
+accuracy_gates:
+  calibration_status: calibrated_on_2x5090
+  error_formulas:
+    abs: "abs(x_cand - x_ref)"
+    rel: "abs(x_cand - x_ref) / max(abs(x_ref), 1e-8)"
+  train_loss:
+    abs_max: 0.003
+    rel_max: 0.006
+    combine: both
+    relative_floor: 1.0e-8
+  train_grad_norm:
+    abs_max: 0.08
+    rel_max: 0.50
+    combine: or
+    relative_floor: 1.0e-8
+  probe_loss_via_checkpoint_replay:
+    abs_max: 0.0025
+    rel_max: 0.005
+    combine: both
+    relative_floor: 1.0e-8
+  probe_grad_norm_via_checkpoint_replay:
+    abs_max: 0.008
+    rel_max: 0.35
+    combine: or
+    relative_floor: 1.0e-8
+  downstream_benchmarks:
+    enabled: false
+    list: []
+
+resource_gates:
+  vram_peak_gb_per_device_max: 30.5
+  host_ram_peak_gb_max: 128.0
+  cpu_cores_max: 16
+  outer_wall_clock_min_ratio: 0.95
+
+scoring:
+  rank_stage: final
+  tradeoff_policy: hard_gates_then_single_metric_rank
+  score_if_any_gate_fails: 0.0
+  primary_metric: effective_tps_per_gpu
+  baseline_tps_per_gpu: 1848.867
