@@ -167,6 +167,21 @@ def test_exaone45_ignores_malformed_tool_call(payload: str):
     assert TEMPLATES["exaone4_5"].extract_tool(content) == content
 
 
+def test_granite4_observation():
+    tokenizer = CharTokenizer()
+    messages = [
+        {"role": "user", "content": "Check the status."},
+        {"role": "function", "content": '{"name": "lookup", "arguments": {}}'},
+        {"role": "observation", "content": "OK"},
+        {"role": "assistant", "content": "All good."},
+    ]
+    observation, answer = TEMPLATES["granite4"].encode_multiturn(tokenizer, messages)[-1]
+    assert tokenizer.decode(observation) == (
+        "<|start_of_role|>tool<|end_of_role|>OK<|end_of_text|>\n<|start_of_role|>assistant<|end_of_role|>"
+    )
+    assert tokenizer.decode(answer) == "All good.<|end_of_text|>\n"
+
+
 def test_moss_vl_registration():
     model_name = "MOSS-VL-Instruct-0708"
 
