@@ -1,4 +1,18 @@
-[dataset_info.json](dataset_info.json) 包含了所有可用的数据集。如果您希望使用自定义数据集，请**务必**在 `dataset_info.json` 文件中添加*数据集描述*，并通过修改 `dataset: 数据集名称` 配置来使用数据集。
+[dataset_info.json](dataset_info.json) 包含已注册的数据集。使用自定义数据格式时，请在该文件中添加*数据集描述*，并在训练配置中指定 `dataset: 数据集名称`。
+
+### 直接加载本地文件
+
+在原版训练流程中，设置 `dataset_auto_detect: true`，然后在 `dataset` 或 `eval_dataset` 中指定单个本地文件。可使用绝对路径，也可使用相对于 `dataset_dir` 的路径。同名的已注册数据集优先。
+
+| 训练阶段 | 自动识别的字段 |
+| --- | --- |
+| PT | `text`，包括 `.txt` 文件 |
+| SFT | `instruction`、`output` 及可选的 `input`，`prompt` 和 `response`，使用 `from`/`value` 的 ShareGPT `conversations`，或使用 `role`/`content` 的 OpenAI `messages` |
+| RM 或 DPO | `prompt` 或 `instruction`，以及字符串类型的 `chosen` 和 `rejected`。`instruction` 可搭配 `input`。 |
+
+对话消息须为文本，用户与助手交替出现，开头可有一条系统消息。支持 `system`、`images`、`videos` 和 `audios` 字段。媒体字段可使用路径或路径列表，并遵循 `media_dir` 设置。流式加载、分片目录、工具调用、自定义映射及其他格式需要显式注册。遇到歧义或无效数据行时，加载器会报错。
+
+### 注册数据集
 
 其中 `dataset_info.json` 文件应放置在 `dataset_dir` 目录下。您可以通过修改 `dataset_dir` 参数来使用其他目录。默认值为 `./data`。
 

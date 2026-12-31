@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Union
 
 from ..extras import logging
 from .data_utils import Role
+from .schema import validate_inferred_example
 
 
 if TYPE_CHECKING:
@@ -390,6 +391,15 @@ def get_dataset_converter(name: str, dataset_attr: "DatasetAttr", data_args: "Da
     return DATASET_CONVERTERS[name](dataset_attr, data_args)
 
 
+def _convert_inferred_example(example: dict[str, Any], index: int, converter: DatasetConverter) -> dict[str, Any]:
+    validate_inferred_example(example, index, converter.dataset_attr)
+    system = converter.dataset_attr.system
+    if system and example[system] is None:
+        example[system] = ""
+
+    return converter(example)
+
+
 def align_dataset(
     dataset: Union["Dataset", "IterableDataset"],
     dataset_attr: "DatasetAttr",
@@ -407,7 +417,7 @@ def align_dataset(
     _videos: []
     _audios: []
     """
-    column_names = list(next(iter(dataset)).keys())
+    column_names = dataset.column_names if dataset_attr.auto_detect else list(next(iter(dataset)).keys())
     kwargs = {}
     if not data_args.streaming:
         kwargs = dict(
@@ -417,6 +427,15 @@ def align_dataset(
         )
 
     dataset_converter = get_dataset_converter(dataset_attr.formatting, dataset_attr, data_args)
+    if dataset_attr.auto_detect:
+        return dataset.map(
+            _convert_inferred_example,
+            with_indices=True,
+            fn_kwargs={"converter": dataset_converter},
+            remove_columns=column_names,
+            **kwargs,
+        )
+
     return dataset.map(
         dataset_converter,
         batched=False,

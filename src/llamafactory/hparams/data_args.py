@@ -39,6 +39,10 @@ class DataArguments:
         default="data",
         metadata={"help": "Path to the folder containing the datasets."},
     )
+    dataset_auto_detect: bool = field(
+        default=False,
+        metadata={"help": "Infer the schema of unregistered local file paths in `dataset` or `eval_dataset`."},
+    )
     media_dir: str | None = field(
         default=None,
         metadata={"help": "Path to the folder containing the images, videos or audios. Defaults to `dataset_dir`."},

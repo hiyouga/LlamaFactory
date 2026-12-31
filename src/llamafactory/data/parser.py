@@ -62,6 +62,7 @@ class DatasetAttr:
     observation_tag: str | None = "observation"
     function_tag: str | None = "function_call"
     system_tag: str | None = "system"
+    auto_detect: bool = False
 
     def __repr__(self) -> str:
         return self.dataset_name
@@ -90,11 +91,19 @@ class DatasetAttr:
                 self.set_attr(tag, attr["tags"])
 
 
-def get_dataset_list(dataset_names: list[str] | None, dataset_dir: str | dict) -> list["DatasetAttr"]:
+def get_dataset_list(
+    dataset_names: list[str] | None, dataset_dir: str | dict, auto_detect: bool = False
+) -> list["DatasetAttr"]:
     r"""Get the attributes of the datasets."""
     if dataset_names is None:
         dataset_names = []
 
+    allow_local_paths = (
+        auto_detect
+        and isinstance(dataset_dir, str)
+        and dataset_dir != "ONLINE"
+        and not dataset_dir.startswith("REMOTE:")
+    )
     if isinstance(dataset_dir, dict):
         dataset_info = dataset_dir
     elif dataset_dir == "ONLINE":
@@ -109,10 +118,15 @@ def get_dataset_list(dataset_names: list[str] | None, dataset_dir: str | dict) -
             with open(config_path) as f:
                 dataset_info = json.load(f)
         except Exception as err:
-            if len(dataset_names) != 0:
-                raise ValueError(f"Cannot open {config_path} due to {str(err)}.")
+            if allow_local_paths and isinstance(err, FileNotFoundError):
+                dataset_info = {}
+            elif dataset_names:
+                raise ValueError(f"Cannot open {config_path} due to {str(err)}.") from err
+            else:
+                dataset_info = None
 
-            dataset_info = None
+        if allow_local_paths and dataset_names and not isinstance(dataset_info, dict):
+            raise ValueError(f"Expected a JSON object in {config_path}.")
 
     dataset_list: list[DatasetAttr] = []
     for name in dataset_names:
@@ -123,6 +137,10 @@ def get_dataset_list(dataset_names: list[str] | None, dataset_dir: str | dict) -
             continue
 
         if name not in dataset_info:
+            if allow_local_paths and os.path.exists(os.path.join(dataset_dir, name)):
+                dataset_list.append(DatasetAttr("file", dataset_name=name, auto_detect=True))
+                continue
+
             raise ValueError(f"Undefined dataset {name} in {DATA_CONFIG}.")
 
         has_hf_url = "hf_hub_url" in dataset_info[name]
