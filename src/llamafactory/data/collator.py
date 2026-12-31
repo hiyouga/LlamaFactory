@@ -37,6 +37,7 @@ if is_pillow_available():
 if TYPE_CHECKING:
     from transformers import ProcessorMixin
 
+    from .mm_plugin import MiniCPMO55Plugin
     from .template import Template
 
 
@@ -572,6 +573,25 @@ class SFTDataCollatorWith4DAttentionMask(MultiModalDataCollatorForSeq2Seq):
                 features[key] = value.to(self.compute_dtype)
 
         return features
+
+
+@dataclass
+class MiniCPMO55DataCollator:
+    r"""Keep expanded media and duplex labels aligned without padding or packing."""
+
+    plugin: "MiniCPMO55Plugin"
+    processor: "ProcessorMixin"
+    cutoff_len: int
+    default_system: str | None = None
+
+    def __call__(self, features: list[dict[str, Any]]) -> dict[str, Any]:
+        if len(features) != 1:
+            raise ValueError("MiniCPM-o 5.5 requires per-device batch size 1.")
+
+        from o55_toolkit.batch import single
+
+        example = self.plugin.encode_example(features[0], self.processor, self.cutoff_len, self.default_system)
+        return single([example])
 
 
 @dataclass

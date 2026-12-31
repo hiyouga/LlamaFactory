@@ -284,11 +284,56 @@ def _verify_model_args(
             raise ValueError("Quantized model only accepts a single adapter. Merge them first.")
 
 
+def _verify_minicpmo55_args(
+    data_args: "DataArguments", training_args: "TrainingArguments", finetuning_args: "FinetuningArguments"
+) -> None:
+    r"""Check the lazy SFT input contract before loading either a dataset or its cache."""
+    if finetuning_args.stage != "sft":
+        raise ValueError("MiniCPM-o 5.5 only supports the SFT stage.")
+
+    if training_args.predict_with_generate or training_args.do_predict:
+        raise ValueError(
+            "MiniCPM-o 5.5 supports loss evaluation only. Disable `predict_with_generate` and `do_predict`."
+        )
+
+    if training_args.do_train and training_args.per_device_train_batch_size != 1:
+        raise ValueError("MiniCPM-o 5.5 requires `per_device_train_batch_size=1`.")
+
+    if training_args.do_eval and training_args.per_device_eval_batch_size != 1:
+        raise ValueError("MiniCPM-o 5.5 requires `per_device_eval_batch_size=1`.")
+
+    if data_args.packing or data_args.neat_packing or data_args.train_on_prompt or data_args.mask_history:
+        raise ValueError(
+            "MiniCPM-o 5.5 requires unpacked SFT with assistant-only labels. "
+            "Disable `packing`, `train_on_prompt` and `mask_history`."
+        )
+
+    if finetuning_args.include_effective_tokens_per_second:
+        raise ValueError("MiniCPM-o 5.5 encodes media at collation. Disable `include_effective_tokens_per_second`.")
+
+    if (
+        training_args.label_smoothing_factor
+        or finetuning_args.use_asft_loss
+        or finetuning_args.use_dft_loss
+        or finetuning_args.use_eaft_loss
+    ):
+        raise ValueError(
+            "MiniCPM-o 5.5 needs labels in the model forward. Disable `use_asft_loss`, `use_dft_loss`, "
+            "`use_eaft_loss` and set `label_smoothing_factor=0`."
+        )
+
+    if getattr(training_args, "train_sampling_strategy", None) in ("group_by_length", "batch_rebalance"):
+        raise ValueError("MiniCPM-o 5.5 cannot group samples by length before media expansion.")
+
+
 def _check_extra_dependencies(
     model_args: "ModelArguments",
     finetuning_args: "FinetuningArguments",
     training_args: Optional["TrainingArguments"] = None,
 ) -> None:
+    if model_args.minicpmo55_sft:
+        check_version("o55_toolkit==0.2.1", mandatory=True)
+
     if model_args.use_kt:
         check_version("kt-kernel", mandatory=True)
         check_version("transformers-kt", mandatory=True)
@@ -453,6 +498,10 @@ def get_train_args(args: dict[str, Any] | list[str] | None = None) -> _TRAIN_CLS
         _set_transformers_logging()
 
     # Check arguments
+    model_args.minicpmo55_sft = data_args.template == "minicpmo5_5"
+    if model_args.minicpmo55_sft:
+        _verify_minicpmo55_args(data_args, training_args, finetuning_args)
+
     if finetuning_args.stage != "sft":
         if training_args.predict_with_generate:
             raise ValueError("`predict_with_generate` cannot be set as True except SFT.")

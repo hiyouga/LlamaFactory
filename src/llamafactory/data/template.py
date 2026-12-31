@@ -2328,6 +2328,12 @@ register_template(
 
 
 register_template(
+    name="minicpmo5_5",
+    mm_plugin=get_mm_plugin(name="minicpm_o_5_5", image_token="<image>", video_token="<video>", audio_token="<audio>"),
+)
+
+
+register_template(
     name="minicpm5",
     format_user=StringFormatter(slots=["<|im_start|>user\n{{content}}<|im_end|>\n<|im_start|>assistant\n"]),
     format_assistant=StringFormatter(slots=["{{content}}<|im_end|>\n"]),

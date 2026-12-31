@@ -167,6 +167,15 @@ def test_exaone45_ignores_malformed_tool_call(payload: str):
     assert TEMPLATES["exaone4_5"].extract_tool(content) == content
 
 
+def test_minicpmo55_registration():
+    name = "MiniCPM-o-5_5"
+    assert SUPPORTED_MODELS[name][DownloadSource.DEFAULT] == "openbmb/MiniCPM-o-5_5"
+    assert name in MULTIMODAL_SUPPORTED_MODELS
+    assert DEFAULT_TEMPLATE[name] == "minicpmo5_5"
+    assert DEFAULT_TEMPLATE["MiniCPM-o-4_5"] == "minicpm_o"
+    assert TEMPLATES["minicpmo5_5"].mm_plugin.__class__.__name__ == "MiniCPMO55Plugin"
+
+
 def test_moss_vl_registration():
     model_name = "MOSS-VL-Instruct-0708"
 

@@ -26,6 +26,7 @@ from .data_utils import get_dataset_module, merge_dataset, read_cloud_json, spli
 from .parser import get_dataset_list
 from .processor import (
     FeedbackDatasetProcessor,
+    MiniCPMO55DatasetProcessor,
     PackedSupervisedDatasetProcessor,
     PairwiseDatasetProcessor,
     PretrainDatasetProcessor,
@@ -198,7 +199,9 @@ def _get_dataset_processor(
     if stage == "pt":
         dataset_processor_class = PretrainDatasetProcessor
     elif stage == "sft" and not do_generate:
-        if data_args.packing:
+        if data_args.template == "minicpmo5_5":
+            dataset_processor_class = MiniCPMO55DatasetProcessor
+        elif data_args.packing:
             if data_args.neat_packing:  # hack datasets to have int32 attention mask
                 from datasets.arrow_writer import OptimizedTypedSequence, TypedSequence
 
@@ -283,11 +286,19 @@ def get_dataset(
     processor: Optional["ProcessorMixin"] = None,
 ) -> "DatasetModule":
     r"""Get the train dataset and optionally gets the evaluation dataset."""
+    if model_args.minicpmo55_sft and processor is None:
+        raise ValueError("MiniCPM-o 5.5 needs its original processor.")
+
     # Load tokenized dataset if path exists
     if data_args.tokenized_path is not None:
         if has_tokenized_data(data_args.tokenized_path):
             logger.warning_rank0("Loading dataset from disk will ignore other data arguments.")
             tokenized_data = load_from_disk(data_args.tokenized_path)
+            if model_args.minicpmo55_sft:
+                splits = tokenized_data.values() if isinstance(tokenized_data, DatasetDict) else [tokenized_data]
+                for split in splits:
+                    MiniCPMO55DatasetProcessor.validate_columns(split.column_names, data_args.default_system)
+
             dataset_module = get_dataset_module(tokenized_data)
             if data_args.streaming:
                 dataset_module["train_dataset"] = dataset_module["train_dataset"].to_iterable_dataset()

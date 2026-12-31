@@ -350,6 +350,11 @@ def patch_processor(
     model_args: "ModelArguments",
 ) -> None:
     setattr(processor, "tokenizer", tokenizer)
+    if model_args.minicpmo55_sft:
+        from o55_toolkit.batch import validate_processor
+
+        validate_processor(processor)
+
     setattr(processor, "image_max_pixels", model_args.image_max_pixels)
     setattr(processor, "image_min_pixels", model_args.image_min_pixels)
     setattr(processor, "image_do_pan_and_scan", model_args.image_do_pan_and_scan)
@@ -391,7 +396,14 @@ def patch_config(
         for dtype_name, dtype in [("fp16", torch.float16), ("bf16", torch.bfloat16), ("fp32", torch.float32)]:
             setattr(config, dtype_name, model_args.compute_dtype == dtype)
 
-    if getattr(config, "model_type", None) == "minicpmo":
+    if model_args.minicpmo55_sft:
+        from o55_toolkit.batch import validate_config
+        from o55_toolkit.training import modes
+
+        validate_config(config)
+        _, train_tts = modes()
+        config.init_tts = train_tts
+    elif getattr(config, "model_type", None) == "minicpmo":
         setattr(config, "init_audio", True)
         setattr(config, "init_tts", False)
 
@@ -456,6 +468,11 @@ def patch_model(
         model.generate.__func__
     ):
         model.generate = MethodType(GenerationMixin.generate, model)
+
+    if model_args.minicpmo55_sft:
+        from o55_toolkit.model import prepare_model
+
+        prepare_model(model, tokenizer)
 
     if add_valuehead:
         prepare_valuehead_model(model)

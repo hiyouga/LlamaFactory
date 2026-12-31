@@ -1978,6 +1978,13 @@ register_model_group(
 
 
 register_model_group(
+    models={"MiniCPM-o-5_5": {DownloadSource.DEFAULT: "openbmb/MiniCPM-o-5_5"}},
+    template="minicpmo5_5",
+    multimodal=True,
+)
+
+
+register_model_group(
     models={
         "MiniCPM-o-2.6": {
             DownloadSource.DEFAULT: "openbmb/MiniCPM-o-2_6",

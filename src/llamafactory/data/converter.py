@@ -367,10 +367,69 @@ class OpenAIDatasetConverter(DatasetConverter):
         return output
 
 
+@dataclass
+class MiniCPMO55DatasetConverter(DatasetConverter):
+    r"""Validate original turns before the standard converter keeps only role and content."""
+
+    converter: DatasetConverter
+
+    def __call__(self, example: dict[str, Any]) -> dict[str, Any]:
+        if example.get("chat_template_kwargs"):
+            raise ValueError("MiniCPM-o 5.5 uses fixed media settings. Remove chat_template_kwargs.")
+
+        messages = example[self.dataset_attr.messages]
+        if any(msg.get("loss") is not None or msg.get("loss_scale") is not None for msg in messages):
+            raise ValueError("MiniCPM-o 5.5 supervises every assistant turn. Remove loss and loss_scale.")
+
+        # A text-only or single-modality file may omit entire media columns.
+        columns = (self.dataset_attr.images, self.dataset_attr.audios, self.dataset_attr.videos)
+        missing = {key: None for key in columns if key and key not in example}
+        return self.converter({**example, **missing} if missing else example)
+
+
+@dataclass
+class O55AgentDatasetConverter(DatasetConverter):
+    """Keep an expanded O5.5 record opaque until the collator sees one sample.
+
+    The regular converters intentionally render text and media.  An Agent item
+    has already gone through Canvas expansion, so rendering it a
+    second time would change every boundary.  Only the local path is forwarded.
+    """
+
+    def __post_init__(self) -> None:
+        # Include the checked columns in the datasets.map fingerprint to invalidate older, unchecked rows.
+        column = self.dataset_attr.system
+        self._system_columns = ("system", column) if column and column != "system" else ("system",)
+
+    def __call__(self, example: dict[str, Any]) -> dict[str, Any]:
+        if example.get("chat_template_kwargs"):
+            raise ValueError("Pre-aligned o55_agent records cannot use chat_template_kwargs.")
+        if any(example.get(key) for key in self._system_columns):
+            raise ValueError("Pre-aligned o55_agent records cannot override the system message.")
+
+        value = example.get(self.dataset_attr.agent_item or "agent_item")
+        if not isinstance(value, str) or not value or "messages" in example:
+            raise ValueError("An o55_agent row requires agent_item and cannot contain messages.")
+        if not os.path.isabs(value):
+            source = os.path.join(self.data_args.dataset_dir, self.dataset_attr.dataset_name)
+            value = os.path.abspath(os.path.join(os.path.dirname(source), value))
+        return {
+            "_prompt": [],
+            "_response": [],
+            "_system": "",
+            "_tools": "",
+            "_images": None,
+            "_videos": None,
+            "_audios": None,
+            "_agent_item": value,
+        }
+
+
 DATASET_CONVERTERS = {
     "alpaca": AlpacaDatasetConverter,
     "sharegpt": SharegptDatasetConverter,
     "openai": OpenAIDatasetConverter,
+    "o55_agent": O55AgentDatasetConverter,
 }
 
 
@@ -387,7 +446,11 @@ def get_dataset_converter(name: str, dataset_attr: "DatasetAttr", data_args: "Da
     if name not in DATASET_CONVERTERS:
         raise ValueError(f"Dataset converter {name} not found.")
 
-    return DATASET_CONVERTERS[name](dataset_attr, data_args)
+    converter = DATASET_CONVERTERS[name](dataset_attr, data_args)
+    if data_args.template == "minicpmo5_5" and name in ("sharegpt", "openai"):
+        return MiniCPMO55DatasetConverter(dataset_attr, data_args, converter)
+
+    return converter
 
 
 def align_dataset(

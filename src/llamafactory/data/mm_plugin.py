@@ -1557,6 +1557,30 @@ class LlavaNextVideoPlugin(BasePlugin):
 
 
 @dataclass
+class MiniCPMO55Plugin(BasePlugin):
+    def encode_example(
+        self, row: dict[str, Any], processor: "ProcessorMixin", cutoff_len: int, default_system: str | None
+    ) -> dict[str, Any]:
+        r"""Expand ordinary media or load an already aligned duplex record."""
+        if row.get("_agent_item"):
+            from o55_toolkit.agent import encode_agent
+
+            return encode_agent(row["_agent_item"], cutoff_len)
+
+        from o55_toolkit.data import encode_chat, make_row
+
+        example = make_row(
+            row["_prompt"] + row["_response"],
+            row["_images"],
+            row["_videos"],
+            row["_audios"],
+            row["_system"] or default_system,
+            row["_tools"],
+        )
+        return encode_chat(processor, example, max_length=cutoff_len)
+
+
+@dataclass
 class MiniCPMVPlugin(BasePlugin):
     @override
     def _get_mm_inputs(
@@ -3465,6 +3489,7 @@ PLUGINS = {
     "llava_next": LlavaNextPlugin,
     "llava_next_video": LlavaNextVideoPlugin,
     "lfm2_vl": LFMVLPlugin,
+    "minicpm_o_5_5": MiniCPMO55Plugin,
     "minicpm_v": MiniCPMVPlugin,
     "minicpm_v_4_6": MiniCPMV4_6Plugin,
     "mllama": MllamaPlugin,

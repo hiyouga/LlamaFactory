@@ -14,12 +14,17 @@
 
 import os
 from functools import partial
+from types import SimpleNamespace
 
 import pytest
 import torch
 
 from llamafactory.extras.misc import get_current_device
-from llamafactory.model.model_utils.checkpointing import get_custom_gradient_checkpointing_func
+from llamafactory.hparams import ModelArguments
+from llamafactory.model.model_utils.checkpointing import (
+    get_custom_gradient_checkpointing_func,
+    prepare_model_for_training,
+)
 from llamafactory.train.test_utils import load_train_model
 
 
@@ -91,3 +96,38 @@ def test_upcast_lmhead_output():
     inputs = torch.randn((1, 16), dtype=torch.float16, device=get_current_device())
     outputs: torch.Tensor = model.get_output_embeddings()(inputs)
     assert outputs.dtype == torch.float32
+
+
+@pytest.mark.parametrize(("audio", "tts"), [("frozen", False), ("both", True)])
+def test_minicpmo55_checkpointing(monkeypatch, audio, tts):
+    pytest.importorskip("o55_toolkit.model")
+    monkeypatch.setenv("O55_AUDIO", audio)
+    monkeypatch.setenv("O55_TTS", str(int(tts)))
+
+    class Tower:
+        checkpoint = None
+        input_grads = False
+
+        def _set_gradient_checkpointing(self, enable, gradient_checkpointing_func):
+            assert enable
+            self.checkpoint = gradient_checkpointing_func
+
+        def enable_input_require_grads(self):
+            self.input_grads = True
+
+    model = SimpleNamespace(config=SimpleNamespace(), supports_gradient_checkpointing=True, llm=Tower(), apm=Tower())
+    if tts:
+        model.tts = SimpleNamespace(model=Tower())
+
+    args = ModelArguments(model_name_or_path="dummy", use_reentrant_gc=False)
+    args.minicpmo55_sft = True
+    prepare_model_for_training(model, args)
+    assert model.llm.input_grads and not model.config.use_cache
+    assert (model.apm.checkpoint is not None) == (audio == "both")
+    if tts:
+        assert model.tts.model.checkpoint is model.apm.checkpoint is model.llm.checkpoint
+
+    hidden = torch.tensor([2.0], requires_grad=True)
+    frozen = torch.nn.Linear(1, 1, bias=False).requires_grad_(False)
+    model.llm.checkpoint(frozen, hidden).sum().backward()
+    torch.testing.assert_close(hidden.grad, frozen.weight[0])

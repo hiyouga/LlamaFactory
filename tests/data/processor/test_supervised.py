@@ -19,8 +19,13 @@ import pytest
 from datasets import load_dataset
 from transformers import AutoTokenizer
 
+from llamafactory.data import TEMPLATES
+from llamafactory.data.converter import get_dataset_converter
+from llamafactory.data.loader import _get_dataset_processor
+from llamafactory.data.parser import DatasetAttr
 from llamafactory.extras.constants import IGNORE_INDEX
 from llamafactory.extras.packages import is_transformers_version_greater_than
+from llamafactory.hparams import DataArguments
 from llamafactory.train.test_utils import load_dataset_module
 
 
@@ -130,3 +135,23 @@ def test_supervised_mask_history(num_samples: int):
         ref_label_ids = [IGNORE_INDEX] * prompt_len + ref_input_ids[prompt_len:]
         assert train_dataset["input_ids"][index] == ref_input_ids
         assert train_dataset["labels"][index] == ref_label_ids
+
+
+def test_minicpmo55_lazy_processing():
+    args = DataArguments(template="minicpmo5_5")
+    template = TEMPLATES[args.template]
+    processor = _get_dataset_processor(args, "sft", template, None, object())
+    convert = get_dataset_converter("sharegpt", DatasetAttr("file", "mixed.jsonl", formatting="sharegpt"), args)
+    prompt = {"from": "human", "value": "<video_audio>What do you hear?"}
+    invalid = convert({"conversations": [prompt]})
+    valid = convert({"conversations": [prompt, {"from": "gpt", "value": "A tone."}]})
+    valid["_videos"] = ["clip.mp4"]
+    batch = {k: [invalid[k], valid[k]] for k in valid}
+    assert processor.preprocess_dataset(batch) == {k: [v] for k, v in valid.items()}
+
+    agent = {**invalid, "_agent_item": "agent.pt"}
+    batch = {k: [v] for k, v in agent.items()}
+    assert processor.preprocess_dataset(batch) == batch
+    args.default_system = "Cannot insert this into an aligned record."
+    with pytest.raises(ValueError, match="default_system"):
+        processor.preprocess_dataset(batch)

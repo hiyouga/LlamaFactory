@@ -143,6 +143,41 @@ class SupervisedDatasetProcessor(DatasetProcessor):
 
 
 @dataclass
+class MiniCPMO55DatasetProcessor(DatasetProcessor):
+    r"""Keep aligned messages and local paths in Arrow. Expand media only at collation."""
+
+    columns = ("_prompt", "_response", "_system", "_tools", "_images", "_videos", "_audios")
+
+    @classmethod
+    def validate_columns(cls, column_names: list[str], default_system: str | None) -> None:
+        if not set(cls.columns).issubset(column_names):
+            raise ValueError("Rebuild `tokenized_path` with the minicpmo5_5 template.")
+        if "_agent_item" in column_names and default_system:
+            raise ValueError("Cannot override `default_system` in precomputed o55_agent records.")
+
+    def preprocess_dataset(self, examples: dict[str, list[Any]]) -> dict[str, list[Any]]:
+        self.validate_columns(list(examples), self.data_args.default_system)
+        columns = list(self.columns)
+        if "_agent_item" in examples:
+            columns.append("_agent_item")
+
+        rows = {key: [] for key in columns}
+        for i, prompt in enumerate(examples["_prompt"]):
+            is_agent = "_agent_item" in examples and examples["_agent_item"][i]
+            if not is_agent and (len(prompt) % 2 != 1 or len(examples["_response"][i]) != 1):
+                logger.warning_rank0("Dropped invalid MiniCPM-o 5.5 conversation.")
+                continue
+
+            for key in columns:
+                rows[key].append(examples[key][i])
+
+        return rows
+
+    def print_data_example(self, example: dict[str, Any]) -> None:
+        logger.info_rank0(f"MiniCPM-o 5.5 SFT, maximum expanded length {self.data_args.cutoff_len}")
+
+
+@dataclass
 class PackedSupervisedDatasetProcessor(SupervisedDatasetProcessor):
     def preprocess_dataset(self, examples: dict[str, list[Any]]) -> dict[str, list[Any]]:
         # TODO: use `position_ids` to achieve packing
