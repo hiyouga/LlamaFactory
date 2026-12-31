@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections import defaultdict
+from typing import Literal
 
 import fire
 from tqdm import tqdm
@@ -28,15 +29,22 @@ def length_cdf(
     dataset_dir: str = "data",
     template: str = "default",
     interval: int = 1000,
+    stage: Literal["sft", "dpo"] = "sft",
 ):
     r"""Calculate the distribution of the input lengths in the dataset.
 
+    For DPO, count each pair once using the longer of the two prompt-plus-response sequences.
+
     Usage: export CUDA_VISIBLE_DEVICES=0
     python length_cdf.py --model_name_or_path path_to_model --dataset alpaca_en_demo --template default
+    python length_cdf.py --model_name_or_path path_to_model --dataset dpo_en_demo --stage dpo
     """
+    if stage not in ("sft", "dpo"):
+        raise ValueError(f"Unsupported stage: {stage}. Expected sft or dpo.")
+
     model_args, data_args, training_args, _, _ = get_train_args(
         dict(
-            stage="sft",
+            stage=stage,
             model_name_or_path=model_name_or_path,
             dataset=dataset,
             dataset_dir=dataset_dir,
@@ -50,11 +58,21 @@ def length_cdf(
     )
     tokenizer_module = load_tokenizer(model_args)
     template = get_template_and_fix_tokenizer(tokenizer_module["tokenizer"], data_args)
-    trainset = get_dataset(template, model_args, data_args, training_args, "sft", **tokenizer_module)["train_dataset"]
+    # DPO uses the same pairwise dataset processor as reward modeling.
+    dataset_stage = "rm" if stage == "dpo" else "sft"
+    trainset = get_dataset(template, model_args, data_args, training_args, dataset_stage, **tokenizer_module)[
+        "train_dataset"
+    ]
     total_num = len(trainset)
     length_dict = defaultdict(int)
-    for sample in tqdm(trainset["input_ids"], desc="Collecting lengths"):
-        length_dict[len(sample) // interval * interval] += 1
+    if stage == "dpo":
+        pairs = trainset.select_columns(["chosen_input_ids", "rejected_input_ids"])
+        lengths = (max(len(pair["chosen_input_ids"]), len(pair["rejected_input_ids"])) for pair in pairs)
+    else:
+        lengths = map(len, trainset["input_ids"])
+
+    for length in tqdm(lengths, total=total_num, desc="Collecting lengths"):
+        length_dict[length // interval * interval] += 1
 
     length_tuples = list(length_dict.items())
     length_tuples.sort()
