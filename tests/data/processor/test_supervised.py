@@ -130,3 +130,42 @@ def test_supervised_mask_history(num_samples: int):
         ref_label_ids = [IGNORE_INDEX] * prompt_len + ref_input_ids[prompt_len:]
         assert train_dataset["input_ids"][index] == ref_input_ids
         assert train_dataset["labels"][index] == ref_label_ids
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize("mask_history", [False, True])
+def test_supervised_mm_prefix_tokens_stay_first(mask_history: bool):
+    from types import SimpleNamespace
+
+    from llamafactory.data.processor import SupervisedDatasetProcessor
+    from llamafactory.data.template import TEMPLATES
+    from llamafactory.extras.constants import IMAGE_PLACEHOLDER
+    from llamafactory.hparams import DataArguments
+
+    tokenizer = AutoTokenizer.from_pretrained(TINY_LLAMA3)
+    tokenizer.add_special_tokens({"additional_special_tokens": ["<image>"]})
+    image_token_id = tokenizer.convert_tokens_to_ids("<image>")
+    processor = SimpleNamespace(image_seq_length=4, image_processor=object())  # paligemma prepends image tokens
+    data_args = DataArguments(template="paligemma", cutoff_len=1024, mask_history=mask_history)
+    dataset_processor = SupervisedDatasetProcessor(
+        template=TEMPLATES["paligemma"], tokenizer=tokenizer, processor=processor, data_args=data_args
+    )
+    input_ids, labels = dataset_processor._encode_data_example(
+        prompt=[
+            {"role": "user", "content": IMAGE_PLACEHOLDER + "What is this?"},
+            {"role": "assistant", "content": "A cat."},
+            {"role": "user", "content": "What color is it?"},
+        ],
+        response=[{"role": "assistant", "content": "Black."}],
+        system=None,
+        tools=None,
+        images=["dummy"],
+        videos=[],
+        audios=[],
+    )
+    assert input_ids[:4] == [image_token_id] * 4
+    assert image_token_id not in input_ids[4:]
+    assert labels[:4] == [IGNORE_INDEX] * 4
+    assert len(input_ids) == len(labels)
+    last_answer_ids = tokenizer.encode("Black.", add_special_tokens=False)
+    assert labels[-len(last_answer_ids) - 1 :] == last_answer_ids + [tokenizer.eos_token_id]
