@@ -529,3 +529,35 @@ def test_lfm2_vl_plugin():
     assert lfm2_vl_plugin.video_token is None
     assert lfm2_vl_plugin.audio_token is None
     assert lfm2_vl_plugin.__class__.__name__ == "LFMVLPlugin"
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.skipif(not is_transformers_version_greater_than("5.0.0"), reason="Requires transformers>=5.0.0")
+def test_lfm2_vl_plugin_matches_processor():
+    tokenizer_module = _load_tokenizer_module(model_name_or_path="LiquidAI/LFM2.5-VL-450M")
+    tokenizer, processor = tokenizer_module["tokenizer"], tokenizer_module["processor"]
+    lfm2_vl_plugin = get_mm_plugin(name="lfm2_vl", image_token="<image>")
+    # a small single-tile image, and large images that are split into tiles plus a thumbnail
+    images = [Image.new("RGB", size, (255, 255, 255)) for size in [(32, 32), (1024, 768), (3000, 500)]]
+    text = "".join(f"Image {i}: <image>" for i in range(len(images))) + "What are these?"
+    messages = lfm2_vl_plugin.process_messages(
+        [{"role": "user", "content": text}, {"role": "assistant", "content": "Blank."}],
+        images,
+        NO_VIDEOS,
+        NO_AUDIOS,
+        processor,
+    )
+    input_ids = tokenizer.encode(messages[0]["content"], add_special_tokens=False)
+    resized_images = lfm2_vl_plugin._regularize_images(
+        images,
+        image_max_pixels=getattr(processor, "image_max_pixels", 768 * 768),
+        image_min_pixels=getattr(processor, "image_min_pixels", 32 * 32),
+    )["images"]
+    assert input_ids == processor(images=[resized_images], text=[text])["input_ids"][0]
+
+    mm_inputs = lfm2_vl_plugin.get_mm_inputs(
+        images, NO_VIDEOS, NO_AUDIOS, [3], NO_VIDLENS, NO_AUDLENS, [input_ids], processor
+    )
+    assert set(mm_inputs.keys()) == {"pixel_values", "pixel_attention_mask", "spatial_shapes"}
+    num_features = sum(h * w // 4 for h, w in mm_inputs["spatial_shapes"].tolist())  # downsample factor 2
+    assert input_ids.count(tokenizer.convert_tokens_to_ids("<image>")) == num_features
