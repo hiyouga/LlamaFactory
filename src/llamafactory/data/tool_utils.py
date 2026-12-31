@@ -220,7 +220,7 @@ class DefaultToolUtils(ToolUtils):
     @override
     @staticmethod
     def tool_extractor(content: str) -> Union[str, list["FunctionCall"]]:
-        regex = re.compile(r"Action:\s*([a-zA-Z0-9_]+)\s*Action Input:\s*(.+?)(?=\s*Action:|\s*$)", re.DOTALL)
+        regex = re.compile(r"Action:\s*([a-zA-Z0-9_-]+)\s*Action Input:\s*(.+?)(?=\s*Action:|\s*$)", re.DOTALL)
         action_match: list[tuple[str, str]] = re.findall(regex, content)
         if not action_match:
             return content
