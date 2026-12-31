@@ -37,16 +37,17 @@ CHECKPOINT_COMPLETE_MARKER = "CHECKPOINT_COMPLETE"
 
 def _parse_checkpoint_step(path: str) -> int:
     """Extract the step number from a checkpoint directory name, or -1 if invalid."""
-    try:
-        return int(os.path.basename(path).split("-")[-1])
-    except ValueError:
+    basename = os.path.basename(os.path.normpath(path))
+    parts = basename.split("-")
+    if len(parts) != 2 or parts[0] != "checkpoint" or not parts[1].isascii() or not parts[1].isdigit():
         return -1
+    return int(parts[1])
 
 
 def find_latest_checkpoint(output_dir: str) -> str | None:
     """Find the latest valid checkpoint directory in output_dir."""
-    pattern = os.path.join(output_dir, "checkpoint-*")
-    ckpt_dirs = [d for d in glob.glob(pattern) if _parse_checkpoint_step(d) >= 0]
+    pattern = os.path.join(glob.escape(output_dir), "checkpoint-*")
+    ckpt_dirs = [d for d in glob.glob(pattern) if os.path.isdir(d) and _parse_checkpoint_step(d) >= 0]
     ckpt_dirs.sort(key=_parse_checkpoint_step)
     for d in reversed(ckpt_dirs):
         if os.path.exists(os.path.join(d, CHECKPOINT_COMPLETE_MARKER)):
@@ -56,8 +57,10 @@ def find_latest_checkpoint(output_dir: str) -> str | None:
 
 def rotate_checkpoints(output_dir: str, limit: int) -> None:
     """Keep only the latest `limit` complete checkpoints, delete older ones and incomplete leftovers."""
-    pattern = os.path.join(output_dir, "checkpoint-*")
-    all_dirs = [d for d in glob.glob(pattern) if _parse_checkpoint_step(d) >= 0]
+    pattern = os.path.join(glob.escape(output_dir), "checkpoint-*")
+    all_dirs = [
+        d for d in glob.glob(pattern) if os.path.isdir(d) and not os.path.islink(d) and _parse_checkpoint_step(d) >= 0
+    ]
     all_dirs.sort(key=_parse_checkpoint_step)
 
     complete_dirs = []
