@@ -238,6 +238,13 @@ class BatchGenerator(Iterator):
 
             batch_size = BatchingPlugin(self.batching_strategy).get_data_provider_batch_size(self._batch_info)
 
+        # Fixed batches drop the tail. Dynamic strategies can refill from a single sampled row.
+        if len(sampler) < batch_size:
+            raise ValueError(
+                f"Training samples per rank ({len(sampler)}) fall below the required batch size ({batch_size}). "
+                "Add more training data or reduce the batch size or data parallel size."
+            )
+
         generator_seed = torch.Generator()
         generator_seed.manual_seed(self.seed)
 
@@ -305,13 +312,24 @@ class BatchGenerator(Iterator):
 
     def _fill_buffer(self) -> None:
         if self.batching_strategy == BatchingStrategy.NORMAL:
-            while len(self._buffer) < self.micro_batch_size * self.num_micro_batch:
+            batch_size = self.micro_batch_size * self.num_micro_batch
+            dropped = 0
+            while len(self._buffer) < batch_size:
                 try:
                     samples: list[ModelInput] = next(self._data_iter)
                 except StopIteration:
+                    # A resumed iterator or one rank's shard can legitimately run dry. Fail only
+                    # if even keeping every other row could not fill one global batch.
+                    if dropped and len(self.dataset) - dropped < self.global_batch_size:
+                        raise ValueError(
+                            "Too few supervised training samples for one batch after truncation. "
+                            "Increase cutoff_len or reduce the batch size."
+                        )
                     break
 
-                self._buffer.put(self._drop_unsupervised(samples))
+                kept = self._drop_unsupervised(samples)
+                dropped += len(samples) - len(kept)
+                self._buffer.put(kept)
         else:
             from ...plugins.trainer_plugins.batching import BatchingPlugin
 
