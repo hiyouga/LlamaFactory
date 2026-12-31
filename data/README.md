@@ -13,6 +13,7 @@ Currently we support datasets in **alpaca** and **sharegpt** format. Allowed fil
   "file_name": "the name of the dataset folder or dataset file in this directory. (required if above are not specified)",
   "formatting": "the format of the dataset. (optional, default: alpaca, can be chosen from {alpaca, sharegpt})",
   "ranking": "whether the dataset is a preference dataset or not. (default: False)",
+  "parallel_tool_response_separator": "separator between results of consecutive ShareGPT function calls. (optional, disabled by default)",
   "subset": "the name of the subset. (optional, default: None)",
   "split": "the name of dataset split to be used. (optional, default: train)",
   "folder": "the name of the folder of the dataset repository on the Hugging Face hub. (optional, default: None)",
@@ -215,6 +216,14 @@ Regarding the above dataset, the *dataset description* in `dataset_info.json` sh
   }
 }
 ```
+
+For parallel tool calls, set `parallel_tool_response_separator` in the dataset entry in `dataset_info.json`. For example, with the `qwen` template, use
+
+```json
+"parallel_tool_response_separator": "\n</tool_response>\n<tool_response>\n"
+```
+
+With this option, two or more consecutive `function_call` messages must be followed by one `observation` per call, in order. Each call must contain a JSON object with a `name` string and an `arguments` object. The converter groups the calls into one list and joins the results into one prompt before checking the alternating roles. Use a template that supports parallel calls and choose the separator to match its tool response format.
 
 ### Pre-training Dataset
 

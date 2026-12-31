@@ -12,6 +12,7 @@
   "file_name": "该目录下数据集文件夹或文件的名称（若上述参数未指定，则此项必需）",
   "formatting": "数据集格式（可选，默认：alpaca，可以为 alpaca 或 sharegpt）",
   "ranking": "是否为偏好数据集（可选，默认：False）",
+  "parallel_tool_response_separator": "合并 ShareGPT 连续工具调用的返回结果时使用的分隔符（可选，默认不合并）",
   "subset": "数据集子集的名称（可选，默认：None）",
   "split": "所使用的数据集切分（可选，默认：train）",
   "folder": "Hugging Face 仓库的文件夹名称（可选，默认：None）",
@@ -214,6 +215,14 @@ KTO 数据集需要提供额外的 `kto_tag` 列。详情请参阅 [sharegpt](#s
   }
 }
 ```
+
+对于并行工具调用，可以在 `dataset_info.json` 的数据集配置中设置 `parallel_tool_response_separator`。例如，使用 `qwen` 模板时，可以添加以下配置
+
+```json
+"parallel_tool_response_separator": "\n</tool_response>\n<tool_response>\n"
+```
+
+启用后，连续两条或更多 `function_call` 消息后必须按调用顺序紧跟等量的 `observation` 消息。每条调用的内容必须为包含字符串 `name` 和对象 `arguments` 的 JSON 对象。转换器先将调用合并为一个列表，用指定的分隔符将返回结果合并为一条输入消息，再检查角色是否交替出现。请选择支持并行调用的模板，并根据模板的工具返回格式设置分隔符。
 
 ### 预训练数据集
 

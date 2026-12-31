@@ -15,6 +15,7 @@ import json
 import os
 from abc import abstractmethod
 from dataclasses import dataclass
+from itertools import groupby
 from typing import TYPE_CHECKING, Any, Union
 
 from ..extras import logging
@@ -133,6 +134,43 @@ class AlpacaDatasetConverter(DatasetConverter):
 
 @dataclass
 class SharegptDatasetConverter(DatasetConverter):
+    def _merge_parallel_tool_calls(self, messages: list[dict[str, str]], separator: str) -> list[dict[str, str]]:
+        r"""Keep parallel calls on the target side and their results on the prompt side of a turn."""
+        attr = self.dataset_attr
+        merged = []
+        groups = groupby(messages, key=lambda message: message[attr.role_tag])
+        for role, group in groups:
+            batch = list(group)
+            if role != attr.function_tag or len(batch) == 1:
+                merged.extend(batch)
+                continue
+
+            result_role, results = next(groups, (None, ()))
+            observations = [message.get(attr.content_tag) for message in results]
+            if result_role != attr.observation_tag or len(observations) != len(batch):
+                raise ValueError("Expected one observation per parallel function call.")
+            if not all(isinstance(content, str) for content in observations):
+                raise ValueError("Expected string observations for parallel function calls.")
+
+            calls = []
+            for message in batch:
+                content = message.get(attr.content_tag)
+                call = json.loads(content) if isinstance(content, str) else None
+                if not (
+                    isinstance(call, dict)
+                    and isinstance(call.get("name"), str)
+                    and call["name"].strip()
+                    and isinstance(call.get("arguments"), dict)
+                ):
+                    raise ValueError("Expected a function call with a name and an arguments object.")
+
+                calls.append(call)
+
+            merged.append({attr.role_tag: role, attr.content_tag: json.dumps(calls, ensure_ascii=False)})
+            merged.append({attr.role_tag: result_role, attr.content_tag: separator.join(observations)})
+
+        return merged
+
     def __call__(self, example: dict[str, Any]) -> dict[str, Any]:
         tag_mapping = {
             self.dataset_attr.user_tag: Role.USER.value,
@@ -157,6 +195,18 @@ class SharegptDatasetConverter(DatasetConverter):
 
         aligned_messages = []
         broken_data = False
+        separator = self.dataset_attr.parallel_tool_response_separator
+        if separator is not None:
+            if not isinstance(separator, str) or not separator:
+                raise ValueError("parallel_tool_response_separator must be a non-empty string.")
+
+            try:
+                messages = self._merge_parallel_tool_calls(messages, separator)
+            except ValueError as err:
+                logger.warning_rank0(f"Invalid parallel tool calls: {err}")
+                broken_data = True
+                messages = []
+
         for turn_idx, message in enumerate(messages):
             if message[self.dataset_attr.role_tag] not in accept_tags[turn_idx % 2]:
                 logger.warning_rank0(f"Invalid role tag in {messages}.")
