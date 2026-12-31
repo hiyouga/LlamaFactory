@@ -758,19 +758,43 @@ class Qwen35ToolUtils(ToolUtils):
     @staticmethod
     def tool_extractor(content: str) -> Union[str, list["FunctionCall"]]:
         results = []
-        regex = re.compile(r"<tool_call>\s*<function=\s*([^\s<>]+)\s*(.*?)\s*</function>\s*</tool_call>", re.DOTALL)
-        for func_name, params_block in re.findall(regex, content):
+        regex = re.compile(r"<tool_call>\s*<function=\s*([^\s<>]+)\s*>(.*?)</function>\s*</tool_call>", re.DOTALL)
+        param_pattern = re.compile(r"<parameter=([^<>]+)>(.*?)</parameter>", re.DOTALL)
+        previous_end = 0
+        for call in regex.finditer(content):
+            between_calls = content[previous_end : call.start()]
+            if "<tool_call>" in between_calls or "</tool_call>" in between_calls:
+                return content
+
+            previous_end = call.end()
+            func_name, params_block = call.groups()
             args_dict = {}
-            param_pattern = re.compile(r"<parameter=(.*?)>(.*?)</parameter>", re.DOTALL)
-            for key, raw_value in re.findall(param_pattern, params_block.strip()):
+            end = 0
+            for match in param_pattern.finditer(params_block):
+                key, raw_value = match.groups()
+                # An incomplete parameter must not turn into a call with fewer arguments.
+                if params_block[end : match.start()].strip():
+                    return content
+
+                end = match.end()
                 value = raw_value.strip()
                 try:
                     parsed_value = json.loads(value)
                 except json.JSONDecodeError:
-                    parsed_value = raw_value.strip()
+                    if "<parameter=" in raw_value:
+                        return content
+
+                    parsed_value = value
                 args_dict[key] = parsed_value
 
+            if params_block[end:].strip():
+                return content
+
             results.append(FunctionCall(func_name.strip(), json.dumps(args_dict, ensure_ascii=False)))
+
+        tail = content[previous_end:]
+        if "<tool_call>" in tail or "</tool_call>" in tail:
+            return content
 
         return results if results else content
 

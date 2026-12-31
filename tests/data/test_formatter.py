@@ -282,6 +282,42 @@ def test_qwen_tool_extractor():
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize("tool_format", ["qwen3_5", "qwen3_8", "qwen4"])
+def test_qwen_xml_tool_extractor(tool_format):
+    formatter = ToolFormatter(tool_format=tool_format)
+    content = (
+        "<tool_call>\n<function=list_projects>\n</function>\n</tool_call>\n"
+        "<tool_call>\n<function=search>\n<parameter=query>\nroadmap\n</parameter>\n"
+        "<parameter=limit>\n2\n</parameter>\n</function>\n</tool_call>"
+    )
+    assert formatter.extract(content) == [("list_projects", "{}"), ("search", '{"query": "roadmap", "limit": 2}')]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_qwen_xml_tool_extractor_preserves_markup_in_arguments():
+    arguments = {"query": "find <tool_call> in the guide", "filters": {"syntax": "<parameter=limit>"}}
+    formatter = FunctionFormatter(slots=["{{content}}"], tool_format="qwen3_5")
+    (content,) = formatter.apply(content=json.dumps({"name": "search", "arguments": arguments}))
+    assert ToolFormatter(tool_format="qwen3_5").extract(content) == [("search", json.dumps(arguments))]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize(
+    "call",
+    [
+        "<function=search</function>",
+        "<function=search><parameter=query>roadmap</function>",
+        "<function=search><parameter=query>roadmap</parameter><parameter</function>",
+        "<function=search><parameter=query>roadmap<parameter=limit>2</parameter></function>",
+        "<function=search><parameter=query>roadmap</parameter><parameter=limit>2</function>",
+    ],
+)
+def test_qwen_xml_tool_extractor_preserves_incomplete_calls(call):
+    content = f"<tool_call><function=list_projects></function></tool_call>\n<tool_call>{call}</tool_call>"
+    assert ToolFormatter(tool_format="qwen3_5").extract(content) == content
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
 def test_qwen38_tool_formatter():
     formatter = ToolFormatter(tool_format="qwen3_8")
     wrapped_tool = {"type": "function", "function": TOOLS[0]}
