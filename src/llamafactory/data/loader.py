@@ -140,7 +140,11 @@ def _load_single_dataset(
             streaming=data_args.streaming and dataset_attr.load_from != "file",
         )
         if data_args.streaming and dataset_attr.load_from == "file":
-            dataset = dataset.to_iterable_dataset(num_shards=training_args.dataloader_num_workers)
+            # The local dataset is fully loaded here, so its size is known: cap the shard
+            # count at the number of rows (and keep at least one shard) so that a worker
+            # count larger than a small dataset does not crash in `to_iterable_dataset`.
+            num_shards = max(1, min(training_args.dataloader_num_workers, len(dataset)))
+            dataset = dataset.to_iterable_dataset(num_shards=num_shards)
 
     if dataset_attr.num_samples is not None and not data_args.streaming:
         target_num = dataset_attr.num_samples
