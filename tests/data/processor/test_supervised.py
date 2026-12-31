@@ -19,8 +19,11 @@ import pytest
 from datasets import load_dataset
 from transformers import AutoTokenizer
 
-from llamafactory.extras.constants import IGNORE_INDEX
+from llamafactory.data import get_template_and_fix_tokenizer
+from llamafactory.data.processor.supervised import SupervisedDatasetProcessor
+from llamafactory.extras.constants import DEFAULT_TEMPLATE, IGNORE_INDEX, SUPPORTED_MODELS, DownloadSource
 from llamafactory.extras.packages import is_transformers_version_greater_than
+from llamafactory.hparams import DataArguments
 from llamafactory.train.test_utils import load_dataset_module
 
 
@@ -130,3 +133,45 @@ def test_supervised_mask_history(num_samples: int):
         ref_label_ids = [IGNORE_INDEX] * prompt_len + ref_input_ids[prompt_len:]
         assert train_dataset["input_ids"][index] == ref_input_ids
         assert train_dataset["labels"][index] == ref_label_ids
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize(
+    "model_name",
+    [
+        "Hunyuan-0.5B-Instruct",
+        "Hunyuan-1.8B-Instruct",
+        "Hunyuan-4B-Instruct",
+        "HY-MT1.5-1.8B-Instruct",
+        "Hy-MT2-1.8B-Instruct",
+    ],
+)
+@pytest.mark.parametrize("option", [None, "mask_history", "train_on_prompt"])
+def test_supervised_hunyuan_dense_small_labels(model_name: str, option: str | None):
+    messages = [
+        {"role": "user", "content": "How are you"},
+        {"role": "assistant", "content": "I am fine!"},
+        {"role": "user", "content": "你好"},
+        {"role": "assistant", "content": "很高兴认识你！"},
+    ]
+    tokenizer = AutoTokenizer.from_pretrained(SUPPORTED_MODELS[model_name][DownloadSource.DEFAULT])
+
+    # each turn is the model's own prompt followed by the answer and exactly one eos token
+    ref_input_ids, ref_label_ids = [], []
+    for i in range(0, len(messages), 2):
+        prompt = tokenizer.apply_chat_template(messages[: i + 1], add_generation_prompt=True, tokenize=False)
+        prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
+        assert prompt_ids[: len(ref_input_ids)] == ref_input_ids
+        source_ids = prompt_ids[len(ref_input_ids) :]
+        target_ids = tokenizer.encode(messages[i + 1]["content"], add_special_tokens=False) + [tokenizer.eos_token_id]
+        learn_target = option != "mask_history" or i == len(messages) - 2
+        ref_input_ids += source_ids + target_ids
+        ref_label_ids += source_ids if option == "train_on_prompt" else [IGNORE_INDEX] * len(source_ids)
+        ref_label_ids += target_ids if learn_target else [IGNORE_INDEX] * len(target_ids)
+
+    data_args = DataArguments(template=DEFAULT_TEMPLATE[model_name], **({option: True} if option else {}))
+    template = get_template_and_fix_tokenizer(tokenizer, data_args)
+    processor = SupervisedDatasetProcessor(template, tokenizer, None, data_args)
+    input_ids, labels = processor._encode_data_example(messages[:-1], messages[-1:], None, None, [], [], [])
+    assert input_ids == ref_input_ids
+    assert labels == ref_label_ids

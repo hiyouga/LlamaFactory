@@ -1244,18 +1244,6 @@ register_model_group(
 
 register_model_group(
     models={
-        "Hunyuan-0.5B-Instruct": {
-            DownloadSource.DEFAULT: "tencent/Hunyuan-0.5B-Instruct",
-            DownloadSource.MODELSCOPE: "Tencent-Hunyuan/Hunyuan-0.5B-Instruct",
-        },
-        "Hunyuan-1.8B-Instruct": {
-            DownloadSource.DEFAULT: "tencent/Hunyuan-1.8B-Instruct",
-            DownloadSource.MODELSCOPE: "Tencent-Hunyuan/Hunyuan-1.8B-Instruct",
-        },
-        "Hunyuan-4B-Instruct": {
-            DownloadSource.DEFAULT: "tencent/Hunyuan-4B-Instruct",
-            DownloadSource.MODELSCOPE: "Tencent-Hunyuan/Hunyuan-4B-Instruct",
-        },
         "Hunyuan-7B-Instruct": {
             DownloadSource.DEFAULT: "tencent/Hunyuan-7B-Instruct",
             DownloadSource.MODELSCOPE: "Tencent-Hunyuan/Hunyuan-7B-Instruct",
@@ -1279,17 +1267,6 @@ register_model_group(
 
 register_model_group(
     models={
-        "Hy-MT2-1.8B-Instruct": {
-            DownloadSource.DEFAULT: "tencent/Hy-MT2-1.8B",
-            DownloadSource.MODELSCOPE: "Tencent-Hunyuan/Hy-MT2-1.8B",
-        },
-    },
-    template="hy_dense_1_8b",
-)
-
-
-register_model_group(
-    models={
         "Hy-MT2-7B-Instruct": {
             DownloadSource.DEFAULT: "tencent/Hy-MT2-7B",
             DownloadSource.MODELSCOPE: "Tencent-Hunyuan/Hy-MT2-7B",
@@ -1301,12 +1278,28 @@ register_model_group(
 
 register_model_group(
     models={
+        "Hunyuan-0.5B-Instruct": {
+            DownloadSource.DEFAULT: "tencent/Hunyuan-0.5B-Instruct",
+            DownloadSource.MODELSCOPE: "Tencent-Hunyuan/Hunyuan-0.5B-Instruct",
+        },
+        "Hunyuan-1.8B-Instruct": {
+            DownloadSource.DEFAULT: "tencent/Hunyuan-1.8B-Instruct",
+            DownloadSource.MODELSCOPE: "Tencent-Hunyuan/Hunyuan-1.8B-Instruct",
+        },
+        "Hunyuan-4B-Instruct": {
+            DownloadSource.DEFAULT: "tencent/Hunyuan-4B-Instruct",
+            DownloadSource.MODELSCOPE: "Tencent-Hunyuan/Hunyuan-4B-Instruct",
+        },
         "HY-MT1.5-1.8B-Instruct": {
             DownloadSource.DEFAULT: "tencent/HY-MT1.5-1.8B",
             DownloadSource.MODELSCOPE: "Tencent-Hunyuan/HY-MT1.5-1.8B",
         },
+        "Hy-MT2-1.8B-Instruct": {
+            DownloadSource.DEFAULT: "tencent/Hy-MT2-1.8B",
+            DownloadSource.MODELSCOPE: "Tencent-Hunyuan/Hy-MT2-1.8B",
+        },
     },
-    template="hunyuan_small",
+    template="hy_dense_small",
 )
 
 
