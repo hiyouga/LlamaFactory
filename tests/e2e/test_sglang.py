@@ -12,11 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import asyncio
 import sys
+from unittest.mock import AsyncMock
 
 import pytest
 
 from llamafactory.chat import ChatModel
+from llamafactory.chat.sglang_engine import SGLangEngine
 from llamafactory.extras.packages import is_sglang_available
 
 
@@ -37,6 +40,29 @@ INFER_ARGS = {
 MESSAGES = [
     {"role": "user", "content": "Hi"},
 ]
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        ({"type": "stop", "matched": 2}, "stop"),
+        ({"type": "stop", "matched": "end"}, "stop"),
+        ({"type": "length", "length": 1}, "length"),
+        ("stop", "stop"),
+        ("length", "length"),
+    ],
+)
+def test_chat_finish_reason(reason, expected):
+    engine = SGLangEngine.__new__(SGLangEngine)
+    events = [
+        {"text": "", "meta_info": {"finish_reason": None}},
+        {"text": "Hi", "meta_info": {"finish_reason": reason, "prompt_tokens": 3, "completion_tokens": 1}},
+    ]
+    engine._generate = AsyncMock(return_value=iter(events))
+
+    response = asyncio.run(engine.chat(MESSAGES))[0]
+    assert response.finish_reason == expected
+    assert (response.response_text, response.prompt_length, response.response_length) == ("Hi", 3, 1)
 
 
 @pytest.mark.runs_on(["cuda"])
