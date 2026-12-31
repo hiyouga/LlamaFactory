@@ -575,3 +575,39 @@ def test_minicpm5_tool_round_trip(arguments):
     function_formatter = FunctionFormatter(slots=["{{content}}"], tool_format="minicpm5")
     rendered = function_formatter.apply(content=json.dumps({"name": "test_tool", "arguments": arguments}))[0]
     assert formatter.extract(rendered) == [("test_tool", json.dumps(arguments, ensure_ascii=False))]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_minimax2_function_formatter():
+    formatter = FunctionFormatter(slots=["{{content}}[e~[\n"], tool_format="minimax2")
+    tool_calls = json.dumps(FUNCTION)
+    assert formatter.apply(content=tool_calls) == [
+        "<minimax:tool_call>\n"
+        '<invoke name="tool_name">\n<parameter name="foo">bar</parameter>\n'
+        '<parameter name="size">10</parameter>\n</invoke>\n'
+        "</minimax:tool_call>[e~[\n"
+    ]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_minimax2_tool_extractor():
+    formatter = ToolFormatter(tool_format="minimax2")
+    result = (
+        "<minimax:tool_call>\n"
+        '<invoke name="test_tool">\n<parameter name="foo">bar</parameter>\n'
+        '<parameter name="size">10</parameter>\n</invoke>\n'
+        "</minimax:tool_call>"
+    )
+    assert formatter.extract(result) == [("test_tool", """{"foo": "bar", "size": 10}""")]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_minimax2_tool_round_trip():
+    formatter = ToolFormatter(tool_format="minimax2")
+    function_formatter = FunctionFormatter(slots=["{{content}}"], tool_format="minimax2")
+    tool_calls = json.dumps([FUNCTION, {"name": "another_tool", "arguments": {"city": "北京"}}])
+    rendered = function_formatter.apply(content=tool_calls)[0]
+    assert formatter.extract(rendered) == [
+        ("tool_name", """{"foo": "bar", "size": 10}"""),
+        ("another_tool", """{"city": "北京"}"""),
+    ]
