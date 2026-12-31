@@ -206,6 +206,8 @@ class BatchGenerator(Iterator):
         self._init_data_provider()
 
         self._is_resuming: bool = False
+        self._epoch: int = 0
+        self._num_restarts: int = 0  # provider restarts done by dynamic batching, each one is a new pass
         self._data_iter = iter(self._data_provider)
         self._buffer = StatefulBuffer()
 
@@ -342,6 +344,9 @@ class BatchGenerator(Iterator):
                 return None
 
             # Dynamic batching may restart the provider to fill one token-budgeted batch.
+            # Each restart starts a new pass over the dataset, so advance the sampler epoch to reshuffle it.
+            self._num_restarts += 1
+            self._set_sampler_epoch()
             self._data_iter = iter(self._data_provider)
             try:
                 return next(self._data_iter)
@@ -352,16 +357,24 @@ class BatchGenerator(Iterator):
         return {
             "buffer": self._buffer.state_dict(),
             "data_provider": self._data_provider.state_dict(),
+            "num_restarts": self._num_restarts,
         }
 
     def load_state_dict(self, state: dict[str, Any]) -> None:
         self._buffer.load_state_dict(state["buffer"])
         self._data_provider.load_state_dict(state["data_provider"])
+        self._num_restarts = state.get("num_restarts", 0)
+        self._set_sampler_epoch()
         self._is_resuming = True
 
     def set_epoch(self, epoch: int) -> None:
-        if hasattr(self._data_provider.sampler, "set_epoch"):
-            self._data_provider.sampler.set_epoch(epoch)
+        self._epoch = epoch
+        self._set_sampler_epoch()
+
+    def _set_sampler_epoch(self) -> None:
+        sampler = getattr(self._data_provider, "sampler", None)
+        if hasattr(sampler, "set_epoch"):
+            sampler.set_epoch(self._epoch + self._num_restarts)
 
 
 if __name__ == "__main__":

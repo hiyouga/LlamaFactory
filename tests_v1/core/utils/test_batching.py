@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pytest
+import torch
+
 from llamafactory.v1.config import DataArguments, ModelArguments, TrainingArguments
 from llamafactory.v1.core.data_engine import DataEngine
 from llamafactory.v1.core.model_engine import ModelEngine
@@ -154,6 +157,8 @@ def test_dynamic_batching_fill_buffer_restarts_until_micro_batch_is_complete():
     batch_generator._buffer = StatefulBuffer()
     batch_generator._data_provider = data_provider
     batch_generator._data_iter = iter(data_provider)
+    batch_generator._epoch = 0
+    batch_generator._num_restarts = 0
     batch_generator._batch_info = {
         "micro_batch_size": 2,
         "num_micro_batch": 1,
@@ -343,6 +348,8 @@ def test_dynamic_padding_free_fill_buffer_restarts_until_micro_batch_is_complete
     batch_generator._buffer = StatefulBuffer()
     batch_generator._data_provider = data_provider
     batch_generator._data_iter = iter(data_provider)
+    batch_generator._epoch = 0
+    batch_generator._num_restarts = 0
     batch_generator._batch_info = {
         "micro_batch_size": 2,
         "num_micro_batch": 1,
@@ -574,3 +581,83 @@ def test_drop_unsupervised_samples():
     kept = BatchGenerator._drop_unsupervised(gen, samples)
     assert kept == [samples[0], samples[2], samples[3]]
     assert gen._warned_truncation is True
+
+
+class _IndexDataset(torch.utils.data.Dataset):
+    def __len__(self):
+        return 8
+
+    def __getitem__(self, index):
+        return _make_model_input(4, start=index * 10 + 1)  # first token 10 * index + 1, never padding
+
+
+class _PassThroughRenderer:
+    processor = None
+
+    def process_samples(self, samples):
+        return samples
+
+
+def _sample_indices(batch):
+    token_ids = [token for micro_batch in batch for token in micro_batch["input_ids"].flatten().tolist()]
+    return [token // 10 for token in token_ids if token % 10 == 1]
+
+
+@pytest.mark.parametrize("batching_strategy", ["dynamic_batching", "dynamic_padding_free"])
+def test_dynamic_batching_reshuffles_when_restarting_data_provider(batching_strategy):
+    # dynamic batching restarts the data provider instead of ending the epoch,
+    # so every pass over the dataset must still use a new shuffling order
+    batch_generator = BatchGenerator(
+        _IndexDataset(),
+        _PassThroughRenderer(),
+        micro_batch_size=2,
+        cutoff_len=4,
+        batching_strategy=batching_strategy,
+        pin_memory=False,
+    )
+    batch_generator.set_epoch(0)
+    seen = []
+    for batch in batch_generator:
+        seen.extend(_sample_indices(batch))
+        if len(seen) >= 16:
+            break
+
+    first_pass, second_pass = seen[:8], seen[8:16]
+    assert sorted(first_pass) == list(range(8))
+    assert sorted(second_pass) == list(range(8))
+    assert first_pass != second_pass
+
+
+def test_dynamic_batching_resume_after_restart_keeps_order():
+    def make_generator():
+        return BatchGenerator(
+            _IndexDataset(),
+            _PassThroughRenderer(),
+            micro_batch_size=2,
+            cutoff_len=4,
+            batching_strategy="dynamic_batching",
+            pin_memory=False,
+        )
+
+    def take(batch_generator, num_samples):
+        seen = []
+        for batch in batch_generator:
+            seen.extend(_sample_indices(batch))
+            if len(seen) >= num_samples:
+                break
+
+        return seen
+
+    reference = make_generator()
+    reference.set_epoch(0)
+    expected = take(reference, 16)
+
+    interrupted = make_generator()
+    interrupted.set_epoch(0)
+    assert take(interrupted, 10) == expected[:10]  # stop in the middle of the second pass
+    state = interrupted.state_dict()
+
+    resumed = make_generator()
+    resumed.load_state_dict(state)
+    resumed.set_epoch(0)  # the trainer restores the epoch saved in the checkpoint metadata
+    assert take(resumed, 6) == expected[10:16]
