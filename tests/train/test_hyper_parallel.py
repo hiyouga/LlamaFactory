@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import os
 from contextlib import nullcontext
 from importlib.util import find_spec
 from types import SimpleNamespace
@@ -28,7 +29,7 @@ else:
     from hyper_parallel.core.tensor_parallel.loss_parallel import _get_loss_parallel_mesh
 
     from llamafactory.train.hyper_parallel.batching import ModelParallelBatchSampler
-    from llamafactory.train.hyper_parallel.loader import load_hyper_parallel_model
+    from llamafactory.train.hyper_parallel.loader import _write_shared_table, load_hyper_parallel_model
     from llamafactory.train.hyper_parallel.model_registry import (
         apply_model_parallel_plan,
         apply_replicated_vision_plan,
@@ -813,3 +814,45 @@ def test_vl_vision_replication_defaults_preserve_explicit_override():
     )
     apply_replicated_vision_plan(model, setup)
     assert setup.plan_overrides["model.visual"] is explicit
+
+
+def _patch_posix_fallocate(monkeypatch):
+    monkeypatch.setattr(
+        os,
+        "posix_fallocate",
+        lambda fd, offset, length: os.ftruncate(fd, offset + length),
+        raising=False,
+    )
+
+
+class _TensorIndex:
+    def __init__(self, tensors):
+        self.tensors = tensors
+
+    def load_tensor(self, name):
+        return self.tensors[name]
+
+
+def test_write_shared_table_rejects_float8_ple_shards(tmp_path, monkeypatch):
+    _patch_posix_fallocate(monkeypatch)
+    key = "model.language_model.layers.0.ple.ple_embedding.ngram_embedding.shard_0.weight"
+    shard = torch.tensor([[1.0, 2.0, -4.0, 8.0], [0.5, -1.5, 3.0, 6.0]], dtype=torch.float8_e4m3fn)
+    index = _TensorIndex({key: shard, key.replace("shard_0.weight", "weight_scale"): torch.tensor(0.125)})
+    filename = tmp_path / "shared_ple.bin"
+    filename.write_bytes(b"")
+
+    with pytest.raises(ValueError, match="Unsupported PLE checkpoint shard dtype"):
+        _write_shared_table(str(filename), index, [key], shard.shape, torch.bfloat16)
+
+
+def test_write_shared_table_accepts_bfloat16_ple_shards(tmp_path, monkeypatch):
+    _patch_posix_fallocate(monkeypatch)
+    shard = torch.tensor([[1.0, 2.0], [3.0, 4.0]], dtype=torch.bfloat16)
+    index = _TensorIndex({"shard_0.weight": shard})
+    filename = tmp_path / "shared_ple.bin"
+    filename.write_bytes(b"")
+
+    weight = _write_shared_table(str(filename), index, ["shard_0.weight"], shard.shape, torch.bfloat16)
+
+    assert weight.dtype == torch.bfloat16
+    torch.testing.assert_close(weight, shard)

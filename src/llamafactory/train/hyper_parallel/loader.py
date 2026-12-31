@@ -216,6 +216,11 @@ def _write_shared_table(filename, index, parts, shape, dtype):
         end = offset + shard.shape[0]
         if shard.shape[1:] != shape[1:] or end > shape[0] or not shard.is_floating_point():
             raise ValueError(f"Incompatible PLE checkpoint shard {key}.")
+        if shard.dtype not in (torch.float16, torch.bfloat16, torch.float32, torch.float64):
+            raise ValueError(
+                f"Unsupported PLE checkpoint shard dtype {shard.dtype} for {key}. "
+                "The shared CPU PLE table requires an unquantized floating-point checkpoint."
+            )
         weight[offset:end].copy_(shard)
         offset = end
     if offset != shape[0]:
