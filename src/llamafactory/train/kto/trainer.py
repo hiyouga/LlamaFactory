@@ -178,7 +178,7 @@ class CustomKTOTrainer(KTOTrainer):
 
         logits = model(**model_inputs, return_dict=True, use_cache=False).logits.to(torch.float32)
         logps, valid_length = get_batch_logps(logits=logits, labels=batch[f"{prefix}labels"])
-        return logits, logps, logps / valid_length
+        return logits, logps, logps / valid_length.clamp(min=1)
 
     @override
     def concatenated_forward(
