@@ -50,7 +50,7 @@ def jsonify(data: "BaseModel") -> str:
 
 
 def check_lfi_path(path: str) -> None:
-    """Checks if a given path is vulnerable to LFI. Raises HTTPException if unsafe."""
+    r"""Checks if a given path is vulnerable to LFI. Raises HTTPException if unsafe."""
     if not ALLOW_LOCAL_FILES:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Local file access is disabled.")
 
@@ -59,16 +59,31 @@ def check_lfi_path(path: str) -> None:
         real_path = os.path.realpath(path)
         safe_path = os.path.realpath(SAFE_MEDIA_PATH)
 
-        if not real_path.startswith(safe_path):
+        if os.path.commonpath([real_path, safe_path]) != safe_path:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="File access is restricted to the safe media directory."
             )
-    except Exception:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or inaccessible file path.")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid or inaccessible file path: {e}")
+
+
+def _is_safe_local_file(path: str) -> bool:
+    r"""Check if a path is a local file inside the safe media directory.
+
+    Validates LFI safety before probing file existence to avoid information leakage.
+    Returns True only when the path is both safe and an existing regular file.
+    """
+    try:
+        check_lfi_path(path)
+        return os.path.isfile(path)
+    except HTTPException:
+        return False
 
 
 def check_ssrf_url(url: str) -> None:
-    """Checks if a given URL is vulnerable to SSRF. Raises HTTPException if unsafe."""
+    r"""Checks if a given URL is vulnerable to SSRF. Raises HTTPException if unsafe."""
     try:
         parsed_url = urlparse(url)
         if parsed_url.scheme not in ["http", "https"]:
@@ -79,18 +94,19 @@ def check_ssrf_url(url: str) -> None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid URL hostname.")
 
         ip_info = socket.getaddrinfo(hostname, parsed_url.port)
-        ip_address_str = ip_info[0][4][0]
-        ip = ipaddress.ip_address(ip_address_str)
-
-        if not ip.is_global:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access to private or reserved IP addresses is not allowed.",
-            )
+        for entry in ip_info:
+            ip = ipaddress.ip_address(entry[4][0])
+            if not ip.is_global:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access to private or reserved IP addresses is not allowed.",
+                )
 
     except socket.gaierror:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not resolve hostname: {parsed_url.hostname}"
         )
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid URL: {e}")

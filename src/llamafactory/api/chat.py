@@ -15,7 +15,6 @@
 import base64
 import io
 import json
-import os
 import re
 import uuid
 from collections.abc import AsyncGenerator
@@ -26,7 +25,7 @@ from ..extras import logging
 from ..extras.constants import AUDIO_PLACEHOLDER, IMAGE_PLACEHOLDER, VIDEO_PLACEHOLDER
 from ..extras.misc import is_env_enabled
 from ..extras.packages import is_fastapi_available, is_pillow_available, is_requests_available
-from .common import check_lfi_path, check_ssrf_url, dictify, jsonify
+from .common import _is_safe_local_file, check_ssrf_url, dictify, jsonify
 from .protocol import (
     ChatCompletionMessage,
     ChatCompletionResponse,
@@ -123,12 +122,11 @@ def _process_request(
                     image_url = input_item.image_url.url
                     if re.match(r"^data:image\/(png|jpg|jpeg|gif|bmp);base64,(.+)$", image_url):  # base64 image
                         image_stream = io.BytesIO(base64.b64decode(image_url.split(",", maxsplit=1)[1]))
-                    elif os.path.isfile(image_url):  # local file
-                        check_lfi_path(image_url)
+                    elif _is_safe_local_file(image_url):  # local file
                         image_stream = open(image_url, "rb")
                     else:  # web uri
                         check_ssrf_url(image_url)
-                        image_stream = requests.get(image_url, stream=True).raw
+                        image_stream = requests.get(image_url, stream=True, timeout=(5, 30)).raw
 
                     images.append(Image.open(image_stream).convert("RGB"))
                 elif input_item.type == "video_url":
@@ -136,12 +134,11 @@ def _process_request(
                     video_url = input_item.video_url.url
                     if re.match(r"^data:video\/(mp4|mkv|avi|mov);base64,(.+)$", video_url):  # base64 video
                         video_stream = io.BytesIO(base64.b64decode(video_url.split(",", maxsplit=1)[1]))
-                    elif os.path.isfile(video_url):  # local file
-                        check_lfi_path(video_url)
+                    elif _is_safe_local_file(video_url):  # local file
                         video_stream = video_url
                     else:  # web uri
                         check_ssrf_url(video_url)
-                        video_stream = requests.get(video_url, stream=True).raw
+                        video_stream = requests.get(video_url, stream=True, timeout=(5, 30)).raw
 
                     videos.append(video_stream)
                 elif input_item.type == "audio_url":
@@ -149,12 +146,11 @@ def _process_request(
                     audio_url = input_item.audio_url.url
                     if re.match(r"^data:audio\/(mpeg|mp3|wav|ogg);base64,(.+)$", audio_url):  # base64 audio
                         audio_stream = io.BytesIO(base64.b64decode(audio_url.split(",", maxsplit=1)[1]))
-                    elif os.path.isfile(audio_url):  # local file
-                        check_lfi_path(audio_url)
+                    elif _is_safe_local_file(audio_url):  # local file
                         audio_stream = audio_url
                     else:  # web uri
                         check_ssrf_url(audio_url)
-                        audio_stream = requests.get(audio_url, stream=True).raw
+                        audio_stream = requests.get(audio_url, stream=True, timeout=(5, 30)).raw
 
                     audios.append(audio_stream)
                 else:
