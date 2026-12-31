@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import asyncio
+import inspect
 import os
 from collections.abc import AsyncGenerator, Callable
 from threading import Thread
@@ -338,7 +339,11 @@ class HuggingfaceEngine(BaseEngine):
             return_tensors="pt",
             add_special_tokens=False,
         ).to(device)
-        values: torch.Tensor = model(**inputs, return_dict=True, use_cache=False)[-1]
+        # Reward scores use the value head, so one position of vocabulary logits is sufficient.
+        forward_kwargs = {}
+        if "logits_to_keep" in inspect.signature(model.pretrained_model.forward).parameters:
+            forward_kwargs["logits_to_keep"] = 1
+        values: torch.Tensor = model(**inputs, **forward_kwargs, return_dict=True, use_cache=False)[-1]
         scores = values.gather(dim=-1, index=(inputs["attention_mask"].sum(dim=-1, keepdim=True) - 1))
         return scores
 
