@@ -399,10 +399,15 @@ class MultiModalDataCollatorForSeq2Seq(DataCollatorForSeq2Seq):
                 features[0]["input_ids"] = features[0]["input_ids"] + fake_input_ids
                 features[0]["attention_mask"] = features[0]["attention_mask"] + [0] * len(fake_input_ids)
                 features[0]["labels"] = features[0]["labels"] + [IGNORE_INDEX] * len(fake_input_ids)
+                if "position_ids" in features[0]:
+                    # keep position_ids aligned with input_ids for packed sequences
+                    features[0]["position_ids"] = features[0]["position_ids"] + [0] * len(fake_input_ids)
             else:
                 features[0]["input_ids"] = fake_input_ids + features[0]["input_ids"]
                 features[0]["attention_mask"] = [0] * len(fake_input_ids) + features[0]["attention_mask"]
                 features[0]["labels"] = [IGNORE_INDEX] * len(fake_input_ids) + features[0]["labels"]
+                if "position_ids" in features[0]:
+                    features[0]["position_ids"] = [0] * len(fake_input_ids) + features[0]["position_ids"]
 
             batch_input_ids[0] = features[0]["input_ids"]
 
@@ -578,6 +583,10 @@ class SFTDataCollatorWith4DAttentionMask(MultiModalDataCollatorForSeq2Seq):
 class PairwiseDataCollatorWithPadding(MultiModalDataCollatorForSeq2Seq):
     r"""Data collator for pairwise data."""
 
+    block_diag_attn: bool = False  # expand attention_mask to 4D block-diagonal mask
+    attn_implementation: Literal["eager", "sdpa", "flash_attention_2"] = "eager"  # FA2 expects a 2D mask
+    compute_dtype: "torch.dtype" = torch.float32  # dtype for 4D attention mask and floating tensors
+
     def __call__(self, features: list[dict[str, Any]]) -> dict[str, "torch.Tensor"]:
         r"""Pad batched data to the longest sequence in the batch.
 
@@ -585,6 +594,8 @@ class PairwiseDataCollatorWithPadding(MultiModalDataCollatorForSeq2Seq):
         the last n examples represent rejected examples.
         """
         concatenated_features = []
+        is_packed = False
+        original_label_lengths: list[int] = []
         for key in ("chosen", "rejected"):
             for feature in features:
                 target_feature = {
@@ -595,9 +606,49 @@ class PairwiseDataCollatorWithPadding(MultiModalDataCollatorForSeq2Seq):
                     "videos": feature["videos"],
                     "audios": feature["audios"],
                 }
-                concatenated_features.append(target_feature)
+                # packed pairwise samples provide per-sequence position_ids, mark the batch as packed
+                if f"{key}_position_ids" in feature:
+                    target_feature["position_ids"] = feature[f"{key}_position_ids"]
+                    is_packed = True
 
-        return super().__call__(concatenated_features)
+                concatenated_features.append(target_feature)
+                original_label_lengths.append(len(feature[f"{key}_labels"]))
+
+        batch = super().__call__(concatenated_features)
+        if is_packed:
+            # let the trainer know this batch must be processed by the packed logps branch
+            batch["_packed"] = True
+            seq_len = batch["labels"].size(-1)
+            for i, original_length in enumerate(original_label_lengths):
+                if original_length >= seq_len:
+                    continue
+
+                # force labels added by `pad_to_multiple_of` to IGNORE_INDEX
+                if self.tokenizer.padding_side == "right":
+                    batch["labels"][i, original_length:] = IGNORE_INDEX
+                else:
+                    batch["labels"][i, : seq_len - original_length] = IGNORE_INDEX
+
+            # tokenizer padding does not cover position_ids, pad them manually to match input_ids
+            position_ids = batch.get("position_ids")
+            if torch.is_tensor(position_ids) and position_ids.dim() == 2:
+                pad_len = batch["input_ids"].shape[-1] - position_ids.shape[-1]
+                if pad_len > 0:
+                    if self.tokenizer.padding_side == "right":
+                        batch["position_ids"] = F.pad(position_ids, (0, pad_len), value=0)
+                    else:
+                        batch["position_ids"] = F.pad(position_ids, (pad_len, 0), value=0)
+
+        # expand segment-id attention mask to 4D block diagonal mask for non-flash-attention backends
+        if self.block_diag_attn and self.attn_implementation != "flash_attention_2":
+            batch["attention_mask"] = prepare_4d_attention_mask(batch["attention_mask"], self.compute_dtype)
+
+        # cast floating tensors (e.g. pixel values) to the model compute dtype
+        for key, value in batch.items():
+            if torch.is_tensor(value) and torch.is_floating_point(value):
+                batch[key] = value.to(self.compute_dtype)
+
+        return batch
 
 
 @dataclass

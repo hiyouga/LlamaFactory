@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ...extras import logging
 from ...extras.constants import IGNORE_INDEX
-from .processor_utils import DatasetProcessor, infer_seqlen
+from .processor_utils import DatasetProcessor, greedy_knapsack, infer_seqlen
 
 
 if TYPE_CHECKING:
@@ -116,3 +116,125 @@ class PairwiseDatasetProcessor(DatasetProcessor):
         )
         print("rejected_label_ids:\n{}".format(example["rejected_labels"]))
         print(f"rejected_labels:\n{self.tokenizer.decode(valid_rejected_labels, skip_special_tokens=False)}")
+
+
+class PackedPairwiseDatasetProcessor(PairwiseDatasetProcessor):
+    r"""Dataset processor that packs multiple preference pairs into one sequence."""
+
+    def _pack_sequences(
+        self,
+        input_ids_list: list[list[int]],
+        labels_list: list[list[int]],
+    ) -> tuple[list[int], list[int], list[int], list[int]]:
+        r"""Concatenate sequences, reset position_ids per sequence and pad to `cutoff_len + 1`."""
+        packed_input_ids: list[int] = []
+        packed_attention_masks: list[int] = []
+        packed_position_ids: list[int] = []
+        packed_labels: list[int] = []
+        for i, (input_ids, labels) in enumerate(zip(input_ids_list, labels_list)):
+            packed_input_ids.extend(input_ids)
+            # reset position_ids for each sequence so sequence boundaries can be recovered after packing
+            packed_position_ids.extend(range(len(input_ids)))
+            packed_labels.extend(labels)
+            if self.data_args.neat_packing:
+                packed_attention_masks.extend([i + 1] * len(input_ids))  # start from 1
+            else:
+                packed_attention_masks.extend([1] * len(input_ids))
+
+        # pad to `cutoff_len + 1` (DataArguments already subtracts 1 from cutoff_len when packing is enabled)
+        if len(packed_input_ids) < self.data_args.cutoff_len + 1:
+            pad_length = self.data_args.cutoff_len - len(packed_input_ids) + 1
+            packed_input_ids.extend([self.tokenizer.pad_token_id] * pad_length)
+            packed_position_ids.extend([0] * pad_length)
+            packed_labels.extend([IGNORE_INDEX] * pad_length)
+            if self.data_args.neat_packing:
+                packed_attention_masks.extend([0] * pad_length)
+            else:
+                packed_attention_masks.extend([1] * pad_length)  # more efficient flash_attn
+
+        if len(packed_input_ids) != self.data_args.cutoff_len + 1:
+            raise ValueError("The length of packed example should be identical to the cutoff length.")
+
+        return packed_input_ids, packed_attention_masks, packed_position_ids, packed_labels
+
+    def preprocess_dataset(self, examples: dict[str, list[Any]]) -> dict[str, list[Any]]:
+        # build packed preference pairs where chosen/rejected sequences share the same pair order
+        model_inputs = defaultdict(list)
+        valid_num = 0
+        batch_chosen_input_ids: list[list[int]] = []
+        batch_chosen_labels: list[list[int]] = []
+        batch_rejected_input_ids: list[list[int]] = []
+        batch_rejected_labels: list[list[int]] = []
+        batch_images, batch_videos, batch_audios = [], [], []
+        costs: list[int] = []
+        cost2indexes = defaultdict(list)
+        for i in range(len(examples["_prompt"])):
+            if len(examples["_prompt"][i]) % 2 != 1 or len(examples["_response"][i]) < 2:
+                logger.warning_rank0(
+                    "Dropped invalid example: {}".format(examples["_prompt"][i] + examples["_response"][i])
+                )
+                continue
+
+            chosen_input_ids, chosen_labels, rejected_input_ids, rejected_labels = self._encode_data_example(
+                prompt=examples["_prompt"][i],
+                response=examples["_response"][i],
+                system=examples["_system"][i],
+                tools=examples["_tools"][i],
+                images=examples["_images"][i] or [],
+                videos=examples["_videos"][i] or [],
+                audios=examples["_audios"][i] or [],
+            )
+            cost = max(len(chosen_input_ids), len(rejected_input_ids))
+            if cost > self.data_args.cutoff_len:
+                logger.warning_rank0(f"Dropped lengthy example with length {cost} > {self.data_args.cutoff_len}.")
+                continue
+
+            costs.append(cost)
+            cost2indexes[cost].append(valid_num)
+            batch_chosen_input_ids.append(chosen_input_ids)
+            batch_chosen_labels.append(chosen_labels)
+            batch_rejected_input_ids.append(rejected_input_ids)
+            batch_rejected_labels.append(rejected_labels)
+            batch_images.append(examples["_images"][i] or [])
+            batch_videos.append(examples["_videos"][i] or [])
+            batch_audios.append(examples["_audios"][i] or [])
+            valid_num += 1
+
+        # group pairs by `max(chosen_len, rejected_len)` so chosen and rejected are packed with the same pair order
+        knapsacks = greedy_knapsack(costs, self.data_args.cutoff_len)
+        for knapsack in knapsacks:
+            chosen_input_ids_list, chosen_labels_list = [], []
+            rejected_input_ids_list, rejected_labels_list = [], []
+            packed_images, packed_videos, packed_audios = [], [], []
+            for cost in knapsack:
+                # pop the same pair index for both chosen and rejected to keep them aligned
+                index = cost2indexes[cost].pop()
+                chosen_input_ids_list.append(batch_chosen_input_ids[index])
+                chosen_labels_list.append(batch_chosen_labels[index])
+                rejected_input_ids_list.append(batch_rejected_input_ids[index])
+                rejected_labels_list.append(batch_rejected_labels[index])
+                packed_images += batch_images[index]
+                packed_videos += batch_videos[index]
+                packed_audios += batch_audios[index]
+
+            # pack chosen and rejected separately, using the same pair order and sequence count
+            chosen_input_ids, chosen_attention_mask, chosen_position_ids, chosen_labels = self._pack_sequences(
+                chosen_input_ids_list, chosen_labels_list
+            )
+            rejected_input_ids, rejected_attention_mask, rejected_position_ids, rejected_labels = self._pack_sequences(
+                rejected_input_ids_list, rejected_labels_list
+            )
+
+            model_inputs["chosen_input_ids"].append(chosen_input_ids)
+            model_inputs["chosen_attention_mask"].append(chosen_attention_mask)
+            model_inputs["chosen_position_ids"].append(chosen_position_ids)
+            model_inputs["chosen_labels"].append(chosen_labels)
+            model_inputs["rejected_input_ids"].append(rejected_input_ids)
+            model_inputs["rejected_attention_mask"].append(rejected_attention_mask)
+            model_inputs["rejected_position_ids"].append(rejected_position_ids)
+            model_inputs["rejected_labels"].append(rejected_labels)
+            model_inputs["images"].append(packed_images or None)
+            model_inputs["videos"].append(packed_videos or None)
+            model_inputs["audios"].append(packed_audios or None)
+
+        return model_inputs

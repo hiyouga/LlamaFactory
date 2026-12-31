@@ -453,12 +453,21 @@ def get_train_args(args: dict[str, Any] | list[str] | None = None) -> _TRAIN_CLS
         _set_transformers_logging()
 
     # Check arguments
+    # ORPO is configured as `stage="dpo"` + `pref_loss="orpo"` and reuses the rm data stage
+    is_orpo = finetuning_args.stage == "dpo" and finetuning_args.pref_loss == "orpo"
     if finetuning_args.stage != "sft":
         if training_args.predict_with_generate:
             raise ValueError("`predict_with_generate` cannot be set as True except SFT.")
 
-        if data_args.neat_packing:
-            raise ValueError("`neat_packing` cannot be set as True except SFT.")
+        if data_args.neat_packing and not is_orpo:
+            raise ValueError("`neat_packing` cannot be set as True except SFT and ORPO.")
+
+        if data_args.packing and not is_orpo and finetuning_args.stage != "pt":
+            raise ValueError("`packing` cannot be set as True except SFT, pre-training and ORPO.")
+
+        if data_args.packing and finetuning_args.ld_alpha is not None:
+            # packed sequences do not support ld_alpha token weighting
+            raise ValueError("`ld_alpha` is incompatible with `packing`.")
 
         if data_args.train_on_prompt or data_args.mask_history:
             raise ValueError("`train_on_prompt` or `mask_history` cannot be set as True except SFT.")
