@@ -384,7 +384,8 @@ def test_lfm2_multi_function_formatter():
 def test_lfm2_tool_formatter():
     formatter = ToolFormatter(tool_format="lfm2")
     assert formatter.apply(content=json.dumps(TOOLS)) == [
-        "List of tools: <|tool_list_start|>" + json.dumps(TOOLS, ensure_ascii=False) + "<|tool_list_end|>"
+        "\nList of tools: "
+        + json.dumps([{"type": "function", "function": tool} for tool in TOOLS], ensure_ascii=False)
     ]
 
 

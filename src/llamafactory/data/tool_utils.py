@@ -134,7 +134,7 @@ LING_TOOL_PROMPT = (
     """"arguments": <args-json-object>}}\n</tool_call>"""
 )
 
-LFM2_TOOL_PROMPT = "List of tools: <|tool_list_start|>{tool_text}<|tool_list_end|>"
+LFM2_TOOL_PROMPT = "\nList of tools: {tool_text}"
 
 MINICPM5_TOOL_PROMPT = (
     "\n\n# Tools\n\nYou are provided with function signatures within <tools></tools> XML tags:\n"
@@ -1009,12 +1009,10 @@ class LFM2ToolUtils(ToolUtils):
     @override
     @staticmethod
     def tool_formatter(tools: list[dict[str, Any]]) -> str:
-        tool_list = []
-        for tool in tools:
-            tool = tool.get("function", tool) if tool.get("type") == "function" else tool
-            tool_list.append(tool)
-
-        return LFM2_TOOL_PROMPT.format(tool_text=json.dumps(tool_list, ensure_ascii=False))
+        wrapped_tools = [
+            tool if tool.get("type") == "function" else {"type": "function", "function": tool} for tool in tools
+        ]
+        return LFM2_TOOL_PROMPT.format(tool_text=json.dumps(wrapped_tools, ensure_ascii=False))
 
     @override
     @staticmethod
