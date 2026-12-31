@@ -72,10 +72,10 @@ def _get_quantization_dataset(tokenizer: "PreTrainedTokenizer", model_args: "Mod
             sample_idx = random.randint(0, len(dataset) - 1)
             sample: dict[str, torch.Tensor] = tokenizer(dataset[sample_idx]["text"], return_tensors="pt")
             n_try += 1
-            if sample["input_ids"].size(1) > maxlen:
+            if sample["input_ids"].size(1) >= maxlen:
                 break  # TODO: fix large maxlen
 
-        word_idx = random.randint(0, sample["input_ids"].size(1) - maxlen - 1)
+        word_idx = random.randint(0, sample["input_ids"].size(1) - maxlen)
         input_ids = sample["input_ids"][:, word_idx : word_idx + maxlen]
         attention_mask = sample["attention_mask"][:, word_idx : word_idx + maxlen]
         samples.append({"input_ids": input_ids.tolist(), "attention_mask": attention_mask.tolist()})
