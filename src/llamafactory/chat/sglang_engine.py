@@ -16,9 +16,13 @@ import asyncio
 import atexit
 import json
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from contextlib import suppress
+from importlib.metadata import version
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 import requests
+from packaging.version import Version
+from transformers import GenerationConfig
 from typing_extensions import override
 
 from ..data import get_template_and_fix_tokenizer
@@ -76,6 +80,9 @@ class SGLangEngine(BaseEngine):
         self.tokenizer = tokenizer_module["tokenizer"]
         self.processor = tokenizer_module["processor"]
         self.tokenizer.padding_side = "left"
+        self.tokenizer_eos_id = self.tokenizer.eos_token_id
+        self.model_eos_ids = getattr(config, "eos_token_id", None)
+        self.generation_eos_ids = None
         self.template = get_template_and_fix_tokenizer(self.tokenizer, data_args)
         self.template.mm_plugin.expand_mm_tokens = False  # for sglang generate
         self.generating_args = generating_args.to_dict()
@@ -114,6 +121,12 @@ class SGLangEngine(BaseEngine):
             logger.info_rank0(f"Waiting for SGLang server to be ready at {self.base_url}")
             wait_for_server(self.base_url, timeout=300)
             logger.info_rank0(f"SGLang server initialized successfully at {self.base_url}")
+            with suppress(OSError, ValueError):
+                generation_config = GenerationConfig.from_pretrained(
+                    model_args.model_name_or_path, cache_dir=model_args.cache_dir, local_files_only=True
+                )
+                self.generation_eos_ids = generation_config.eos_token_id
+
             try:
                 response = requests.get(f"{self.base_url}/get_model_info", timeout=5)
                 if response.status_code == 200:
@@ -145,6 +158,8 @@ class SGLangEngine(BaseEngine):
         images: Optional[list["ImageInput"]] = None,
         videos: Optional[list["VideoInput"]] = None,
         audios: Optional[list["AudioInput"]] = None,
+        *,
+        return_logprob: bool = False,
         **input_kwargs,
     ) -> AsyncIterator[dict[str, Any]]:
         if images is not None and not any(IMAGE_PLACEHOLDER in message["content"] for message in messages):
@@ -215,6 +230,9 @@ class SGLangEngine(BaseEngine):
                 "sampling_params": sampling_params,
                 "stream": True,
             }
+            if return_logprob:
+                json_data["return_logprob"] = True
+
             if self.lora_request:
                 json_data["lora_request"] = ["lora0"]
             response = requests.post(f"{self.base_url}/generate", json=json_data, stream=True)
@@ -268,11 +286,38 @@ class SGLangEngine(BaseEngine):
         audios: Optional[list["AudioInput"]] = None,
         **input_kwargs,
     ) -> AsyncGenerator[str, None]:
+        stream_state = input_kwargs.pop("stream_state", None)
         generated_text = ""
-        generator = await self._generate(messages, system, tools, images, videos, audios, **input_kwargs)
+        last_token_id = None
+        # Older SGLang text streams expose token IDs only through logprobs.
+        return_logprob = stream_state is not None and Version(version("sglang")) < Version("0.5.1")
+        generator = await self._generate(
+            messages, system, tools, images, videos, audios, return_logprob=return_logprob, **input_kwargs
+        )
         for result in generator:
             delta_text = result["text"][len(generated_text) :]
             generated_text = result["text"]
+            if stream_state is not None:
+                meta_info = result.get("meta_info", {})
+                token_ids = result.get("output_ids")
+                if token_ids:
+                    last_token_id = token_ids[-1]
+                elif logprobs := meta_info.get("output_token_logprobs"):
+                    last_token_id = logprobs[-1][1]
+
+                reason = meta_info.get("finish_reason")
+                if isinstance(reason, dict):
+                    reason = reason.get("type")
+
+                if reason == "length":
+                    stream_state.mark_length_limit(
+                        last_token_id,
+                        self.template.get_stop_token_ids(self.tokenizer),
+                        self.tokenizer_eos_id,
+                        self.model_eos_ids,
+                        self.generation_eos_ids,
+                    )
+
             yield delta_text
 
     @override

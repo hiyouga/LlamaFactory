@@ -14,6 +14,7 @@
 
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
+from inspect import isawaitable
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from packaging import version
@@ -257,11 +258,35 @@ class VllmEngine(BaseEngine):
         audios: Optional[list["AudioInput"]] = None,
         **input_kwargs,
     ) -> AsyncGenerator[str, None]:
+        stream_state = input_kwargs.pop("stream_state", None)
         generated_text = ""
         generator = await self._generate(messages, system, tools, images, videos, audios, **input_kwargs)
         async for result in generator:
-            delta_text = result.outputs[0].text[len(generated_text) :]
-            generated_text = result.outputs[0].text
+            output = result.outputs[0]
+            delta_text = output.text[len(generated_text) :]
+            generated_text = output.text
+            if stream_state is not None and output.finish_reason == "length":
+                last_token_id = output.token_ids[-1] if output.token_ids else None
+                model_config = getattr(self.model, "model_config", None)
+                if model_config is None:
+                    model_config = await self.model.get_model_config()
+
+                get_generation_config = getattr(model_config, "try_get_generation_config", None)
+                generation_config = get_generation_config() if get_generation_config is not None else {}
+                tokenizer_eos_id = None
+                if not getattr(model_config, "skip_tokenizer_init", False):
+                    tokenizer = self.model.get_tokenizer()
+                    if isawaitable(tokenizer):
+                        tokenizer = await tokenizer
+                    tokenizer_eos_id = tokenizer.eos_token_id
+
+                stream_state.mark_length_limit(
+                    last_token_id,
+                    self.template.get_stop_token_ids(self.tokenizer),
+                    tokenizer_eos_id,
+                    generation_config.get("eos_token_id"),
+                )
+
             yield delta_text
 
     @override

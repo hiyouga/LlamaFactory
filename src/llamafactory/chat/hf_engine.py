@@ -285,7 +285,8 @@ class HuggingfaceEngine(BaseEngine):
         audios: Optional[list["AudioInput"]] = None,
         input_kwargs: Optional[dict[str, Any]] = {},
     ) -> Callable[[], str]:
-        gen_kwargs, _ = HuggingfaceEngine._process_args(
+        stream_state = input_kwargs.pop("stream_state", None) if input_kwargs is not None else None
+        gen_kwargs, prompt_length = HuggingfaceEngine._process_args(
             model,
             tokenizer,
             processor,
@@ -303,10 +304,39 @@ class HuggingfaceEngine(BaseEngine):
         if seed is not None:
             set_seed(seed)
 
-        streamer = TextIteratorStreamer(
+        generation_config = gen_kwargs["generation_config"]
+        streamer_class = TextIteratorStreamer
+        if stream_state is not None:
+            token_limit = generation_config.max_new_tokens
+            if token_limit is None:
+                max_length = generation_config.max_length
+                if max_length == GenerationConfig().max_length:
+                    # Transformers treats its default max_length as a new-token budget.
+                    max_length += prompt_length
+                    model_limit = getattr(model.config, "max_position_embeddings", None)
+                    if model_limit is not None:
+                        max_length = min(max_length, model_limit)
+
+                token_limit = max_length - prompt_length
+
+            class ChatStreamer(TextIteratorStreamer):
+                generated_tokens = 0
+
+                def put(self, value):
+                    if not self.next_tokens_are_prompt and value.numel():
+                        self.generated_tokens += value.numel()
+                        if self.generated_tokens >= token_limit:
+                            last_token_id = value.flatten()[-1].item()
+                            stream_state.mark_length_limit(last_token_id, generation_config.eos_token_id)
+
+                    super().put(value)
+
+            streamer_class = ChatStreamer
+
+        streamer = streamer_class(
             tokenizer,
             skip_prompt=True,
-            skip_special_tokens=getattr(gen_kwargs["generation_config"], "skip_special_tokens", True),
+            skip_special_tokens=getattr(generation_config, "skip_special_tokens", True),
         )
         gen_kwargs["streamer"] = streamer
         thread = Thread(target=model.generate, kwargs=gen_kwargs, daemon=True)
