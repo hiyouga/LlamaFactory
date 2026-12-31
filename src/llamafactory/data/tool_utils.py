@@ -191,7 +191,7 @@ class DefaultToolUtils(ToolUtils):
                     required = ", required"
 
                 if param.get("enum", None):
-                    enum = ", should be one of [{}]".format(", ".join(param["enum"]))
+                    enum = ", should be one of [{}]".format(", ".join(str(item) for item in param["enum"]))
 
                 if param.get("items", None):
                     items = ", where each item should be {}".format(param["items"].get("type", ""))
