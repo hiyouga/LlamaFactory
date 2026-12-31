@@ -99,45 +99,45 @@ class FunctionFormatter(StringFormatter):
         thought_words = kwargs.pop("thought_words", None)
         tool_call_words = kwargs.pop("tool_call_words", None)
 
-        def _parse_functions(json_content: str) -> list["FunctionCall"]:
-            try:
-                tool_calls = json.loads(json_content)
-                if not isinstance(tool_calls, list):  # parallel function call
-                    tool_calls = [tool_calls]
-
-                return [FunctionCall(tc["name"], json.dumps(tc["arguments"], ensure_ascii=False)) for tc in tool_calls]
-            except json.JSONDecodeError:
-                raise RuntimeError(f"Invalid JSON format in function message: {str([content])}.")
-
-        tool_call_match = None
-        if tool_call_words and len(tool_call_words) == 2:
-            tool_call_regex = re.compile(
-                rf"{re.escape(tool_call_words[0])}(.*?){re.escape(tool_call_words[1])}", re.DOTALL
-            )
-            tool_call_match = re.search(tool_call_regex, content)
-
-        if tool_call_match is None:
-            thought_match = None
+        def _parse_message() -> tuple[str, dict | list]:
+            # A complete JSON message can contain literal thought or tool-call tags in its arguments.
+            candidates = [("", content)]
             if thought_words and len(thought_words) == 2:
-                regex = re.compile(rf"{re.escape(thought_words[0])}(.*?){re.escape(thought_words[1])}", re.DOTALL)
-                thought_match = re.search(regex, content)
+                regex = re.compile(rf"{re.escape(thought_words[0])}.*?{re.escape(thought_words[1])}", re.DOTALL)
+                if thought := regex.search(content):
+                    candidates.append((thought.group(0), content[: thought.start()] + content[thought.end() :]))
 
-            if thought_match:
-                json_part = content.replace(thought_match.group(0), "")
-            else:
-                json_part = content
+            for prefix, payload in candidates:
+                if not payload.lstrip().startswith(("{", "[")):
+                    continue
+                try:
+                    return prefix, json.loads(payload)
+                except json.JSONDecodeError:
+                    continue  # A text prefix before a wrapped call can also start with a bracket.
 
-            functions = _parse_functions(json_part)
-            function_str = self.tool_utils.function_formatter(functions)
-            if thought_match:
-                function_str = thought_match.group(0) + function_str
-        else:
-            thought_content = content.replace(tool_call_match.group(0), "")
-            functions = _parse_functions(tool_call_match.group(1))
-            function_str = self.tool_utils.function_formatter(functions)
-            function_str = thought_content + function_str
+            if not tool_call_words or len(tool_call_words) != 2 or tool_call_words[0] not in content:
+                raise json.JSONDecodeError("Expected a function call", content, 0)
 
-        return super().apply(content=function_str)
+            # Only a closing tag after the JSON value can end the wrapper.
+            before, _, body = content.partition(tool_call_words[0])
+            body = body.lstrip()
+            calls, end = json.JSONDecoder().raw_decode(body)
+            suffix = body[end:].lstrip()
+            if not suffix.startswith(tool_call_words[1]):
+                raise json.JSONDecodeError("Missing closing tool-call tag", body, end)
+
+            return before + suffix.removeprefix(tool_call_words[1]), calls
+
+        try:
+            prefix, tool_calls = _parse_message()
+        except json.JSONDecodeError:
+            raise RuntimeError(f"Invalid JSON format in function message: {str([content])}.")
+
+        if not isinstance(tool_calls, list):  # parallel function call
+            tool_calls = [tool_calls]
+
+        functions = [FunctionCall(tc["name"], json.dumps(tc["arguments"], ensure_ascii=False)) for tc in tool_calls]
+        return super().apply(content=prefix + self.tool_utils.function_formatter(functions))
 
 
 @dataclass
