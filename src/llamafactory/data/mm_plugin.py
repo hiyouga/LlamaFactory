@@ -73,6 +73,7 @@ if TYPE_CHECKING:
         videos: list[list[ImageObject]]
         durations: list[float]
         fps_per_video: NotRequired[list[float]]
+        video_metadata: NotRequired[list[dict[str, Any]]]
 
     class RegularizedAudioOutput(TypedDict):
         audios: list[NDArray]
@@ -2278,6 +2279,7 @@ class Qwen2VLPlugin(BasePlugin):
     @override
     def _regularize_videos(self, videos: list["VideoInput"], **kwargs) -> "RegularizedVideoOutput":
         results, fps_per_video, durations, frames_indices = [], [], [], []
+        video_metadata = []
         for video in videos:
             frames: list[ImageObject] = []
             if _check_video_is_nested_images(video):
@@ -2286,33 +2288,55 @@ class Qwen2VLPlugin(BasePlugin):
                     if not is_valid_image(frame) and not isinstance(frame, dict) and not os.path.exists(frame):
                         raise ValueError("Invalid image found in video frames.")
 
-                frames = video
+                frames = list(video)
                 fps_per_video.append(kwargs.get("video_fps", 2.0))
                 durations.append(len(frames) / kwargs.get("video_fps", 2.0))
                 frames_indices.append(list(range(len(frames))))
+                original_fps = fps_per_video[-1]
+                total_frames = len(frames)
+                decoded_indices = list(range(total_frames))
             else:
-                container = av.open(video, "r")
-                video_stream = next(stream for stream in container.streams if stream.type == "video")
-                sample_indices = self._get_video_sample_indices(video_stream, **kwargs)
-                original_fps = float(video_stream.average_rate)
-                # for qwen3vl video timestamp calculation
-                frames_indices.append(
-                    [idx / original_fps * kwargs.get("video_fps", 2.0) for idx in sample_indices]
-                )  # hack usage when do_sample_frames=False
-                container.seek(0)
-                for frame_idx, frame in enumerate(container.decode(video_stream)):
-                    if frame_idx in sample_indices:
-                        frames.append(frame.to_image())
+                with av.open(video, "r") as container:
+                    video_stream = next(stream for stream in container.streams if stream.type == "video")
+                    sample_indices = self._get_video_sample_indices(video_stream, **kwargs)
+                    original_fps = float(video_stream.average_rate)
+                    total_frames = video_stream.frames
+                    decoded_indices = []
+                    # for qwen3vl video timestamp calculation
+                    frames_indices.append(
+                        [idx / original_fps * kwargs.get("video_fps", 2.0) for idx in sample_indices]
+                    )  # hack usage when do_sample_frames=False
+                    container.seek(0)
+                    for frame_idx, frame in enumerate(container.decode(video_stream)):
+                        if frame_idx in sample_indices:
+                            frames.append(frame.to_image())
+                            decoded_indices.append(frame_idx)
 
-                if video_stream.duration is None:
-                    fps_per_video.append(kwargs.get("video_fps", 2.0))
-                    durations.append(len(frames) / kwargs.get("video_fps", 2.0))
-                else:
-                    fps_per_video.append(len(sample_indices) / float(video_stream.duration * video_stream.time_base))
-                    durations.append(float(video_stream.duration * video_stream.time_base))
+                    if video_stream.duration is None:
+                        fps_per_video.append(kwargs.get("video_fps", 2.0))
+                        durations.append(len(frames) / kwargs.get("video_fps", 2.0))
+                    else:
+                        fps_per_video.append(
+                            len(sample_indices) / float(video_stream.duration * video_stream.time_base)
+                        )
+                        durations.append(float(video_stream.duration * video_stream.time_base))
+                    total_frames = total_frames or len(frames)
 
             if len(frames) % 2 != 0:
                 frames.append(frames[-1])
+                decoded_indices.append(decoded_indices[-1])
+
+            if kwargs.get("return_video_metadata"):
+                # vLLM computes timestamps from source frame numbers and the original FPS.
+                video_metadata.append(
+                    {
+                        "fps": original_fps,
+                        "total_num_frames": total_frames,
+                        "frames_indices": decoded_indices,
+                        "do_sample_frames": False,
+                        "duration": durations[-1],
+                    }
+                )
 
             frames = self._regularize_images(frames, **kwargs)["images"]
             results.append(frames)
@@ -2322,6 +2346,7 @@ class Qwen2VLPlugin(BasePlugin):
             "fps_per_video": fps_per_video,
             "durations": durations,
             "frames_indices": frames_indices,
+            **({"video_metadata": video_metadata} if kwargs.get("return_video_metadata") else {}),
         }
 
     def _get_qwen_video_size_after_regularization(
@@ -3478,6 +3503,20 @@ PLUGINS = {
     "video_llava": VideoLlavaPlugin,
     "youtu_vl": YoutuVLPlugin,
 }
+
+
+def get_vllm_video_inputs(
+    plugin: BasePlugin, videos: list["VideoInput"], **kwargs
+) -> tuple[list, dict[str, Any] | None]:
+    r"""Pair each pre-sampled video with its own metadata for timestamp-aware vLLM processors."""
+    if not isinstance(plugin, (Qwen3VLPlugin, GLM4VPlugin)):
+        return plugin._regularize_videos(videos, **kwargs)["videos"], None
+
+    data = plugin._regularize_videos(videos, return_video_metadata=True, **kwargs)
+    items = [
+        (np.stack(frames), metadata) for frames, metadata in zip(data["videos"], data["video_metadata"], strict=True)
+    ]
+    return items, {"do_sample_frames": False}
 
 
 def register_mm_plugin(name: str, plugin_class: type["BasePlugin"]) -> None:

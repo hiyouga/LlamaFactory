@@ -16,7 +16,6 @@ import gc
 import json
 import time
 
-import av
 import fire
 from datasets import load_dataset
 from eval_bleu_rouge import compute_metrics
@@ -24,6 +23,7 @@ from tqdm import tqdm
 from transformers import Seq2SeqTrainingArguments
 
 from llamafactory.data import get_dataset, get_template_and_fix_tokenizer
+from llamafactory.data.mm_plugin import get_vllm_video_inputs
 from llamafactory.extras.constants import IGNORE_INDEX
 from llamafactory.extras.misc import get_device_count
 from llamafactory.extras.packages import is_vllm_available
@@ -34,14 +34,6 @@ from llamafactory.model import load_tokenizer
 if is_vllm_available():
     from vllm import LLM, SamplingParams
     from vllm.lora.request import LoRARequest
-
-
-def _need_video_kwargs(template):
-    NEEDED_TEMPLATE = ["qwen3_vl", "glm4v"]
-    if any(t in template for t in NEEDED_TEMPLATE):
-        return True
-
-    return False
 
 
 def vllm_infer(
@@ -145,7 +137,6 @@ def vllm_infer(
 
     # Store all results in these lists
     all_prompts, all_preds, all_labels = [], [], []
-    need_video_kwargs = _need_video_kwargs(template)
 
     model_predict_start_time = time.time()
     # Add batch process to avoid the issue of too many files opened
@@ -164,33 +155,14 @@ def vllm_infer(
                 )["images"]
 
             if batch["videos"][j] is not None:
-                video = batch["videos"][j]
-                multi_modal_data["video"] = template_obj.mm_plugin._regularize_videos(
-                    video,
+                multi_modal_data["video"], video_metadata_kwargs = get_vllm_video_inputs(
+                    template_obj.mm_plugin,
+                    batch["videos"][j],
                     image_max_pixels=image_max_pixels,
                     image_min_pixels=image_min_pixels,
                     video_fps=video_fps,
                     video_maxlen=video_maxlen,
-                )["videos"]
-                if need_video_kwargs:
-                    container = av.open(video[0], "r")
-                    video_stream = next(stream for stream in container.streams if stream.type == "video")
-                    sampling_indices = template_obj.mm_plugin._get_video_sample_indices(
-                        video_stream, video_fps, video_maxlen
-                    )
-                    total_frames = video_stream.frames
-                    video_metadata_kwargs = {
-                        "fps": getattr(tokenizer_module["processor"], "video_fps", 24.0),
-                        "do_sample_frames": False,
-                        "total_num_frames": total_frames,
-                    }
-                    video_metadata = dict(
-                        fps=video_fps,
-                        frames_indices=sampling_indices,
-                        total_num_frames=total_frames,
-                        video_backend="opencv",
-                    )
-                    multi_modal_data["video"] = (multi_modal_data["video"], video_metadata)
+                )
 
             if batch["audios"][j] is not None:
                 audio = batch["audios"][j]
