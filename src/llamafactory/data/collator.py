@@ -142,6 +142,7 @@ class MultiModalDataCollatorForSeq2Seq(DataCollatorForSeq2Seq):
 
     template: Optional["Template"] = None
     processor: Optional["ProcessorMixin"] = None
+    add_dummy_image: bool = True
 
     def __post_init__(self):
         if self.template is None:
@@ -359,7 +360,8 @@ class MultiModalDataCollatorForSeq2Seq(DataCollatorForSeq2Seq):
         fake_input_ids = []
         has_dummy_image = False
         if (
-            self.template.mm_plugin.image_token is not None
+            self.add_dummy_image
+            and self.template.mm_plugin.image_token is not None
             and sum(batch_imglens) == 0
             and sum(batch_vidlens) == 0
             and not is_moss_vl  # MOSS-VL builds one native zero-valued dummy per text-only sample in its plugin.
