@@ -23,6 +23,7 @@ from ..core.base_trainer import BaseTrainer
 from ..core.data_engine import DataEngine
 from ..core.model_engine import ModelEngine
 from ..utils import logging
+from ..utils.constants import IGNORE_INDEX
 from ..utils.types import BatchInput, HFModel, Tensor
 
 
@@ -137,10 +138,9 @@ class RMTrainer(BaseTrainer):
 
         rewards = model_output.logits.float().squeeze(-1)
 
-        chosen_mask = token_type_ids == 1
-        rejected_mask = token_type_ids == 2
-
-        valid_pair_mask = chosen_mask.any(dim=-1) & rejected_mask.any(dim=-1)
+        # A truncated document can retain its prompt without any response tokens.
+        supervised = batch["labels"].to(self.device, non_blocking=True) != IGNORE_INDEX
+        valid_pair_mask = (chosen_mask & supervised).any(dim=-1) & (rejected_mask & supervised).any(dim=-1)
         if not torch.any(valid_pair_mask):
             raise ValueError(
                 "No valid RM pairs found in this micro-batch. "
