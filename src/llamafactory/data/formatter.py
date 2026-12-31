@@ -73,11 +73,25 @@ class StringFormatter(Formatter):
         elements = []
         for slot in self.slots:
             if isinstance(slot, str):
-                for name, value in kwargs.items():
+                for value in kwargs.values():
                     if not isinstance(value, str):
                         raise RuntimeError(f"Expected a string, got {value}")
 
-                    slot = slot.replace("{{" + name + "}}", value, 1)
+                if kwargs:
+                    replaced: set[str] = set()
+                    pattern = re.compile(
+                        "|".join(re.escape("{{" + name + "}}") for name in kwargs)
+                    )
+
+                    def _replace(match: re.Match[str]) -> str:
+                        token = match.group(0)
+                        name = token[2:-2]
+                        if name in replaced:
+                            return token
+                        replaced.add(name)
+                        return kwargs[name]
+
+                    slot = pattern.sub(_replace, slot)
                 elements.append(slot)
             elif isinstance(slot, (dict, set)):
                 elements.append(slot)
