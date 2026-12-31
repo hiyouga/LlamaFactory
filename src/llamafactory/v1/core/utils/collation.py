@@ -27,13 +27,15 @@ from ...utils.constants import IGNORE_INDEX
 from ...utils.types import BatchInput, ModelInput, Tensor
 
 
-# Multimodal feature keys the processor emits per sample. They are NOT padded/stacked like text
-# fields: pixel/audio-feature tensors are ragged (variable patch / frame counts), so the collators
-# concatenate them along dim 0 instead. Shared by rendering (which copies them verbatim from the
-# processor) and the collators (which merge them across a micro batch).
+# Idefics3-style image processors keep a leading batch dimension and pad tiles within each row.
+_BATCHED_IMAGE_KEYS = frozenset({"pixel_values", "pixel_attention_mask"})
+
+# Ragged pixel/audio features are concatenated, while batched images are padded separately.
+# Shared by rendering (copies processor outputs) and collation (merges them across a micro batch).
 _MULTIMODAL_PASSTHROUGH_KEYS = frozenset(
     {
         "pixel_values",
+        "pixel_attention_mask",
         "image_grid_thw",
         "pixel_values_videos",
         "video_grid_thw",
@@ -43,6 +45,27 @@ _MULTIMODAL_PASSTHROUGH_KEYS = frozenset(
         "feature_attention_mask",
     }
 )
+
+
+def _has_batched_images(sample: ModelInput | BatchInput) -> bool:
+    return _BATCHED_IMAGE_KEYS.issubset(sample) and sample["pixel_values"].ndim == 5
+
+
+def _collate_batched_images(samples: list[BatchInput | None]) -> dict[str, Tensor]:
+    """Pad tile count and spatial dimensions, including rows with no images."""
+    features = {}
+    for key in _BATCHED_IMAGE_KEYS:
+        rows = [sample[key][0] if sample is not None else None for sample in samples]
+        images = [row for row in rows if row is not None]
+        max_shape = [max(image.size(dim) for image in images) for dim in range(images[0].ndim)]
+        batch = images[0].new_zeros((len(rows), *max_shape))
+        for i, row in enumerate(rows):
+            if row is not None:
+                region = tuple(slice(0, size) for size in row.shape)
+                batch[(i, *region)] = row
+        features[key] = batch
+
+    return features
 
 
 def _pad_and_truncate(tensor: Tensor, max_seqlen: int, pad_value: int = 0) -> Tensor:
@@ -224,6 +247,12 @@ def _align_multimodal_on_truncation(sample: ModelInput, max_length: int) -> Mode
         return sample
 
     sample = dict(sample)
+
+    if _has_batched_images(sample) and 1 in mm_type_ids[max_length:]:
+        raise ValueError(
+            "Truncation would remove image placeholder tokens from a tiled image input. "
+            "Increase cutoff_len or use fewer image tiles."
+        )
 
     mm_type_ids = _align_grid_media(
         sample, mm_type_ids, max_length, target=1, grid_key="image_grid_thw", pixel_key="pixel_values"

@@ -32,7 +32,7 @@ from ...utils.constants import IGNORE_INDEX
 from ...utils.helper import get_tokenizer, is_tokenizer
 from ...utils.types import Message, ModelInput, Processor, Sample
 from ..utils.collation import _MULTIMODAL_PASSTHROUGH_KEYS
-from .escape import _escape_special, _escape_special_in_messages, _special_token_strings
+from .escape import _DOCTAG_TOKENS, _escape_special, _escape_special_in_messages, _special_token_strings
 from .format import (
     _FALLBACK_CHATML_JINJA,
     _check_placeholder_counts,
@@ -64,7 +64,10 @@ def _render_messages(
     # 0. Neutralize special-token strings in user-controlled text (no-op for normal data).
     specials = _special_token_strings(tokenizer)
     special_ids = {tid for tid, t in tokenizer.added_tokens_decoder.items() if getattr(t, "special", False)}
-    messages = _escape_special_in_messages(messages, specials, special_ids, tokenizer)
+    document_text_tokens = frozenset()
+    if type(processor).__name__ == "Idefics3Processor" and "<doctag>" in specials:
+        document_text_tokens = _DOCTAG_TOKENS
+    messages = _escape_special_in_messages(messages, specials, special_ids, tokenizer, document_text_tokens)
 
     hf_messages = _to_hf_messages(messages, is_multimodal=is_multimodal)
 

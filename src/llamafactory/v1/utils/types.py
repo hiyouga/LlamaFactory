@@ -143,6 +143,8 @@ class ModelInput(TypedDict, total=False):
     """Token type ids used in DPO, 1 represents the chosen messages, 2 represents the rejected messages."""
     pixel_values: NotRequired[Any]
     """Pixel values for vision models."""
+    pixel_attention_mask: NotRequired[Any]
+    """Attention mask for padded image tiles."""
     image_grid_thw: NotRequired[Any]
     """Image grid (temporal, height, width) for vision models."""
     pixel_values_videos: NotRequired[Any]
@@ -172,6 +174,8 @@ class BatchInput(TypedDict, total=False):
     """Token type ids used in DPO, 1 represents the chosen messages, 2 represents the rejected messages."""
     pixel_values: NotRequired[Tensor]
     """Pixel values for vision models."""
+    pixel_attention_mask: NotRequired[Tensor]
+    """Attention mask for padded image tiles."""
     image_grid_thw: NotRequired[Tensor]
     """Image grid (temporal, height, width) for vision models."""
     pixel_values_videos: NotRequired[Tensor]

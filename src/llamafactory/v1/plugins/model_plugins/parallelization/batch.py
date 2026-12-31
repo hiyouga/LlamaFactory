@@ -28,6 +28,7 @@ from ....utils.types import BatchInput, Tensor
 MULTIMODAL_ENCODER_INPUT_KEYS = frozenset(
     {
         "pixel_values",
+        "pixel_attention_mask",
         "image_grid_thw",
         "pixel_values_videos",
         "video_grid_thw",

@@ -40,7 +40,13 @@ from ...utils.helper import is_tokenizer
 from ...utils.objects import StatefulBuffer
 from ...utils.types import BatchInfo, BatchInput, ModelInput, Tensor, TorchDataset
 from ..rendering import Renderer
-from .collation import _MULTIMODAL_PASSTHROUGH_KEYS, pad_and_truncate
+from .collation import (
+    _BATCHED_IMAGE_KEYS,
+    _MULTIMODAL_PASSTHROUGH_KEYS,
+    _collate_batched_images,
+    _has_batched_images,
+    pad_and_truncate,
+)
 
 
 logger = logging.get_logger(__name__)
@@ -60,11 +66,20 @@ _ALIGN_MODALITIES = (
 
 
 def _collate_micro_batch(micro_batch: list[ModelInput], cutoff_len: int) -> BatchInput:
-    """Pad/truncate then collate one micro batch (text fields stacked, MM features dim-0 concat)."""
+    """Pad/truncate then collate one micro batch and its multimodal features."""
     padded = pad_and_truncate(micro_batch, cutoff_len)
     standard_samples = [{k: v for k, v in s.items() if k not in _MULTIMODAL_PASSTHROUGH_KEYS} for s in padded]
+    if any("mm_token_type_ids" in sample for sample in standard_samples):
+        for sample in standard_samples:
+            if "mm_token_type_ids" not in sample:
+                sample["mm_token_type_ids"] = torch.zeros_like(sample["input_ids"])
     collated = default_collate(standard_samples)
-    for key in _MULTIMODAL_PASSTHROUGH_KEYS:
+    passthrough_keys = _MULTIMODAL_PASSTHROUGH_KEYS
+    if any(_has_batched_images(sample) for sample in padded):
+        collated.update(_collate_batched_images([sample if "pixel_values" in sample else None for sample in padded]))
+        passthrough_keys = passthrough_keys - _BATCHED_IMAGE_KEYS
+
+    for key in passthrough_keys:
         tensors = [s[key] for s in padded if key in s]
         if tensors:
             collated[key] = torch.cat(tensors, dim=0)
@@ -115,8 +130,12 @@ def _inject_dummy_into_collated(collated: BatchInput, fragment: dict, marker: in
         mm[0, seqlen:] = frag_mm
         collated["mm_token_type_ids"] = mm
 
+    batched_images = _has_batched_images(fragment)
+    if batched_images:
+        collated.update(_collate_batched_images([fragment] + [None] * (bsz - 1)))
+
     for key, value in fragment.items():
-        if key in ("input_ids", "mm_token_type_ids"):
+        if key in ("input_ids", "mm_token_type_ids") or (batched_images and key in _BATCHED_IMAGE_KEYS):
             continue
         collated[key] = torch.cat([collated[key], value], dim=0) if key in collated else value
 
