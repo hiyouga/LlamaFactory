@@ -298,8 +298,6 @@ class CustomDPOTrainer(DPOTrainer):
             reference_rejected_logps,
         )
         sft_loss = -policy_chosen_logps_avg
-        if self.ftx_gamma > 1e-6:
-            losses += self.ftx_gamma * sft_loss
 
         prefix = "eval_" if train_eval == "eval" else ""
         metrics[f"{prefix}rewards/chosen"] = chosen_rewards.mean().item()
@@ -313,6 +311,10 @@ class CustomDPOTrainer(DPOTrainer):
         if self.loss_type == "orpo":
             metrics[f"{prefix}sft_loss"] = sft_loss.mean().item()
             metrics[f"{prefix}odds_ratio_loss"] = ((losses - sft_loss) / self.beta).mean().item()
+
+        # Add the extra SFT term only after measuring the ORPO components.
+        if self.ftx_gamma > 1e-6:
+            losses += self.ftx_gamma * sft_loss
 
         return losses.mean(), metrics
 
