@@ -1095,6 +1095,10 @@ class Gemma4Plugin(BasePlugin):
         audio_token: str = getattr(processor, "audio_token")
 
         if self.expand_mm_tokens:
+            if audios:
+                sampling_rate = getattr(processor, "audio_sampling_rate", 16000)
+                audios = self._regularize_audios(audios, sampling_rate=sampling_rate)["audios"]
+
             mm_inputs = self._get_mm_inputs(images, videos, audios, processor)
             num_image_soft_tokens: list[int] = list(
                 mm_inputs.get("num_soft_tokens_per_image", [getattr(processor, "image_seq_length", 256)] * len(images))
