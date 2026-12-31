@@ -70,6 +70,7 @@ def vllm_infer(
     video_fps: float = 2.0,
     video_maxlen: int = 128,
     batch_size: int = 1024,
+    min_new_tokens: int = 0,
 ):
     r"""Perform batch generation using vLLM engine, which supports tensor parallelism.
 
@@ -95,6 +96,7 @@ def vllm_infer(
             top_p=top_p,
             top_k=top_k,
             max_new_tokens=max_new_tokens,
+            min_new_tokens=min_new_tokens,
             repetition_penalty=repetition_penalty,
         )
     )
@@ -135,6 +137,7 @@ def vllm_infer(
         top_k=generating_args.top_k or -1,  # top_k must > 0
         stop_token_ids=template_obj.get_stop_token_ids(tokenizer),
         max_tokens=generating_args.max_new_tokens,
+        min_tokens=generating_args.min_new_tokens,
         skip_special_tokens=skip_special_tokens,
         seed=seed,
     )

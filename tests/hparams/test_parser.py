@@ -14,8 +14,10 @@
 
 from dataclasses import dataclass
 
+import pytest
 from transformers import HfArgumentParser
 
+from llamafactory.hparams import GeneratingArguments
 from llamafactory.hparams.parser import _parse_args
 
 
@@ -44,3 +46,13 @@ def test_warmup_ratio_kept_when_supported():
     (args,) = _parse_args(HfArgumentParser(V4Args), {"warmup_ratio": 0.1})
     assert args.warmup_ratio == 0.1
     assert args.warmup_steps == 0
+
+
+@pytest.mark.parametrize("minimum", [0, 3])
+def test_min_new_tokens_reaches_generation_config(minimum):
+    (args,) = _parse_args(HfArgumentParser(GeneratingArguments), {"min_new_tokens": minimum})
+    assert args.to_dict(obey_generation_config=True)["min_new_tokens"] == minimum
+
+
+def test_unset_min_new_tokens_preserves_model_default():
+    assert "min_new_tokens" not in GeneratingArguments().to_dict(obey_generation_config=True)
