@@ -2424,12 +2424,11 @@ register_template(
 register_template(
     name="ministral3",
     format_user=StringFormatter(slots=["[INST]{{content}}[/INST]"]),
-    format_system=StringFormatter(slots=["{{content}}\n\n"]),
+    format_system=StringFormatter(slots=["[SYSTEM_PROMPT]{{content}}[/SYSTEM_PROMPT]"]),
     format_function=FunctionFormatter(slots=["[TOOL_CALLS]{{content}}", {"eos_token"}], tool_format="mistral"),
     format_observation=StringFormatter(slots=["""[TOOL_RESULTS]{"content": {{content}}}[/TOOL_RESULTS]"""]),
     format_tools=ToolFormatter(tool_format="mistral"),
     format_prefix=EmptyFormatter(slots=[{"bos_token"}]),
-    template_class=Llama2Template,
     mm_plugin=get_mm_plugin(name="pixtral", image_token="[IMG]"),
 )
 

@@ -509,6 +509,53 @@ def test_llama4_template():
     _check_template(TINY_LLAMA4, "llama4", prompt_str, answer_str)
 
 
+MINISTRAL3 = "mistralai/Ministral-3-3B-Instruct-2512"
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize("messages", [MESSAGES[:2], MESSAGES], ids=["single_turn", "multi_turn"])
+def test_ministral3_template(messages: list[dict[str, str]]):
+    system = "You are a helpful assistant."
+    hf_messages = [{"role": "system", "content": system}] + messages
+    tokenizer = AutoTokenizer.from_pretrained(MINISTRAL3)
+    content_str = tokenizer.apply_chat_template(hf_messages, tokenize=False)
+    content_ids = tokenizer.apply_chat_template(hf_messages, tokenize=True)
+    gen_str = tokenizer.apply_chat_template(hf_messages[:-1], tokenize=False, add_generation_prompt=True)
+    gen_ids = tokenizer.apply_chat_template(hf_messages[:-1], tokenize=True, add_generation_prompt=True)
+    if is_transformers_version_greater_than("5.0.0"):
+        content_ids, gen_ids = content_ids["input_ids"], gen_ids["input_ids"]
+
+    template = get_template_and_fix_tokenizer(tokenizer, DataArguments(template="ministral3"))
+    # training: one-turn
+    prompt_ids, answer_ids = template.encode_oneturn(tokenizer, messages, system=system)
+    assert tokenizer.decode(prompt_ids + answer_ids) == content_str
+    assert prompt_ids + answer_ids == content_ids
+    # training: multi-turn
+    multiturn_ids = [
+        token_id
+        for pair in template.encode_multiturn(tokenizer, messages, system=system)
+        for ids in pair
+        for token_id in ids
+    ]
+    assert tokenizer.decode(multiturn_ids) == content_str
+    assert multiturn_ids == content_ids
+    # inference prompt
+    assert tokenizer.decode(prompt_ids) == gen_str
+    assert prompt_ids == gen_ids
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_ministral3_template_no_system():
+    tokenizer = AutoTokenizer.from_pretrained(MINISTRAL3)
+    template = get_template_and_fix_tokenizer(tokenizer, DataArguments(template="ministral3"))
+    prompt_ids, answer_ids = template.encode_oneturn(tokenizer, MESSAGES)
+    prompt_str = (
+        f"<s>[INST]{MESSAGES[0]['content']}[/INST]{MESSAGES[1]['content']}</s>[INST]{MESSAGES[2]['content']}[/INST]"
+    )
+    answer_str = f"{MESSAGES[3]['content']}</s>"
+    _check_tokenization(tokenizer, (prompt_ids, answer_ids), (prompt_str, answer_str))
+
+
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
 def test_phi4_template():
     prompt_str = (
