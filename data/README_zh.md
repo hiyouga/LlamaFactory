@@ -96,6 +96,8 @@
 
 - [样例数据集](c4_demo.jsonl)
 
+如果数据只有 `text` 列，请在[训练配置](../examples/train_lora/qwen3_lora_pretrain.yaml)中设置 `stage: pt`。默认的监督微调阶段（`sft`）要求每条提示都有对应的回答，因此会跳过只有 `text` 的样本。
+
 在预训练时，只有 `text` 列中的内容会用于模型学习。
 
 ```json
