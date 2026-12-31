@@ -353,6 +353,17 @@ class DPOTrainer(BaseTrainer):
     # ------------------------------------------------------------------
 
     def compute_loss(self, batch: BatchInput) -> Tensor:
+        # Truncation can retain the rejected prompt while removing its entire response.
+        supervised = batch["labels"][:, 1:] != IGNORE_INDEX
+        segments = batch["token_type_ids"][:, 1:]
+        has_chosen = (supervised & (segments == 1)).any(dim=1)
+        has_rejected = (supervised & (segments == 2)).any(dim=1)
+        if not (has_chosen & has_rejected).all():
+            raise ValueError(
+                "Each preference pair needs supervised tokens in both chosen and rejected responses. "
+                "Check the response labels and increase cutoff_len if truncation removed a response."
+            )
+
         input_ids = batch["input_ids"].to(self.device, non_blocking=True)
         labels = batch["labels"].to(self.device, non_blocking=True)
         token_type_ids = batch["token_type_ids"].to(self.device, non_blocking=True)
