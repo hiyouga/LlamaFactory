@@ -18,12 +18,14 @@
 import json
 import os
 import re
+from contextlib import nullcontext
 from functools import partial
 from types import MethodType
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 import numpy as np
 import torch
+from peft import PeftModel
 from transformers import Seq2SeqTrainer
 from typing_extensions import override
 
@@ -198,18 +200,26 @@ class CustomSeq2SeqTrainer(Seq2SeqTrainer):
         return super()._get_train_sampler(*args, **kwargs)
 
     @override
-    def compute_loss(self, model, inputs, *args, **kwargs):
+    def compute_loss(self, model, inputs, return_outputs: bool = False, *args, **kwargs):
         if self.finetuning_args.use_asft_loss:
-            with torch.no_grad():
-                ref_outputs = self.ref_model(
+            ref_model = self.ref_model
+            ref_context = nullcontext()
+            if ref_model is None:
+                ref_model = model
+                unwrapped_model = self.accelerator.unwrap_model(model, keep_torch_compile=False)
+                if isinstance(unwrapped_model, PeftModel):
+                    ref_context = unwrapped_model.disable_adapter()
+
+            with torch.no_grad(), ref_context:
+                ref_logits = ref_model(
                     input_ids=inputs["input_ids"],
                     attention_mask=inputs.get("attention_mask", None),
-                )
-                ref_logits = ref_outputs.logits
+                ).logits
             outputs = model(**inputs)
-            return self.compute_loss_func(outputs, inputs["labels"], ref_logits)
+            loss = self.compute_loss_func(outputs, inputs["labels"], ref_logits)
+            return (loss, outputs) if return_outputs else loss
         else:
-            return super().compute_loss(model, inputs, *args, **kwargs)
+            return super().compute_loss(model, inputs, return_outputs, *args, **kwargs)
 
     @override
     def prediction_step(
