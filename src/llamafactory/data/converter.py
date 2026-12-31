@@ -238,6 +238,15 @@ class OpenAIDatasetConverter(DatasetConverter):
             self.dataset_attr.system_tag: Role.SYSTEM.value,
         }
 
+        def convert_message(message: dict[str, Any]) -> dict[str, str]:
+            role = tag_mapping[message[self.dataset_attr.role_tag]]
+            content = message[self.dataset_attr.content_tag]
+            if role in (Role.ASSISTANT.value, Role.FUNCTION.value) and (tool_calls := message.get("tool_calls")):
+                functions = [tool["function"] for tool in tool_calls]
+                return {"role": Role.FUNCTION.value, "content": json.dumps(functions, ensure_ascii=False)}
+
+            return {"role": role, "content": content}
+
         messages = example[self.dataset_attr.messages]
         if (
             self.dataset_attr.system_tag
@@ -252,18 +261,10 @@ class OpenAIDatasetConverter(DatasetConverter):
         aligned_messages = []
         tool_responses = []
         broken_data = False
-        for turn_idx, message in enumerate(messages):
-            role = message[self.dataset_attr.role_tag]
-            content = message[self.dataset_attr.content_tag]
-
-            if role in [self.dataset_attr.assistant_tag, self.dataset_attr.function_tag]:
-                if tool_calls := message.get("tool_calls"):
-                    tool_calls_list = [tool["function"] for tool in tool_calls]
-                    content = json.dumps(tool_calls_list, ensure_ascii=False)
-                    role = self.dataset_attr.function_tag
-
-            if role == self.dataset_attr.observation_tag:
-                tool_responses.append(content)
+        for message in messages:
+            aligned_message = convert_message(message)
+            if aligned_message["role"] == Role.OBSERVATION.value:
+                tool_responses.append(aligned_message["content"])
                 continue
             elif len(tool_responses) > 0:
                 _content = "\n</tool_response>\n<tool_response>\n".join(tool_responses)
@@ -275,12 +276,7 @@ class OpenAIDatasetConverter(DatasetConverter):
                 )
                 tool_responses = []
 
-            aligned_messages.append(
-                {
-                    "role": tag_mapping[role],
-                    "content": content,
-                }
-            )
+            aligned_messages.append(aligned_message)
 
         odd_tags = (Role.USER.value, Role.OBSERVATION.value)
         even_tags = (Role.ASSISTANT.value, Role.FUNCTION.value)
@@ -322,16 +318,7 @@ class OpenAIDatasetConverter(DatasetConverter):
                 broken_data = True
 
             prompt = aligned_messages
-            response = [
-                {
-                    "role": tag_mapping[chosen[self.dataset_attr.role_tag]],
-                    "content": chosen[self.dataset_attr.content_tag],
-                },
-                {
-                    "role": tag_mapping[rejected[self.dataset_attr.role_tag]],
-                    "content": rejected[self.dataset_attr.content_tag],
-                },
-            ]
+            response = [convert_message(chosen), convert_message(rejected)]
         else:  # normal example
             prompt = aligned_messages[:-1]
             response = aligned_messages[-1:]
