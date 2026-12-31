@@ -179,6 +179,8 @@ class TrainingArguments:
         self.lr_scheduler_config = get_plugin_config(self.lr_scheduler_config)
         if self.chunk_loss_size is not None and self.chunk_loss_size <= 0:
             raise ValueError("`chunk_loss_size` must be positive.")
+        if self.save_total_limit is not None and self.save_total_limit <= 0:
+            raise ValueError("`save_total_limit` must be positive when set. Use None to keep all checkpoints.")
         try:
             from ..plugins.model_plugins.deepspeed_utils import register_deepspeed_dist_config
 

@@ -56,6 +56,9 @@ def find_latest_checkpoint(output_dir: str) -> str | None:
 
 def rotate_checkpoints(output_dir: str, limit: int) -> None:
     """Keep only the latest `limit` complete checkpoints, delete older ones and incomplete leftovers."""
+    if limit <= 0:
+        raise ValueError("`save_total_limit` must be positive when set. Use None to keep all checkpoints.")
+
     pattern = os.path.join(output_dir, "checkpoint-*")
     all_dirs = [d for d in glob.glob(pattern) if _parse_checkpoint_step(d) >= 0]
     all_dirs.sort(key=_parse_checkpoint_step)
