@@ -203,7 +203,9 @@ def _create_galore_optimizer(
     finetuning_args: "FinetuningArguments",
 ) -> "torch.optim.Optimizer":
     if len(finetuning_args.galore_target) == 1 and finetuning_args.galore_target[0] == "all":
-        galore_targets = find_all_linear_modules(model, finetuning_args.freeze_vision_tower)
+        galore_targets = find_all_linear_modules(
+            model, finetuning_args.freeze_vision_tower, finetuning_args.freeze_audio_tower
+        )
     else:
         galore_targets = finetuning_args.galore_target
 
@@ -291,7 +293,9 @@ def _create_apollo_optimizer(
     finetuning_args: "FinetuningArguments",
 ) -> "torch.optim.Optimizer":
     if len(finetuning_args.apollo_target) == 1 and finetuning_args.apollo_target[0] == "all":
-        apollo_targets = find_all_linear_modules(model, finetuning_args.freeze_vision_tower)
+        apollo_targets = find_all_linear_modules(
+            model, finetuning_args.freeze_vision_tower, finetuning_args.freeze_audio_tower
+        )
     else:
         apollo_targets = finetuning_args.apollo_target
 

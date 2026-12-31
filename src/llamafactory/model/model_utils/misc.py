@@ -25,7 +25,9 @@ if TYPE_CHECKING:
 logger = logging.get_logger(__name__)
 
 
-def find_all_linear_modules(model: "PreTrainedModel", freeze_vision_tower: bool) -> list[str]:
+def find_all_linear_modules(
+    model: "PreTrainedModel", freeze_vision_tower: bool, freeze_audio_tower: bool | None = None
+) -> list[str]:
     r"""Find all available modules to apply LoRA, GaLore or APOLLO."""
     model_type = getattr(model.config, "model_type", None)
     forbidden_modules = {"lm_head"}
@@ -35,10 +37,9 @@ def find_all_linear_modules(model: "PreTrainedModel", freeze_vision_tower: bool)
         forbidden_modules.add("output")
 
     if model_type in COMPOSITE_MODELS:
-        forbidden_modules.update(COMPOSITE_MODELS[model_type].projector_keys)
-
-    if freeze_vision_tower and model_type in COMPOSITE_MODELS:
-        forbidden_modules.update(COMPOSITE_MODELS[model_type].vision_model_keys)
+        composite_model = COMPOSITE_MODELS[model_type]
+        forbidden_modules.update(composite_model.projector_keys)
+        forbidden_modules.update(composite_model.get_frozen_tower_keys(freeze_vision_tower, freeze_audio_tower))
 
     module_names = set()
     for name, module in model.named_modules():

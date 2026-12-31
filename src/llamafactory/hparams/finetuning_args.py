@@ -578,6 +578,13 @@ class FinetuningArguments(
         default=True,
         metadata={"help": "Whether or not to freeze the vision tower in MLLM training."},
     )
+    freeze_audio_tower: bool | None = field(
+        default=None,
+        metadata={
+            "help": "Whether to freeze registered audio encoders. If set, projector freezing is controlled by "
+            "freeze_multi_modal_projector. If omitted, preserve the legacy freeze_vision_tower behavior."
+        },
+    )
     freeze_multi_modal_projector: bool = field(
         default=True,
         metadata={"help": "Whether or not to freeze the multi modal projector in MLLM training."},
