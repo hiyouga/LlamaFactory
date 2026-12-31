@@ -118,8 +118,8 @@ QWEN35_TOOL_PROMPT = (
 )
 
 SEED_TOOL_PROMPT = (
-    "system\nYou are Doubao, a helpful AI assistant. You may call one or more functions to assist with the user query."
-    "Tool List:\nYou are authorized to use the following tools (described in JSON Schema format). Before performing "
+    "You are Doubao, a helpful AI assistant. You may call one or more functions to assist with the user query."
+    "\nTool List:\nYou are authorized to use the following tools (described in JSON Schema format). Before performing "
     "any task, you must decide how to call them based on the descriptions and parameters of these tools.{tool_text}\n"
     "工具调用请遵循如下格式:\n<seed:tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>value_1"
     "</parameter>\n<parameter=example_parameter_2>This is the value for the second parameter\nthat can span\nmultiple "
@@ -945,7 +945,10 @@ class SeedToolUtils(ToolUtils):
     @override
     @staticmethod
     def tool_formatter(tools: list[dict[str, Any]]) -> str:
-        return SEED_TOOL_PROMPT.format(tool_text="\n" + json.dumps(tools, ensure_ascii=False))
+        wrapped_tools = [
+            tool if tool.get("type") == "function" else {"type": "function", "function": tool} for tool in tools
+        ]
+        return SEED_TOOL_PROMPT.format(tool_text="\n" + json.dumps(wrapped_tools, ensure_ascii=False))
 
     @override
     @staticmethod
