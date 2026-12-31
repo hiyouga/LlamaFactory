@@ -282,6 +282,15 @@ def test_qwen_tool_extractor():
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize("tool_format", ["qwen3_5", "qwen3_8"])
+def test_qwen_tool_parameter_whitespace(tool_format):
+    arguments = {"code": "    return total\n", "count": 2}
+    formatter = FunctionFormatter(slots=["{{content}}"], tool_format=tool_format)
+    rendered = formatter.apply(content=json.dumps({"name": "edit", "arguments": arguments}))[0]
+    assert ToolFormatter(tool_format=tool_format).extract(rendered) == [("edit", json.dumps(arguments))]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
 def test_qwen38_tool_formatter():
     formatter = ToolFormatter(tool_format="qwen3_8")
     wrapped_tool = {"type": "function", "function": TOOLS[0]}
