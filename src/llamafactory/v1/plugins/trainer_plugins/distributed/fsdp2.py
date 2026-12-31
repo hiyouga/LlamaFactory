@@ -36,6 +36,7 @@ from torch.distributed.fsdp import (
 
 from ....accelerator.helper import get_current_accelerator
 from ....accelerator.interface import DistributedInterface
+from ....models import get_model_adapter
 from ....utils.logging import get_logger
 from ....utils.types import HFModel, Processor
 
@@ -128,6 +129,10 @@ def get_transformer_layer_cls(model: HFModel) -> set[type[nn.Module]]:
 def _save_pretrained(model: HFModel, output_dir: str, state_dict: dict) -> None:
     """Serialize remote model code using its original class instead of FSDP2's generated wrapper."""
     model_cls = type(model)
+    if getattr(model, "_vocab_embeddings", None) and not is_lora_model(model):
+        from .fsdpturbo.vocab import export_host_vocab
+
+        export_host_vocab(model, state_dict)
     if isinstance(model, FSDPModule) and getattr(model_cls, "_auto_class", None) is not None:
         # fully_shard creates a class with bases (FSDPModule, original_model_class).
         # HF otherwise copies PyTorch's FSDP source and writes an unloadable auto_map.
@@ -160,10 +165,11 @@ def save_checkpoint(model: HFModel, optimizer: torch.optim.Optimizer, ckpt_dir: 
     # Always save DCP format for resume capability
     options = StateDictOptions(full_state_dict=False, cpu_offload=True)
 
-    model_state = get_model_state_dict(model, options=options)
+    state = optimizer.dcp_state_dict(model) if hasattr(optimizer, "dcp_state_dict") else None
+    model_state = state["model"] if state is not None else get_model_state_dict(model, options=options)
     dcp.save(state_dict=model_state, checkpoint_id=os.path.join(ckpt_dir, "model"))
 
-    optim_state = get_optimizer_state_dict(model, optimizer, options=options)
+    optim_state = state["optim"] if state is not None else get_optimizer_state_dict(model, optimizer, options=options)
     dcp.save(state_dict=optim_state, checkpoint_id=os.path.join(ckpt_dir, "optimizer"))
 
     # Additionally save HF format if requested
@@ -282,12 +288,19 @@ class FSDP2Engine:
 
             logger.info("Applying FSDP wrap for LoRA layer separately.")
 
-        for name, module in model.named_modules():
+        modules = list(model.modules())
+        adapter = get_model_adapter(getattr(getattr(model, "config", None), "model_type", None))
+        get_wrap_modules = getattr(adapter, "get_fsdp2_wrap_modules", None)
+        extra_wrap, skip_wrap = get_wrap_modules(modules) if get_wrap_modules is not None else (set(), set())
+        if extra_wrap:
+            # Wrap nested units before their parent layers.
+            modules.reverse()
+        for module in modules:
             should_wrap = False
 
-            if type(module) in transformer_layer_cls_to_wrap:
+            if type(module) in transformer_layer_cls_to_wrap or module in extra_wrap:
                 should_wrap = True
-            elif isinstance(module, nn.Embedding):
+            elif isinstance(module, nn.Embedding) and module not in skip_wrap:
                 if not getattr(model.config, "tie_word_embeddings", True):
                     should_wrap = True
 
@@ -332,13 +345,16 @@ class FSDP2Engine:
 
         return model
 
+    def _materialize_parameters(self, model: HFModel, device: torch.device) -> None:
+        model.to_empty(device=device)
+
     @torch.no_grad()
     def materialize_and_load(self, model: HFModel, hf_model_path: str, dcp_path: str = None):
         if self.rank == 0:
             logger.info("Materializing sharded model params...")
 
         device = get_current_accelerator()
-        model.to_empty(device=device)
+        self._materialize_parameters(model, device)
 
         if dcp_path and os.path.exists(dcp_path):
             if self.rank == 0:
@@ -547,7 +563,9 @@ class FSDP2Engine:
         if not checkpoint_files:
             raise ValueError(f"No checkpoint files found in {hf_model_path}")
 
-        param_map = dict(model.named_parameters())
+        # Meta materialization also empties persistent buffers. Use live checkpoint tensors for both.
+        tensor_map = model.state_dict(keep_vars=True)
+        external_keys = getattr(self, "_external_checkpoint_keys", ())
         conversion_ctx = self._try_build_hf_weight_conversion_context(model)
         total_files = len(checkpoint_files)
 
@@ -560,6 +578,8 @@ class FSDP2Engine:
 
                 with safe_open(ckpt_file, framework="pt", device="cpu") as f:
                     for key in sorted(f.keys(), key=sort_key):
+                        if key in external_keys:
+                            continue
                         renamed_key = key
                         source_pattern = None
                         if conversion_ctx is not None:
@@ -574,18 +594,13 @@ class FSDP2Engine:
 
                         if source_pattern is not None:
                             template = conversion_ctx["converter_templates"][source_pattern]
-                            converter = conversion_ctx["pending_converters"].setdefault(
-                                renamed_key, copy.deepcopy(template)
+                            _, tensors = conversion_ctx["pending_converters"].setdefault(
+                                renamed_key, (copy.deepcopy(template), [])
                             )
-                            converter.add_tensor(
-                                renamed_key,
-                                key,
-                                source_pattern,
-                                _make_safetensor_loader(ckpt_file, key),
-                            )
-                        elif renamed_key in param_map:
+                            tensors.append((key, source_pattern, _make_safetensor_loader(ckpt_file, key)))
+                        elif renamed_key in tensor_map:
                             tensor = f.get_tensor(key)
-                            self._copy_weights(param_map[renamed_key], tensor)
+                            self._copy_weights(tensor_map[renamed_key], tensor)
             else:
                 state_dict = torch.load(ckpt_file, map_location="cpu")
                 for key, tensor in sorted(state_dict.items(), key=lambda item: sort_key(item[0])):
@@ -596,18 +611,18 @@ class FSDP2Engine:
                             key,
                             conversion_ctx["renamings"],
                             conversion_ctx["converters"],
-                            prefix=conversion_ctx["prefix"],
+                            conversion_ctx["prefix"],
                             meta_state_dict=conversion_ctx["meta_state_dict"],
                         )
 
                     if source_pattern is not None:
                         template = conversion_ctx["converter_templates"][source_pattern]
-                        converter = conversion_ctx["pending_converters"].setdefault(
-                            renamed_key, copy.deepcopy(template)
+                        _, tensors = conversion_ctx["pending_converters"].setdefault(
+                            renamed_key, (copy.deepcopy(template), [])
                         )
-                        converter.add_tensor(renamed_key, key, source_pattern, tensor)
-                    elif renamed_key in param_map:
-                        self._copy_weights(param_map[renamed_key], tensor)
+                        tensors.append((key, source_pattern, tensor))
+                    elif renamed_key in tensor_map:
+                        self._copy_weights(tensor_map[renamed_key], tensor)
                 del state_dict
                 gc.collect()
 
@@ -615,13 +630,18 @@ class FSDP2Engine:
             pending_count = len(conversion_ctx["pending_converters"])
             log_fn = getattr(logger, "info_rank0", logger.info)
             log_fn(f"Applying {pending_count} deferred HF weight conversions.")
-            for layer_name, converter in sorted(conversion_ctx["pending_converters"].items()):
+            for layer_name, (converter, tensors) in sorted(conversion_ctx["pending_converters"].items()):
+                # Experts / n-gram shards can span files. Sort all source keys together before
+                # stacking, instead of letting checkpoint file order permute the expert axis.
+                for key, source_pattern, tensor in sorted(tensors, key=lambda item: sort_key(item[0])):
+                    converter.add_tensor(layer_name, key, source_pattern, tensor)
+                tensors.clear()
                 realized_tensors = converter.convert(layer_name, model=model, config=model.config)
                 for target_name, tensor in realized_tensors.items():
                     if isinstance(tensor, list):
                         tensor = tensor[0]
-                    if target_name in param_map:
-                        self._copy_weights(param_map[target_name], tensor)
+                    if target_name in tensor_map:
+                        self._copy_weights(tensor_map[target_name], tensor)
                 del realized_tensors
                 gc.collect()
 

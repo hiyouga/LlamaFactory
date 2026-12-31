@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""FSDPTurbo expert-parallel adapter; all context parallelism stays in LF."""
+"""FSDPTurbo model and distributed training adapters."""
 
 from .engine import FSDPTurboFSDP2Engine
 from .gradients import clip_grad_norm_, synchronize_gradients

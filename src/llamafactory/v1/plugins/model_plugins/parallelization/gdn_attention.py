@@ -72,7 +72,7 @@ def get_parameter_local_cp(param, dim, cp_group, split_sections=None):
     slices = [slice(None)] * param.dim()
     dim_size = param.size(dim=dim)
     slices[dim] = slice(cp_rank * dim_size // cp_size, (cp_rank + 1) * dim_size // cp_size)
-    return param[slices]
+    return param[tuple(slices)]
 
 
 def gdn_forward_with_cp(self, hidden_states, attention_mask=None, **kwargs):

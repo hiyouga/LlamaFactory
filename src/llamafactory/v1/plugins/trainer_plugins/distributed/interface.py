@@ -50,6 +50,9 @@ class FSDPTurboParams:
     dcp_path: str | None = None
     ep_size: int = 1
     ep_dispatcher: str = "eager"
+    host_vp_size: int | None = None
+    freeze_host_vocab: bool = False
+    pure_bf16: bool = False
     fsdp_ignored_modules: list[str] = field(default_factory=list)
     hook_modules: list[str] = field(default_factory=list)
     fsdp_implementation: str = "native"
@@ -57,6 +60,10 @@ class FSDPTurboParams:
     def __post_init__(self) -> None:
         if self.ep_size < 1:
             raise ValueError(f"ep_size must be positive, got {self.ep_size}.")
+        if self.host_vp_size is not None and self.host_vp_size < 1:
+            raise ValueError("host_vp_size must be positive.")
+        if self.freeze_host_vocab and self.host_vp_size is None:
+            raise ValueError("freeze_host_vocab requires host_vp_size.")
 
 
 @dataclass
@@ -136,6 +143,11 @@ class FSDPTurboDistributed(BaseDistributed):
 
     @staticmethod
     def load_checkpoint(model, optimizer, ckpt_dir, **kwargs) -> None:
+        if getattr(model, "_vocab_embeddings", None):
+            from .fsdpturbo.vocab import load_host_vocab_checkpoint
+
+            return load_host_vocab_checkpoint(model, optimizer, ckpt_dir)
+
         from .fsdp2 import load_checkpoint
 
         load_checkpoint(model, optimizer, ckpt_dir, **kwargs)
