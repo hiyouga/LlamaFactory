@@ -235,8 +235,10 @@ def _create_galore_optimizer(
                     nodecay_params.append(param)
 
     _, optim_kwargs = Trainer.get_optimizer_cls_and_kwargs(training_args)
+    if optim_kwargs.pop("fused", False):  # `adamw_torch_fused` is the default optim on torch>=2.8
+        logger.warning_rank0("GaLore does not support fused AdamW, using the non-fused implementation.")
 
-    if training_args.optim == "adamw_torch":
+    if training_args.optim in ["adamw_torch", "adamw_torch_fused"]:
         optim_class = GaLoreAdamW
     elif training_args.optim in ["adamw_bnb_8bit", "adamw_8bit", "paged_adamw_8bit"]:
         optim_class = GaLoreAdamW8bit
@@ -326,8 +328,10 @@ def _create_apollo_optimizer(
                     nodecay_params.append(param)
 
     _, optim_kwargs = Trainer.get_optimizer_cls_and_kwargs(training_args)
+    if optim_kwargs.pop("fused", False):  # `adamw_torch_fused` is the default optim on torch>=2.8
+        logger.warning_rank0("APOLLO does not support fused AdamW, using the non-fused implementation.")
 
-    if training_args.optim == "adamw_torch":
+    if training_args.optim in ["adamw_torch", "adamw_torch_fused"]:
         optim_class = APOLLOAdamW
     else:
         raise NotImplementedError(f"Unknown optim: {training_args.optim}.")
