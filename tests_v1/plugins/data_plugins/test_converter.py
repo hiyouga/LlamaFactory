@@ -30,13 +30,15 @@ def test_alpaca_converter(num_samples: int):
     indexes = random.choices(range(len(data_engine)), k=num_samples)
     for index in indexes:
         print(data_engine[index])
+        prompt = original_data[index]["instruction"]
+        if original_data[index]["input"]:
+            prompt += "\n" + original_data[index]["input"]
+
         expected_data = {
             "messages": [
                 {
                     "role": "user",
-                    "content": [
-                        {"type": "text", "value": original_data[index]["instruction"] + original_data[index]["input"]}
-                    ],
+                    "content": [{"type": "text", "value": prompt}],
                     "loss_weight": 0.0,
                 },
                 {
@@ -47,6 +49,19 @@ def test_alpaca_converter(num_samples: int):
             ]
         }
         assert data_engine[index] == {"_dataset_name": "tiny_dataset", **expected_data}
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"instruction": "Give the past tense of the verb", "input": "Sing"}, "Give the past tense of the verb\nSing"),
+        ({"instruction": "Say hello", "input": None}, "Say hello"),
+        ({"instruction": "Say hello"}, "Say hello"),
+    ],
+)
+def test_alpaca_prompt(fields, expected):
+    user = DataConverterPlugin("alpaca")({**fields, "output": "ok"})["messages"][0]
+    assert user["content"] == [{"type": "text", "value": expected}]
 
 
 def test_sharegpt_converter():
