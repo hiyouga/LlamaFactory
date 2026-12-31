@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import io
 import os
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -529,3 +530,33 @@ def test_lfm2_vl_plugin():
     assert lfm2_vl_plugin.video_token is None
     assert lfm2_vl_plugin.audio_token is None
     assert lfm2_vl_plugin.__class__.__name__ == "LFMVLPlugin"
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_preprocess_flattens_transparency():
+    r"""Transparent images should be composited onto a white background instead of turning black."""
+    from PIL import ImageDraw
+
+    def png_bytes(image: Image.Image, **kwargs: Any) -> bytes:
+        buf = io.BytesIO()
+        image.save(buf, "PNG", **kwargs)
+        return buf.getvalue()
+
+    outline = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    ImageDraw.Draw(outline).rectangle([16, 16, 48, 48], outline=(0, 0, 0, 255), width=4)
+
+    palette = Image.new("P", outline.size, 0)
+    palette.putpalette([255, 255, 255, 0, 0, 0] + [0] * 762)
+    palette.paste(1, mask=outline.getchannel("A"))
+
+    plugin = get_mm_plugin(name="base")
+    images = plugin._regularize_images(
+        [png_bytes(outline), png_bytes(outline.convert("LA")), png_bytes(palette, transparency=0)],
+        image_max_pixels=512 * 512,
+        image_min_pixels=16 * 16,
+    )["images"]
+
+    for image in images:
+        assert image.mode == "RGB"
+        assert image.getpixel((4, 4)) == (255, 255, 255)
+        assert image.getpixel((32, 18)) == (0, 0, 0)
