@@ -23,6 +23,7 @@ from torch import nn
 from ....accelerator.interface import Dim, DistributedInterface
 from ....utils import logging
 from .batch import MULTIMODAL_ENCODER_INPUT_KEYS, split_sequence_tensor
+from .ulysses import set_sequence_parallel_metadata
 
 
 if TYPE_CHECKING:
@@ -103,6 +104,17 @@ def install_sequence_parallel_hook(model: HFModel) -> None:
         position_ids = kwargs["position_ids"]
         if position_ids.shape[-1] != sequence_length:
             raise ValueError("position_ids must match the global sequence length before CP splitting.")
+
+        cp_mesh = device_mesh["cp"]
+        cp_group = cp_mesh.get_group() if hasattr(cp_mesh, "get_group") else None
+        set_sequence_parallel_metadata(
+            group=cp_group,
+            batch_size=sequence_tensor.shape[0],
+            global_seq_len=sequence_length,
+            device=sequence_tensor.device,
+            position_ids=position_ids,
+            attention_mask=attention_mask,
+        )
 
         _split_deepstack_inputs(kwargs, device_mesh)
 
