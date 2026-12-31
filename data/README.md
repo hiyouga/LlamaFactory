@@ -216,6 +216,45 @@ Regarding the above dataset, the *dataset description* in `dataset_info.json` sh
 }
 ```
 
+#### Multimodal Tool Calling
+
+Use alternating `function_call` and `observation` messages for sequential tool calls. Put `<image>` in the `observation` text when a tool returns an image. List the image paths in `images` in the order the `<image>` placeholders appear across the conversation. For local data, relative image paths are resolved against `media_dir`, which defaults to `dataset_dir`.
+
+Save the example below as `multimodal_tool_call.json` in `dataset_dir` and use a template that supports both images and tool calls, such as `qwen2_vl`. The example uses an existing image when `dataset_dir` is the repository's `data` directory.
+
+```json
+[
+  {
+    "conversations": [
+      {"from": "human", "value": "Find the soccer photo and describe what is happening."},
+      {"from": "function_call", "value": "{\"name\":\"find_photo\",\"arguments\":{\"topic\":\"soccer\"}}"},
+      {"from": "observation", "value": "{\"photo_id\":\"1\"}"},
+      {"from": "function_call", "value": "{\"name\":\"get_photo\",\"arguments\":{\"photo_id\":\"1\"}}"},
+      {"from": "observation", "value": "Photo 1: <image>"},
+      {"from": "gpt", "value": "The players are celebrating on the soccer field."}
+    ],
+    "tools": "[{\"name\":\"find_photo\",\"description\":\"Find a photo by topic\",\"parameters\":{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\"}},\"required\":[\"topic\"]}},{\"name\":\"get_photo\",\"description\":\"Return a photo by ID\",\"parameters\":{\"type\":\"object\",\"properties\":{\"photo_id\":{\"type\":\"string\"}},\"required\":[\"photo_id\"]}}]",
+    "images": ["mllm_demo_data/1.jpg"]
+  }
+]
+```
+
+Add this entry to `dataset_info.json` and select `multimodal_tool_call` as the dataset.
+
+```json
+"multimodal_tool_call": {
+  "file_name": "multimodal_tool_call.json",
+  "formatting": "sharegpt",
+  "columns": {
+    "messages": "conversations",
+    "tools": "tools",
+    "images": "images"
+  }
+}
+```
+
+With the default SFT settings (`train_on_prompt: false`, `mask_history: false`), both function calls and the final assistant reply supply training targets. The user message and both tool observations provide context.
+
 ### Pre-training Dataset
 
 Not yet supported, please use the [alpaca](#alpaca-format) format.
