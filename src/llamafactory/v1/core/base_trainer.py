@@ -21,6 +21,8 @@ Init Phase:
 3. Shard model.
 4. Init optimizer (fsdp).
 5. Init lr scheduler.
+6. Init auxiliary models.
+7. Resume training state from a checkpoint, if requested.
 
 Train Phase:
 1. Train Loop
@@ -120,6 +122,7 @@ class BaseTrainer:
             self._init_optimizer()
             self._init_lr_scheduler()
 
+        self._init_auxiliary_models()
         self._resume_epoch = 0
         self._checkpoint = TrainingCheckpointCoordinator(self)
         if self.args.resume_from_checkpoint:
@@ -196,6 +199,9 @@ class BaseTrainer:
                 self.args.dist_config,
                 bf16=self.args.bf16,
             )
+
+    def _init_auxiliary_models(self) -> None:
+        """Initialize trainer-specific models after materialization and before restoring the training checkpoint."""
 
     def _init_optimizer(self) -> None:
         """Init optimizer."""
