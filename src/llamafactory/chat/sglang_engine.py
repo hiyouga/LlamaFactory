@@ -247,12 +247,16 @@ class SGLangEngine(BaseEngine):
         for request_output in generator:
             final_output = request_output
 
+        finish_reason = final_output["meta_info"]["finish_reason"]
+        if isinstance(finish_reason, dict):
+            finish_reason = finish_reason.get("type")
+
         results = [
             Response(
                 response_text=final_output["text"],
                 response_length=final_output["meta_info"]["completion_tokens"],
                 prompt_length=final_output["meta_info"]["prompt_tokens"],
-                finish_reason="stop" if final_output["meta_info"]["finish_reason"] == "stop" else "length",
+                finish_reason="stop" if finish_reason == "stop" else "length",
             )
         ]
         return results
