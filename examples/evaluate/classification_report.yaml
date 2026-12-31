@@ -1,0 +1,31 @@
+### model
+model_name_or_path: Qwen/Qwen3-0.6B
+adapter_name_or_path: saves/qwen3-0.6b/lora/sft
+template: qwen3_nothink
+infer_backend: huggingface
+finetuning_type: lora
+trust_remote_code: true
+
+### generation
+do_sample: false
+max_new_tokens: 8
+skip_special_tokens: true
+
+### offline evaluation
+evaluation:
+  dataset: path/to/test_inputs.json
+  answer_key_file: path/to/test_answers.json
+  output_dir: evaluation_reports/customer_service
+  task_type: classification
+  labels: [物流, 退款, 商品质量, 账号, 其他]
+  input_field: input
+  instruction_field: instruction
+  system_field: system
+  expected_field: expected
+  normalize_predictions: true
+  strip_punctuation: true
+  ignore_case: true
+  extract_label_from_response: true
+  continue_on_error: false
+  report_title: Customer Service Classification
+
