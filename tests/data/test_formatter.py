@@ -282,6 +282,13 @@ def test_qwen_tool_extractor():
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize("payload", [None, ["name", "arguments"], {"name": None, "arguments": {}}])
+def test_qwen_tool_extractor_preserves_malformed_call(payload):
+    content = f"<tool_call>{json.dumps(payload)}</tool_call>"
+    assert ToolFormatter(tool_format="qwen").extract(content) == content
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
 def test_qwen38_tool_formatter():
     formatter = ToolFormatter(tool_format="qwen3_8")
     wrapped_tool = {"type": "function", "function": TOOLS[0]}

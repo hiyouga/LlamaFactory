@@ -716,7 +716,7 @@ class QwenToolUtils(ToolUtils):
             except json.JSONDecodeError:
                 return content
 
-            if "name" not in tool or "arguments" not in tool:
+            if not isinstance(tool, dict) or not isinstance(tool.get("name"), str) or "arguments" not in tool:
                 return content
 
             results.append(FunctionCall(tool["name"], json.dumps(tool["arguments"], ensure_ascii=False)))
