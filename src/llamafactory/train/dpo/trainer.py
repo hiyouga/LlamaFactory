@@ -176,8 +176,9 @@ class CustomDPOTrainer(DPOTrainer):
         rejected_logratios = rejected_logps - reference_rejected_logps
         chosen_rewards = self.beta * chosen_logratios
         rejected_rewards = self.beta * rejected_logratios
-        rewards = torch.cat((chosen_rewards, rejected_rewards), 0).mean().detach()
-        self.running.update(rewards)  # update baseline
+        if self.model.training:
+            rewards = torch.cat((chosen_rewards, rejected_rewards), 0).mean().detach()
+            self.running.update(rewards)
         delta = self.running.mean
         bco_loss = -F.logsigmoid((self.beta * chosen_logratios) - delta) - F.logsigmoid(
             -(self.beta * rejected_logratios - delta)
