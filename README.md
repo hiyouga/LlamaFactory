@@ -522,6 +522,8 @@ hf auth login
 | QLoRA / QOFT                        |   4  |   6GB |  12GB |  24GB |   48GB | `x/2`GB |
 | QLoRA / QOFT                        |   2  |   4GB |   8GB |  16GB |   24GB | `x/4`GB |
 
+> For exact per-model VRAM estimates and live hourly cloud GPU pricing across LoRA, QLoRA, and full fine-tuning, see [FastGPU's Fine-Tuning Cost Calculator](https://fastgpu.co/fine-tuning-cost-calculator) (login-free, CC BY 4.0 live cloud rates).
+
 ## Getting Started
 
 ### Installation
