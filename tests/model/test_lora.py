@@ -13,10 +13,14 @@
 # limitations under the License.
 
 import os
+from copy import deepcopy
 
 import pytest
 import torch
+from transformers import GPT2Config, GPT2LMHeadModel
 
+from llamafactory.hparams import FinetuningArguments, ModelArguments
+from llamafactory.model.adapter import init_adapter
 from llamafactory.train.test_utils import (
     check_lora_model,
     compare_model,
@@ -24,6 +28,46 @@ from llamafactory.train.test_utils import (
     load_reference_model,
     load_train_model,
 )
+
+
+def test_kt_v41_grouped_lora_save_resume(tmp_path):
+    class DeepseekV41GroupedLinear(torch.nn.Linear):
+        def __init__(self, inputs, outputs, n_groups):
+            super().__init__(inputs, outputs, bias=False)
+            self.n_groups = n_groups
+
+        def forward(self, inputs):
+            weights = self.weight.reshape(self.n_groups, -1, self.in_features)
+            return torch.einsum("...gi,goi->...go", inputs, weights)
+
+    config = GPT2Config(n_layer=1, n_head=1, n_embd=16, vocab_size=32)
+    config.model_type = "deepseek_v41_text"
+    base = GPT2LMHeadModel(config)
+    base.o_a_proj = DeepseekV41GroupedLinear(4, 6, 2)
+    model_args = ModelArguments(model_name_or_path="tiny", use_kt=True)
+    tuning = FinetuningArguments(lora_target="all", lora_rank=2)
+    trained = init_adapter(config, deepcopy(base), model_args, tuning, is_trainable=True)
+    projection = trained.o_a_proj
+    x = torch.randn(2, 3, 2, 4)
+    optimizer = torch.optim.SGD(trained.parameters(), lr=0.1)
+    for _ in range(2):
+        optimizer.zero_grad()
+        projection(x).square().mean().backward()
+        optimizer.step()
+    a, b = (matrix["default"].weight for matrix in (projection.lora_A, projection.lora_B))
+    assert torch.count_nonzero(a.grad) and torch.count_nonzero(b.grad)
+    effective = base.o_a_proj.weight + (b @ a) * projection.scaling["default"]
+    expected = torch.einsum("...gi,goi->...go", x, effective.reshape(2, 3, 4))
+    torch.testing.assert_close(projection(x), expected)
+
+    trained.save_pretrained(tmp_path, save_embedding_layers=False)
+    model_args.adapter_name_or_path = [str(tmp_path)]
+    resumed = init_adapter(config, deepcopy(base), model_args, tuning, is_trainable=True)
+    torch.testing.assert_close(resumed.o_a_proj(x), projection(x), atol=0, rtol=0)
+    resumed.o_a_proj(x).square().mean().backward()
+    assert torch.count_nonzero(resumed.o_a_proj.lora_A["default"].weight.grad)
+    merged = resumed.merge_and_unload()
+    torch.testing.assert_close(merged.o_a_proj(x), expected)
 
 
 TINY_LLAMA3 = os.getenv("TINY_LLAMA3", "llamafactory/tiny-random-Llama-3")
