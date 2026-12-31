@@ -33,6 +33,38 @@ logger = logging.get_logger(__name__)
 
 
 def configure_rope(config: "PretrainedConfig", model_args: "ModelArguments") -> None:
+    _configure_rope_scaling(config, model_args)
+    if model_args.rope_theta is not None:
+        _configure_rope_theta(config.get_text_config(), model_args.rope_theta)
+
+
+def _configure_rope_theta(config: "PretrainedConfig", rope_theta: float) -> None:
+    rope_parameters = getattr(config, "rope_parameters", None)
+    has_legacy_theta = hasattr(config, "rope_theta")
+    if not rope_parameters and not has_legacy_theta:
+        raise ValueError(f"The {config.model_type} text config does not support `rope_theta`.")
+
+    if rope_parameters:
+        # Transformers v5 may store distinct RoPE parameters for each layer type.
+        layer_types = getattr(config, "_rope_type_labels", getattr(config, "layer_types", None)) or ()
+        rope_layer_types = rope_parameters.keys() & set(layer_types)
+        if rope_layer_types:
+            config.rope_parameters = {
+                key: {**params, "rope_theta": rope_theta} if key in rope_layer_types and params is not None else params
+                for key, params in rope_parameters.items()
+            }
+        else:
+            config.rope_parameters = {**rope_parameters, "rope_theta": rope_theta}
+
+    if has_legacy_theta:
+        config.rope_theta = rope_theta
+        if hasattr(config, "rope_local_base_freq"):  # Gemma 3 on Transformers v4
+            config.rope_local_base_freq = rope_theta
+
+    logger.info_rank0(f"Set the text RoPE base frequency to {rope_theta}.")
+
+
+def _configure_rope_scaling(config: "PretrainedConfig", model_args: "ModelArguments") -> None:
     if model_args.rope_scaling is None:
         return
 
@@ -68,8 +100,9 @@ def configure_rope(config: "PretrainedConfig", model_args: "ModelArguments") -> 
         "rope_type": getattr(model_args.rope_scaling, "value", model_args.rope_scaling),  # handle enum
         "factor": rope_factor,
     }
-    setattr(config, "max_position_embeddings", old_max_length * rope_factor)
-    logger.info_rank0(f"Enlarge max model length from {old_max_length} to {old_max_length * rope_factor}.")
+    new_max_length = int(old_max_length * rope_factor)
+    setattr(config, "max_position_embeddings", new_max_length)
+    logger.info_rank0(f"Enlarge max model length from {old_max_length} to {new_max_length}.")
 
     if model_args.rope_scaling in [RopeScaling.DYNAMIC, RopeScaling.YARN]:
         rope_kwargs["original_max_position_embeddings"] = old_max_length
