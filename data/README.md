@@ -1,8 +1,20 @@
-The [dataset_info.json](dataset_info.json) contains all available datasets. If you are using a custom dataset, please **make sure** to add a *dataset description* in `dataset_info.json` and specify `dataset: dataset_name` before training to use it.
+If your training configuration uses `dataset`, register your custom dataset in [dataset_info.json](dataset_info.json) and set `dataset` to the registered name.
 
 The `dataset_info.json` file should be put in the `dataset_dir` directory. You can change `dataset_dir` to use another directory. The default value is `./data`.
 
-Currently we support datasets in **alpaca** and **sharegpt** format. Allowed file types include json, jsonl, csv, parquet, arrow.
+> [!TIP]
+> [reason_tool_use_demo_50.jsonl](reason_tool_use_demo_50.jsonl) uses the **v1 Messages** format. Each message's `content` is a list of typed blocks such as `text`, `reasoning`, and `tool_call`. ShareGPT column mappings cannot convert these lists to the strings expected by the template.
+>
+> The experimental v1 loader reads this file directly without a `dataset_info.json` entry. Copy the [v1 LoRA SFT example](../examples/v1/train_lora/train_lora_sft.yaml) to `tool_use.yaml` in the repository root and change these two settings.
+>
+> ```yaml
+> train_dataset: data/reason_tool_use_demo_50.jsonl
+> cutoff_len: 4096
+> ```
+>
+> The higher `cutoff_len` keeps the longer examples intact with the Qwen3-4B tokenizer. To train, run `USE_V1=1 llamafactory-cli sft tool_use.yaml` from the repository root.
+
+The following sections cover the **alpaca** and **sharegpt** formats. Allowed file types include json, jsonl, csv, parquet, arrow.
 
 ```json
 "dataset_name": {
