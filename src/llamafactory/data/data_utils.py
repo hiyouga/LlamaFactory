@@ -90,7 +90,8 @@ def split_dataset(
 ) -> tuple[dict, dict]:
     r"""Split the dataset and returns two dicts containing train set and validation set.
 
-    Support both map dataset and iterable dataset.
+    For streaming datasets, take validation examples from the source order before
+    shuffling the remaining training examples.
 
     Returns:
         train_dict: Dictionary containing training data with key "train"
@@ -104,17 +105,17 @@ def split_dataset(
 
     if dataset is not None:
         if data_args.streaming:
-            dataset = dataset.shuffle(buffer_size=data_args.buffer_size, seed=seed)
+            if data_args.val_size > 1e-6:
+                val_count = int(data_args.val_size)
+                eval_dict["validation"] = dataset.take(val_count)
+                dataset = dataset.skip(val_count)
 
-        if data_args.val_size > 1e-6:
-            if data_args.streaming:
-                eval_dict["validation"] = dataset.take(int(data_args.val_size))
-                train_dict["train"] = dataset.skip(int(data_args.val_size))
-            else:
-                val_size = int(data_args.val_size) if data_args.val_size > 1 else data_args.val_size
-                split_result = dataset.train_test_split(test_size=val_size, seed=seed)
-                train_dict["train"] = split_result["train"]
-                eval_dict["validation"] = split_result["test"]
+            train_dict["train"] = dataset.shuffle(buffer_size=data_args.buffer_size, seed=seed)
+        elif data_args.val_size > 1e-6:
+            val_size = int(data_args.val_size) if data_args.val_size > 1 else data_args.val_size
+            split_result = dataset.train_test_split(test_size=val_size, seed=seed)
+            train_dict["train"] = split_result["train"]
+            eval_dict["validation"] = split_result["test"]
         else:
             train_dict["train"] = dataset
 
