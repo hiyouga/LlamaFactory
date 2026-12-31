@@ -116,6 +116,7 @@ class VllmEngine(BaseEngine):
         images: Optional[list["ImageInput"]] = None,
         videos: Optional[list["VideoInput"]] = None,
         audios: Optional[list["AudioInput"]] = None,
+        final_only: bool = False,
         **input_kwargs,
     ) -> AsyncIterator["RequestOutput"]:
         request_id = f"chatcmpl-{uuid.uuid4().hex}"
@@ -183,6 +184,15 @@ class VllmEngine(BaseEngine):
         if seed is not None:
             sampling_kwargs["seed"] = seed
 
+        import vllm
+
+        # when n > 1, intermediate outputs may only contain some of the sequences
+        # vllm < 0.6.2 has no output_kind and always returns all the sequences
+        if final_only and version.parse(vllm.__version__) >= version.parse("0.6.2"):
+            from vllm.sampling_params import RequestOutputKind
+
+            sampling_kwargs["output_kind"] = RequestOutputKind.FINAL_ONLY
+
         sampling_params = SamplingParams(**sampling_kwargs)
 
         multi_modal_data = {}
@@ -229,7 +239,9 @@ class VllmEngine(BaseEngine):
         **input_kwargs,
     ) -> list["Response"]:
         final_output = None
-        generator = await self._generate(messages, system, tools, images, videos, audios, **input_kwargs)
+        generator = await self._generate(
+            messages, system, tools, images, videos, audios, final_only=True, **input_kwargs
+        )
         async for request_output in generator:
             final_output = request_output
 
