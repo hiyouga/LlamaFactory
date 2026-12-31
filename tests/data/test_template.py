@@ -592,3 +592,46 @@ def test_parse_qwen3_template():
     assert template.format_system.slots == ["<|im_start|>system\n{{content}}<|im_end|>\n"]
     assert template.format_prefix.slots == []
     assert template.default_system == ""
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize(
+    "name,tool_format,default_tool_format",
+    [("qwen3", "default", "qwen"), ("qwen3_8", None, "qwen3_8"), ("qwen4", None, "qwen4"), (None, "qwen", "default")],
+)
+def test_template_options_are_local(name, tool_format, default_tool_format, monkeypatch):
+    registered_name = name or "empty"
+    registered = deepcopy(TEMPLATES[registered_name])
+    monkeypatch.setitem(TEMPLATES, registered_name, registered)
+    tokenizer = AutoTokenizer.from_pretrained(TINY_LLAMA3)
+    tokenizer.chat_template = None
+    first = get_template_and_fix_tokenizer(
+        deepcopy(tokenizer),
+        DataArguments(
+            template=name,
+            default_system="Answer in French.",
+            tool_format=tool_format,
+            enable_thinking=True,
+            preserve_thinking=name == "qwen3",
+            reasoning_effort="high",
+        ),
+    )
+    second = get_template_and_fix_tokenizer(tokenizer, DataArguments(template=name, enable_thinking=False))
+
+    assert second.default_system == ""
+    assert first.default_system == "Answer in French."
+    assert first is not second
+    assert first.stop_words == second.stop_words
+    assert first.stop_words is not second.stop_words
+    assert first.mm_plugin is not second.mm_plugin
+    if tool_format is not None:
+        assert first.format_function.tool_format == first.format_tools.tool_format == tool_format
+    assert second.format_function.tool_format == second.format_tools.tool_format == default_tool_format
+    if name is not None:
+        assert first.enable_thinking is True
+        assert second.enable_thinking is False
+        assert first.preserve_thinking is (name == "qwen3")
+        assert second.preserve_thinking is (name != "qwen3")
+    if name in {"qwen3_8", "qwen4"}:
+        assert first.reasoning_effort == "high"
+        assert second.reasoning_effort == "xhigh"
