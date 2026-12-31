@@ -60,12 +60,15 @@ def eval_logit_processor(logits: "torch.Tensor", labels: "torch.Tensor") -> "tor
 
 @dataclass
 class ComputeAccuracy:
-    r"""Compute accuracy and support `batch_eval_metrics`."""
+    r"""Compute per-example accuracy and support `batch_eval_metrics`.
+
+    Skip examples without valid next-token labels and return zero if none can be scored.
+    """
 
     def _dump(self) -> Optional[dict[str, float]]:
         result = None
         if hasattr(self, "score_dict"):
-            result = {k: float(np.mean(v)) for k, v in self.score_dict.items()}
+            result = {k: float(np.mean(v)) if v else 0.0 for k, v in self.score_dict.items()}
 
         self.score_dict = {"accuracy": []}
         return result
@@ -78,7 +81,8 @@ class ComputeAccuracy:
         for i in range(len(preds)):
             pred, label = preds[i, :-1], labels[i, 1:]
             label_mask = label != IGNORE_INDEX
-            self.score_dict["accuracy"].append(np.mean(pred[label_mask] == label[label_mask]))
+            if label_mask.any():
+                self.score_dict["accuracy"].append(np.mean(pred[label_mask] == label[label_mask]))
 
         if compute_result:
             return self._dump()
