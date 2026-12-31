@@ -44,10 +44,12 @@ class LoggerHandler(logging.Handler):
         self.thread_pool = ThreadPoolExecutor(max_workers=1)
         os.makedirs(output_dir, exist_ok=True)
         self.running_log = os.path.join(output_dir, RUNNING_LOG)
-        try:
-            os.remove(self.running_log)
-        except OSError:
-            pass
+        # A late worker must not clear entries already written by rank zero.
+        if os.getenv("RANK", os.getenv("LOCAL_RANK", "0")) == "0":
+            try:
+                os.remove(self.running_log)
+            except OSError:
+                pass
 
     def _write_log(self, log_entry: str) -> None:
         with open(self.running_log, "a", encoding="utf-8") as f:
