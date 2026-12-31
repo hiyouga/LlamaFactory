@@ -73,6 +73,12 @@ class DataArguments:
         default=None,
         metadata={"help": "Probabilities to sample data from datasets. Use commas to separate multiple datasets."},
     )
+    enable_preprocessing_cache: bool = field(
+        default=True,
+        metadata={
+            "help": "Reuse cached dataset conversion and tokenization results. Disable to recompute them on every process."
+        },
+    )
     overwrite_cache: bool = field(
         default=False,
         metadata={"help": "Overwrite the cached training and evaluation sets."},
@@ -199,6 +205,9 @@ class DataArguments:
 
         if self.packing:
             self.cutoff_len -= 1  # avoid pad_to_multiple_of, needs improve
+
+    def should_load_preprocessing_cache(self, local_process_index: int) -> bool:
+        return self.enable_preprocessing_cache and (not self.overwrite_cache or local_process_index != 0)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
