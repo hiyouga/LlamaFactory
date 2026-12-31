@@ -139,6 +139,14 @@ ERROR: Cannot uninstall pip 24.0, RECORD file not found. Hint: The package was i
 
 The image sets `ENV OPTIM_TORCH=0`. The launcher's default (`OPTIM_TORCH=1`) sets `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, whose allocator path trips a Level-Zero driver bug on 2-GPU XPU runs (DDP segfault, FSDP2 hang). Disabling it costs <1% throughput. Re-enable per-run with `OPTIM_TORCH=1 llamafactory-cli train ...` to test it. It is tracked in intel, will be update or remove this ENV when it is resolve with PyTorch or level zero etc fixes.
 
+### Multi-GPU memory and `CCL_SYCL_*_TMP_BUF`
+
+The image sets `CCL_SYCL_ALLGATHERV_TMP_BUF=1`, `CCL_SYCL_ALLREDUCE_TMP_BUF=1`, `CCL_SYCL_REDUCE_SCATTER_TMP_BUF=1` and `CCL_SYCL_BROADCAST_TMP_BUF=1`. By default, oneCCL (the `xccl` backend) opens IPC handles directly into the peer ranks' collective buffers and caches them. When PyTorch later returns such a buffer to the driver — `torch.xpu.empty_cache()`, or the allocator's own free-and-retry when a card fills up — the peers' cached handles keep the memory alive. `torch.xpu.memory_reserved()` drops, but `torch.xpu.mem_get_info()` free memory doesn't come back ([intel/torch-xpu-ops#3744](https://github.com/intel/torch-xpu-ops/issues/3744)). With these variables, oneCCL copies through its own staging buffers, so no peer handles are held.
+
+Measured on 4× Arc Pro B70 (oneCCL 2022.0.0, PCIe), Qwen3.8-27B LoRA SFT with FSDP2 for 105 steps: memory held outside PyTorch stayed at 2.3 GiB per card, against up to 6.6 GiB without the variables. Throughput was within 1%, and the loss curve was the same. A 2-GPU loop that all-gathers into fresh 512 MiB buffers and then calls `empty_cache()` loses 4 GiB per iteration without the variables and nothing with them.
+
+Don't work around this with `CCL_ZE_CACHE_OPEN_IPC_HANDLES=0` or `CCL_ZE_CACHE=0`. On this oneCCL version, both cause `UR_RESULT_ERROR_DEVICE_LOST` on the first large collective. Override per run with `-e CCL_SYCL_ALLGATHERV_TMP_BUF=0` (and so on) to compare.
+
 ### Optional accelerators
 
 `deepspeed` and `bitsandbytes` install on a best-effort basis — neither is required to train on XPU, so a build failure only prints a warning instead of failing the image:
@@ -199,6 +207,12 @@ ls /opt/intel/oneapi/*/lib/libsycl.so.*
 ```
 
 The `libsycl.so.N` numbers on both sides must match. `ldconfig -p | grep libsycl` returning nothing is expected — neither runtime is in the ldconfig cache.
+
+### `UR_RESULT_ERROR_OUT_OF_RESOURCES` / `DEVICE_LOST` in multi-GPU training, or free memory that never comes back
+
+1. **Check accelerate.** On FSDP2, `accelerate<1.14` leaves `embed_tokens` and `lm_head` in the unsharded root unit, so every rank holds a full copy and its all-gather buffer. For a model with a 248K vocabulary and hidden size 5120, that's about 10 GiB extra per card. `pip show accelerate` should report 1.14 or newer.
+2. **Check that the `CCL_SYCL_*_TMP_BUF=1` variables are set** (`env | grep CCL_SYCL`). Without them, memory freed after collectives stays held by the peer ranks (see "Multi-GPU memory and `CCL_SYCL_*_TMP_BUF`" above).
+3. **Don't call `torch.xpu.empty_cache()` every step** (`torch_empty_cache_steps`), and don't cap memory with `torch.xpu.set_per_process_memory_fraction()` as a workaround. Both force PyTorch to release memory more often, and without item 2 every release leaks.
 
 ## Additional Notes
 

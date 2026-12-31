@@ -66,6 +66,13 @@ RUN pip install --no-cache-dir py-cpuinfo && \
 RUN pip install --no-cache-dir -r requirements/bitsandbytes.txt \
         || echo "WARNING: bitsandbytes install failed - 4-bit quantization (QLoRA) unavailable in this image"
 
+# Route oneCCL collectives through its own staging buffers so freed tensors are returned
+# to the driver — see README.md ("Multi-GPU memory and `CCL_SYCL_*_TMP_BUF`").
+ENV CCL_SYCL_ALLGATHERV_TMP_BUF=1 \
+    CCL_SYCL_ALLREDUCE_TMP_BUF=1 \
+    CCL_SYCL_REDUCE_SCATTER_TMP_BUF=1 \
+    CCL_SYCL_BROADCAST_TMP_BUF=1
+
 # Source the oneAPI environment in every interactive shell
 RUN echo "source /opt/intel/oneapi/setvars.sh --force" >> /root/.bashrc
 
