@@ -15,7 +15,8 @@
 import json
 
 import pytest
-from transformers import AutoTokenizer
+from tokenizers import Tokenizer, models, pre_tokenizers
+from transformers import AutoTokenizer, PreTrainedTokenizerFast
 
 from llamafactory.v1.config import DataArguments
 from llamafactory.v1.core.data_engine import DataEngine
@@ -326,6 +327,31 @@ def test_data_engine_prefix_cuts():
 
     # non-SFT samples (e.g. DPO with no `messages`) are kept whole
     assert DataEngine._prefix_cuts({"chosen_messages": [], "rejected_messages": []}) == [None]
+
+
+def test_mixed_loss_weights_from_jsonl(tmp_path):
+    """An omitted loss_weight can become null alongside an explicit weight in an Arrow struct."""
+    question = {"role": "user", "content": [{"type": "text", "value": "question"}]}
+    messages = [
+        question,
+        {"role": "assistant", "content": [{"type": "text", "value": "context"}], "loss_weight": 0.0},
+        question,
+        {"role": "assistant", "content": [{"type": "text", "value": "answer"}]},
+        question,
+        {"role": "assistant", "content": [{"type": "text", "value": "weighted"}], "loss_weight": 0.5},
+    ]
+    path = tmp_path / "train.jsonl"
+    path.write_text(json.dumps({"messages": messages}) + "\n", encoding="utf-8")
+    dataset = DataEngine(str(path))
+    samples = dataset[:]
+    assert [len(sample["messages"]) for sample in samples] == [4, 6]
+
+    tokenizer = Tokenizer(models.WordLevel({"[UNK]": 0, "answer": 1, "weighted": 2}, unk_token="[UNK]"))
+    tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
+    renderer = Renderer(PreTrainedTokenizerFast(tokenizer_object=tokenizer, unk_token="[UNK]"))
+    for sample, token_id, weight in zip(renderer.process_samples(samples), [1, 2], [1.0, 0.5], strict=True):
+        assert token_id in sample["labels"]
+        assert set(sample["loss_weights"]) == {0.0, weight}
 
 
 def test_escape_special():

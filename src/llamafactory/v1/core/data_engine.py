@@ -41,6 +41,7 @@ from huggingface_hub import hf_hub_download
 from omegaconf import OmegaConf
 from torch.utils.data import Dataset
 
+from ..utils.helper import get_loss_weight
 from ..utils.types import DatasetInfo, HFDataset, Sample
 
 
@@ -137,7 +138,7 @@ class DataEngine(Dataset):
         messages = sample.get("messages")
         if not messages:
             return [None]
-        cuts = [i + 1 for i, m in enumerate(messages) if m["role"] == "assistant" and m.get("loss_weight", 1.0) > 1e-6]
+        cuts = [i + 1 for i, m in enumerate(messages) if m["role"] == "assistant" and get_loss_weight(m) > 1e-6]
         return cuts or [None]
 
     def _convert_data_sample(self, raw_sample: dict[str, Any], dataset_name: str) -> Sample:

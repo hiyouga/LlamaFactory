@@ -23,7 +23,7 @@ from transformers import set_seed as hf_set_seed
 from ..accelerator.helper import is_torch_npu_available
 from ..accelerator.interface import DistributedInterface
 from .constants import IGNORE_INDEX
-from .types import BatchInput, Processor
+from .types import BatchInput, Message, Processor
 
 
 def enable_full_determinism(seed: int) -> None:
@@ -77,6 +77,12 @@ def get_tokenizer(processor: Processor) -> PreTrainedTokenizer:
         Tokenizer.
     """
     return processor.tokenizer if hasattr(processor, "tokenizer") else processor
+
+
+def get_loss_weight(message: Message) -> float:
+    """Use the default for omitted weights, which Arrow may materialize as null."""
+    weight = message.get("loss_weight")
+    return 1.0 if weight is None else weight
 
 
 def compute_valid_tokens(batches: list[BatchInput]) -> int:
