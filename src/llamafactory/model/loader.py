@@ -15,10 +15,12 @@
 import os
 import tempfile
 from pathlib import Path
+from types import MethodType
 from typing import TYPE_CHECKING, Any, Optional, TypedDict
 
 import torch
 import torch.distributed as dist
+import torch.nn.functional as F
 from torch import nn
 from transformers import (
     AutoConfig,
@@ -220,6 +222,35 @@ def _load_qwen4_with_shared_ple(load_class, init_kwargs):
             directory.cleanup()
 
 
+def _linear_qwen35_patch_projection(module: torch.nn.Conv3d, inputs: "torch.Tensor") -> "torch.Tensor":
+    if inputs.ndim != 5 or tuple(inputs.shape[-3:]) != module.kernel_size:
+        raise ValueError("Qwen3.5 Conv3d fallback expects one pre-extracted patch per batch item.")
+
+    projected = F.linear(inputs.flatten(1), module.weight.flatten(1), module.bias)
+    return projected[:, :, None, None, None]
+
+
+def _use_qwen35_linear_patch_projection(model: "PreTrainedModel", conv3d_modules: list[torch.nn.Conv3d]) -> bool:
+    if model.config.model_type != "qwen3_5" or len(conv3d_modules) != 1:
+        return False
+
+    module = conv3d_modules[0]
+    if not any(value is module and name.endswith("visual.patch_embed.proj") for name, value in model.named_modules()):
+        return False
+
+    if (
+        module.padding_mode != "zeros"
+        or module.padding != (0, 0, 0)
+        or module.dilation != (1, 1, 1)
+        or module.stride != module.kernel_size
+        or module.groups != 1
+    ):
+        return False
+
+    module.forward = MethodType(_linear_qwen35_patch_projection, module)
+    return True
+
+
 def load_model(
     tokenizer: "PreTrainedTokenizer",
     model_args: "ModelArguments",
@@ -316,15 +347,15 @@ def load_model(
             and bool(conv3d_modules)
             and all(getattr(module, "_kt_conv3d_compatible", False) for module in conv3d_modules)
         )
-        if conv3d_modules and not kt_conv3d_ready:
+        if kt_conv3d_ready:
+            logger.info_rank0("Using KTransformers instance-scoped Conv3D fallback for torch 2.9.x VLM training.")
+        elif conv3d_modules and not _use_qwen35_linear_patch_projection(model, conv3d_modules):
             raise ValueError(
                 "Unsupported torch version detected: torch 2.9.x with Conv3D. "
                 "This combination is known to cause severe performance regression. "
                 "Please downgrade torch to <2.9 or remove Conv3D. "
                 "See https://github.com/pytorch/pytorch/issues/166122"
             )
-        elif kt_conv3d_ready:
-            logger.info_rank0("Using KTransformers instance-scoped Conv3D fallback for torch 2.9.x VLM training.")
 
     if not is_trainable:
         model.requires_grad_(False)
