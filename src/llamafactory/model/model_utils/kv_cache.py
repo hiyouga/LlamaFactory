@@ -42,3 +42,9 @@ def configure_kv_cache(config: "PretrainedConfig", model_args: "ModelArguments",
             setattr(config.text_config, "use_cache", False)
 
         logger.info_rank0("KV cache is disabled during training.")
+
+    # The loader keeps only the thinker for Omni models.
+    thinker_config = getattr(config, "thinker_config", None)
+    if getattr(thinker_config, "text_config", None) is not None:
+        setattr(thinker_config, "use_cache", config.use_cache)
+        setattr(thinker_config.text_config, "use_cache", config.use_cache)
