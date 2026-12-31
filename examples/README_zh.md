@@ -216,6 +216,10 @@ llamafactory-cli webchat examples/inference/qwen3_lora_sft.yaml
 llamafactory-cli api examples/inference/qwen3_lora_sft.yaml
 ```
 
+使用 Hugging Face 推理后端向 `/v1/chat/completions` 发送非流式请求时，设置 `"logprobs": true` 可从 `choices[].logprobs.content` 读取生成 token 的分数。将 `"top_logprobs"` 设为 0 到 20 的整数可返回每个位置的候选 token。如果模型支持返回生成分数，该字段也适用于多模态提示生成的文本。
+
+分数是经过温度、top-p 等生成处理后的自然对数概率。返回的条目根据配置过滤特殊 token。每个 token 单独解码，拼接后的文本可能与完整回复不同。如果 token 无法解码为完整的 UTF-8 文本，`bytes` 为 `null`。工具调用需要使用未启用 `logprobs` 的请求。
+
 ### 杂项
 
 #### 使用 GaLore 进行全参数训练

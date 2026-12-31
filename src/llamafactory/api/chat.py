@@ -21,6 +21,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Optional
 
+from ..chat.base_engine import TokenLogprobsUnavailableError
 from ..data import Role as DataRole
 from ..extras import logging
 from ..extras.constants import AUDIO_PLACEHOLDER, IMAGE_PLACEHOLDER, VIDEO_PLACEHOLDER
@@ -28,6 +29,7 @@ from ..extras.misc import is_env_enabled
 from ..extras.packages import is_fastapi_available, is_pillow_available, is_requests_available
 from .common import check_lfi_path, check_ssrf_url, dictify, jsonify
 from .protocol import (
+    ChatCompletionLogprobs,
     ChatCompletionMessage,
     ChatCompletionResponse,
     ChatCompletionResponseChoice,
@@ -195,21 +197,26 @@ async def create_chat_completion_response(
 ) -> "ChatCompletionResponse":
     completion_id = f"chatcmpl-{uuid.uuid4().hex}"
     input_messages, system, tools, images, videos, audios = _process_request(request)
-    responses = await chat_model.achat(
-        input_messages,
-        system,
-        tools,
-        images,
-        videos,
-        audios,
-        do_sample=request.do_sample,
-        temperature=request.temperature,
-        top_p=request.top_p,
-        max_new_tokens=request.max_tokens,
-        num_return_sequences=request.n,
-        repetition_penalty=request.presence_penalty,
-        stop=request.stop,
-    )
+    logprob_args = {"logprobs": True, "top_logprobs": request.top_logprobs or 0} if request.logprobs else {}
+    try:
+        responses = await chat_model.achat(
+            input_messages,
+            system,
+            tools,
+            images,
+            videos,
+            audios,
+            do_sample=request.do_sample,
+            temperature=request.temperature,
+            top_p=request.top_p,
+            max_new_tokens=request.max_tokens,
+            num_return_sequences=request.n,
+            repetition_penalty=request.presence_penalty,
+            stop=request.stop,
+            **logprob_args,
+        )
+    except TokenLogprobsUnavailableError as err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)) from err
 
     prompt_length, response_length = 0, 0
     choices = []
@@ -231,7 +238,14 @@ async def create_chat_completion_response(
             response_message = ChatCompletionMessage(role=Role.ASSISTANT, content=result)
             finish_reason = Finish.STOP if response.finish_reason == "stop" else Finish.LENGTH
 
-        choices.append(ChatCompletionResponseChoice(index=i, message=response_message, finish_reason=finish_reason))
+        logprobs = (
+            ChatCompletionLogprobs(content=response.token_logprobs) if response.token_logprobs is not None else None
+        )
+        choices.append(
+            ChatCompletionResponseChoice(
+                index=i, message=response_message, finish_reason=finish_reason, logprobs=logprobs
+            )
+        )
         prompt_length = response.prompt_length
         response_length += response.response_length
 

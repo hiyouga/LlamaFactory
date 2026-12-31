@@ -216,6 +216,10 @@ llamafactory-cli webchat examples/inference/qwen3_lora_sft.yaml
 llamafactory-cli api examples/inference/qwen3_lora_sft.yaml
 ```
 
+For non-streaming `/v1/chat/completions` requests on the Hugging Face inference backend, set `"logprobs": true` to read generated token scores from `choices[].logprobs.content`. Set `"top_logprobs"` to an integer from 0 to 20 to include alternatives at each position. Models that return generation scores can also report them for text generated from multimodal prompts.
+
+Scores are natural log probabilities after generation-time processing such as temperature and top-p sampling filters. The entries cover generated tokens with the configured special-token filtering. Tokens are decoded individually, so their text may differ from the joined completion. `bytes` is `null` when a token does not decode to complete UTF-8 text. Tool calls require a request without `logprobs`.
+
 ### Extras
 
 #### Full-Parameter Fine-Tuning using GaLore
