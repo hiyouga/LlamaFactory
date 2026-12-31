@@ -85,6 +85,102 @@ def _check_fla_dependencies() -> None:
         ) from exc
 
 
+def patch_qwen4_forward_npu() -> None:
+    """Replace the Qwen4-MoE gated delta rule kernel with the NPU-compatible Triton-Ascend implementation.
+
+    Skip the patch unless an Ascend910-series device is detected, triton_ascend is installed,
+    and ``transformers.models.qwen4_moe.modeling_qwen4_moe`` is available.
+    """
+    import importlib.metadata
+
+    if "Ascend910" not in torch.npu.get_device_name(0):
+        logger.warning_rank0("Currently only 910B series NPUs are supported for the NPU GDN patch.")
+        return
+
+    try:
+        importlib.metadata.version("triton_ascend")
+    except importlib.metadata.PackageNotFoundError:
+        logger.warning_rank0(
+            "triton_ascend not installed, skipping NPU GDN patch. "
+            "To enable it on NPU, reinstall Triton with the Ascend build: "
+            "`pip uninstall -y triton && pip install -r requirements/triton_ascend.txt`. "
+            "Note: triton and triton_ascend cannot coexist — triton must be uninstalled first."
+        )
+        return
+
+    try:
+        from transformers.models.qwen4_moe import modeling_qwen4_moe as q4_mod
+    except ImportError:
+        logger.warning_rank0("transformers does not provide qwen4_moe; skipping NPU GDN patch.")
+        return
+
+    if getattr(q4_mod, "_npu_triton_gdn_patched", False):
+        return
+
+    orig_fn = getattr(q4_mod, "torch_chunk_gated_delta_rule", None)
+    if orig_fn is None:
+        logger.warning_rank0("qwen4_moe.torch_chunk_gated_delta_rule not found; skipping NPU GDN patch.")
+        return
+
+    from ..third_party.triton.chunk_gated_delta_rule import chunk_gated_delta_rule as npu_chunk_gated_delta_rule
+
+    def _qwen4_npu_chunk_gated_delta_rule(
+        query: torch.Tensor,
+        key: torch.Tensor,
+        value: torch.Tensor,
+        g: torch.Tensor,
+        beta: torch.Tensor,
+        chunk_size: int = 64,
+        initial_state: torch.Tensor | None = None,
+        output_final_state: bool = False,
+        use_qk_l2norm_in_kernel: bool = False,
+        cu_seqlens: torch.LongTensor | None = None,
+        **kwargs: Any,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        if query.device.type != "npu" or query.dtype == torch.float32:
+            if cu_seqlens is not None:
+                kwargs["cu_seqlens"] = cu_seqlens
+            return orig_fn(
+                query,
+                key,
+                value,
+                g=g,
+                beta=beta,
+                chunk_size=chunk_size,
+                initial_state=initial_state,
+                output_final_state=output_final_state,
+                use_qk_l2norm_in_kernel=use_qk_l2norm_in_kernel,
+                **kwargs,
+            )
+
+        if query.shape[2] != value.shape[2]:
+            if value.shape[2] % query.shape[2] != 0:
+                raise ValueError(
+                    f"Expected value heads ({value.shape[2]}) to be a multiple of key heads ({query.shape[2]})."
+                )
+            repeat_factor = value.shape[2] // query.shape[2]
+            query = query.repeat_interleave(repeat_factor, dim=2)
+            key = key.repeat_interleave(repeat_factor, dim=2)
+
+        with torch.npu.device(query.device):
+            return npu_chunk_gated_delta_rule(
+                query,
+                key,
+                value,
+                g=g,
+                beta=beta,
+                initial_state=initial_state,
+                output_final_state=output_final_state,
+                use_qk_l2norm_in_kernel=use_qk_l2norm_in_kernel,
+                cu_seqlens=cu_seqlens,
+                chunk_size=chunk_size,
+            )
+
+    q4_mod.torch_chunk_gated_delta_rule = _qwen4_npu_chunk_gated_delta_rule
+    q4_mod._npu_triton_gdn_patched = True
+    logger.info_rank0("Replaced chunk_gated_delta_rule with NPU-compatible implementation for Qwen4-MoE model.")
+
+
 def patch_qwen3_5_forward_npu(model: "PreTrainedModel") -> None:
     """Replace the Qwen3.5 gated delta rule kernel with the NPU-compatible implementation.
 
@@ -495,6 +591,10 @@ def patch_model(
             elif is_torch_cuda_available() and model_args.flash_attn == "fa2":
                 # this is the patch for packing/neat_packing for GPU GDN. And when setting packing, flash_attn must be fa2.
                 patch_qwen3_5_forward_gpu(model)
+
+        if getattr(model.config, "model_type", None) in ["qwen4_moe", "qwen4_moe_text"]:
+            if is_torch_npu_available():
+                patch_qwen4_forward_npu()
 
     if not model_args.use_unsloth:
         print_attn_implementation(model.config)
