@@ -1,4 +1,4 @@
-![# LlamaFactory](assets/logo.png)
+![# LlamaFactory](https://raw.githubusercontent.com/hiyouga/llamafactory-community/main/assets/logo_landscape.png)
 
 [![GitHub Repo stars](https://img.shields.io/github/stars/hiyouga/LlamaFactory?style=social)](https://github.com/hiyouga/LlamaFactory/stargazers)
 [![GitHub last commit](https://img.shields.io/github/last-commit/hiyouga/LlamaFactory)](https://github.com/hiyouga/LlamaFactory/commits/main)
