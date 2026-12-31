@@ -14,13 +14,17 @@
 
 import os
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import pytest
+import torch
+from accelerate.utils import DistributedType
 from transformers import DataCollatorWithPadding
 
 from llamafactory.data import get_dataset, get_template_and_fix_tokenizer
-from llamafactory.hparams import get_train_args
+from llamafactory.hparams import FinetuningArguments, TrainingArguments, get_train_args
 from llamafactory.model import load_model, load_tokenizer
 from llamafactory.train.sft.trainer import CustomSeq2SeqTrainer
 
@@ -87,3 +91,41 @@ def test_shuffle(disable_shuffling: bool):
         assert data_collator.verbose_list[0]["input_ids"] == dataset_module["train_dataset"][0]["input_ids"]
     else:
         assert data_collator.verbose_list[0]["input_ids"] != dataset_module["train_dataset"][0]["input_ids"]
+
+
+@pytest.mark.parametrize("full_eval", ["bf16_full_eval", "fp16_full_eval"])
+@pytest.mark.parametrize(
+    "device,fsdp_version,ram_efficient,expect_move",
+    [
+        pytest.param("cpu", 2, True, False, id="rank0"),
+        pytest.param("meta", 2, True, False, id="worker"),
+        pytest.param("cpu", 2, False, True, id="ram-efficient-off"),
+        pytest.param("cpu", 1, True, True, id="fsdp1"),
+        pytest.param("cpu", None, False, True, id="no-fsdp"),
+    ],
+)
+def test_full_eval_device_placement(
+    tmp_path, monkeypatch, full_eval, device, fsdp_version, ram_efficient, expect_move
+):
+    model = torch.nn.Linear(4, 4, device=device)
+    trainer = CustomSeq2SeqTrainer(
+        model=model,
+        args=TrainingArguments(output_dir=str(tmp_path), use_cpu=True, report_to="none", **{full_eval: True}),
+        finetuning_args=FinetuningArguments(stage="sft", finetuning_type="lora"),
+        tokenizer=None,
+        processor=None,
+    )
+    if fsdp_version is not None:
+        plugin = SimpleNamespace(fsdp_version=fsdp_version, cpu_ram_efficient_loading=ram_efficient)
+        monkeypatch.setattr(trainer.accelerator.state, "distributed_type", DistributedType.FSDP)
+        monkeypatch.setattr(trainer.accelerator.state, "fsdp_plugin", plugin, raising=False)
+        trainer.is_fsdp_enabled = True
+
+    # Exercise Trainer.train() up to the inner loop, where Accelerate takes over placement.
+    with patch.object(model, "to", wraps=model.to) as move, patch.object(trainer, "_inner_training_loop") as loop:
+        trainer.train()
+        loop.assert_called_once()
+        if expect_move:
+            move.assert_called_once_with(trainer.args.device)
+        else:
+            move.assert_not_called()

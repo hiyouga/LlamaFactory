@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, Any, Optional, TypedDict
 
 import torch
 import torch.distributed as dist
+from accelerate import init_empty_weights
+from accelerate.utils import set_module_tensor_to_device
 from torch import nn
 from transformers import (
     AutoConfig,
@@ -29,11 +31,13 @@ from transformers import (
     AutoProcessor,
     AutoTokenizer,
 )
+from transformers.modeling_utils import is_fsdp_enabled
+from transformers.utils import ADAPTER_CONFIG_NAME, SAFE_WEIGHTS_INDEX_NAME, SAFE_WEIGHTS_NAME
 from trl import AutoModelForCausalLMWithValueHead
 
 from ..extras import logging
 from ..extras.misc import count_parameters, skip_check_imports, try_download_model_from_other_hub
-from ..extras.packages import is_torch_version_greater_than
+from ..extras.packages import is_torch_version_greater_than, is_transformers_version_greater_than
 from .adapter import init_adapter
 from .model_utils.embedding import QWEN4_PLE_EMBEDDING_NAME, prepare_shared_cpu_embedding
 from .model_utils.liger_kernel import apply_liger_kernel
@@ -220,6 +224,46 @@ def _load_qwen4_with_shared_ple(load_class, init_kwargs):
             directory.cleanup()
 
 
+def _use_fsdp2_empty_init(
+    config: "PretrainedConfig",
+    model_args: "ModelArguments",
+    finetuning_args: "FinetuningArguments",
+    is_trainable: bool,
+) -> bool:
+    """Skip base checkpoint reads on workers that will receive weights from rank 0."""
+    if not (is_trainable and os.getenv("FSDP_VERSION") == "2" and is_fsdp_enabled()):
+        return False
+
+    if dist.get_rank() == 0 or os.getenv("LOCAL_WORLD_SIZE") != str(dist.get_world_size()):
+        return False
+
+    # Only handle fresh LoRA adapters that do not need base weight values before sharding.
+    if not (
+        is_transformers_version_greater_than("5.0.0")
+        and config.model_type == "qwen3_next"
+        and config.dtype is not None
+        and not getattr(config, "quantization_config", None)
+        and model_args.quantization_bit is None
+        and model_args.adapter_name_or_path is None
+        and not model_args.resize_vocab
+        and not model_args.use_kt
+        and model_args.mixture_of_depths is None
+        and finetuning_args.stage == "sft"
+        and finetuning_args.finetuning_type == "lora"
+        and finetuning_args.additional_target is None
+        and not finetuning_args.pissa_init
+        and not finetuning_args.use_dora
+    ):
+        return False
+
+    checkpoint = Path(model_args.model_name_or_path)
+    # from_pretrained can discover an adapter in the base directory even without adapter_name_or_path.
+    if (checkpoint / ADAPTER_CONFIG_NAME).is_file():
+        return False
+
+    return (checkpoint / SAFE_WEIGHTS_NAME).is_file() or (checkpoint / SAFE_WEIGHTS_INDEX_NAME).is_file()
+
+
 def load_model(
     tokenizer: "PreTrainedTokenizer",
     model_args: "ModelArguments",
@@ -251,6 +295,7 @@ def load_model(
         and os.getenv("LOCAL_WORLD_SIZE", "1") == str(dist.get_world_size())
     )
 
+    empty_init = False
     model = None
     if model_args.use_unsloth:
         if model_args.adapter_name_or_path is not None:
@@ -280,6 +325,12 @@ def load_model(
             else:
                 if use_cpu_ple:
                     model = _load_qwen4_with_shared_ple(load_class, init_kwargs)
+                elif _use_fsdp2_empty_init(config, model_args, finetuning_args, is_trainable):
+                    # Accelerate restores non-persistent buffers (e.g. RoPE) from each rank's local copy.
+                    with init_empty_weights(include_buffers=False):
+                        model = load_class.from_config(config, trust_remote_code=model_args.trust_remote_code)
+                    empty_init = True
+                    logger.debug("FSDP2 rank %d skipped base checkpoint loading.", dist.get_rank())
                 else:
                     model = load_class.from_pretrained(**init_kwargs)
                 if getattr(model.config, "model_type", None) in ["qwen2_5_omni", "qwen3_omni_moe"]:
@@ -292,6 +343,13 @@ def load_model(
     register_autoclass(config, model, tokenizer)
 
     model = init_adapter(config, model, model_args, finetuning_args, is_trainable)
+
+    if empty_init:
+        # PEFT follows the base device. Accelerate maps optimizer parameters by data_ptr() before
+        # broadcasting rank 0's values, so trainable adapters need distinct storage even on workers.
+        for name, param in model.named_parameters():
+            if param.requires_grad and param.is_meta:
+                set_module_tensor_to_device(model, name, "cpu", value=torch.empty_like(param, device="cpu"))
 
     if add_valuehead:
         model = AutoModelForCausalLMWithValueHead.from_pretrained(model)
