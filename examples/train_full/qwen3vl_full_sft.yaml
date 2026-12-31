@@ -34,6 +34,7 @@ report_to: none  # choices: [none, wandb, tensorboard, swanlab, mlflow]
 per_device_train_batch_size: 1
 gradient_accumulation_steps: 2
 learning_rate: 1.0e-5
+# vision_tower_lr: 2.0e-6  # Optional, with freeze_vision_tower: false and a PyTorch optimizer.
 num_train_epochs: 3.0
 lr_scheduler_type: cosine
 warmup_ratio: 0.1

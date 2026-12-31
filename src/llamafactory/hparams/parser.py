@@ -453,6 +453,16 @@ def get_train_args(args: dict[str, Any] | list[str] | None = None) -> _TRAIN_CLS
         _set_transformers_logging()
 
     # Check arguments
+    if finetuning_args.vision_tower_lr is not None:
+        if finetuning_args.use_mca or finetuning_args.use_megatron_bridge or finetuning_args.stage == "decision":
+            raise ValueError("`vision_tower_lr` is unsupported by MCA, Megatron Bridge, and the decision trainer.")
+
+        deepspeed_config = getattr(training_args, "hf_deepspeed_config", None)
+        if deepspeed_config is not None and {"optimizer", "scheduler"}.intersection(deepspeed_config.config):
+            raise ValueError(
+                "`vision_tower_lr` requires the Trainer to manage the optimizer and scheduler in DeepSpeed."
+            )
+
     if finetuning_args.stage != "sft":
         if training_args.predict_with_generate:
             raise ValueError("`predict_with_generate` cannot be set as True except SFT.")
