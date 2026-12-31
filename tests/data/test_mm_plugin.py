@@ -529,3 +529,41 @@ def test_lfm2_vl_plugin():
     assert lfm2_vl_plugin.video_token is None
     assert lfm2_vl_plugin.audio_token is None
     assert lfm2_vl_plugin.__class__.__name__ == "LFMVLPlugin"
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_granite_docling_plugin():
+    """Granite-Docling must expand a page into the exact prompt its processor emits."""
+    tokenizer_module = _load_tokenizer_module(model_name_or_path="ibm-granite/granite-docling-v2-2b")
+    processor = tokenizer_module["processor"]
+    tokenizer = tokenizer_module["tokenizer"]
+    granite_docling_plugin = get_mm_plugin(name="granite_docling", image_token="<image>")
+
+    def _page(width: int, height: int) -> Image.Image:
+        pixels = np.random.default_rng(0).integers(0, 255, (height, width, 3), dtype=np.uint8)
+        return Image.fromarray(pixels, "RGB")
+
+    # 512x512 is a single tile, 768x768 is a 2x2 regional grid plus one global tile
+    for width, height in ((512, 512), (768, 768)):
+        image = _page(width, height)
+        expanded = granite_docling_plugin.process_messages(
+            [{"role": "user", "content": "<image>"}], [image], [], [], processor
+        )[0]["content"]
+        plugin_ids = tokenizer.encode(expanded, add_special_tokens=False)
+
+        text = processor.apply_chat_template([{"role": "user", "content": [{"type": "image"}]}], tokenize=False)
+        processor_ids = processor(text=[text], images=[image], return_tensors="pt")["input_ids"][0].tolist()
+        # strip <|start_of_role|>user<|end_of_role|> and the trailing <|end_of_text|> "\n"
+        assert plugin_ids == processor_ids[3:-2]
+
+    # the tile grid metadata is only used to build the prompt and must not reach the model
+    mm_inputs = granite_docling_plugin.get_mm_inputs([_page(512, 512)], [], [], [1], [0], [0], [[0]], processor)
+    assert "pixel_values" in mm_inputs
+    assert "rows" not in mm_inputs
+    assert "cols" not in mm_inputs
+
+    # docling documents a single page per request
+    with pytest.raises(ValueError, match="single page per sample"):
+        granite_docling_plugin.process_messages(
+            [{"role": "user", "content": "<image><image>"}], [_page(512, 512)] * 2, [], [], processor
+        )

@@ -1177,6 +1177,92 @@ class Gemma4Plugin(BasePlugin):
 
 
 @dataclass
+class GraniteDoclingPlugin(BasePlugin):
+    @override
+    def _regularize_images(self, images: list["ImageInput"], **kwargs) -> "RegularizedImageOutput":
+        # Granite-Docling tiles a page itself (dense_max_patches=54) and expects the original
+        # resolution. The generic 768*768 cap would shrink an A4 page rendered at the 144 DPI the
+        # model card asks for (1191x1684 = 2,005,644 px, 3.4x the cap) and silently change the tiles.
+        kwargs["image_max_pixels"] = 10**12
+        return super()._regularize_images(images, **kwargs)
+
+    @override
+    def process_messages(
+        self,
+        messages: list[dict[str, str]],
+        images: list["ImageInput"],
+        videos: list["VideoInput"],
+        audios: list["AudioInput"],
+        processor: Optional["ProcessorMixin"],
+    ) -> list[dict[str, str]]:
+        self._validate_input(processor, images, videos, audios)
+        self._validate_messages(messages, images, videos, audios)
+        if len(images) > 1:
+            raise ValueError(
+                "The granite_docling plugin only supports a single page per sample, "
+                "send one page per request instead of batching pages into one conversation."
+            )
+
+        messages = deepcopy(messages)
+        if self.expand_mm_tokens and len(images) != 0:
+            mm_inputs = self._get_mm_inputs(images, videos, audios, processor)
+            # rows/cols describe the regional tile grid. They are read here to rebuild the
+            # prompt the processor would emit, and dropped in get_mm_inputs before the model.
+            image_text = self._build_image_text(processor, mm_inputs["rows"][0][0], mm_inputs["cols"][0][0])
+        else:
+            image_text = self.image_token
+
+        for message in messages:
+            # a single page per sample is enforced above, so a plain replace is enough.
+            # looping here would re-expand the <image> tokens that image_text itself contains.
+            message["content"] = message["content"].replace(IMAGE_PLACEHOLDER, image_text)
+
+        return messages
+
+    def _build_image_text(self, processor: "ProcessorMixin", rows: int, cols: int) -> str:
+        r"""Build the tiled image prompt that the Granite-Docling processor emits.
+
+        Each regional tile is ``<fake_token_around_image><row_r_col_c><image> * image_seq_len``
+        and rows are newline separated. A page split into more than one tile also gets a global
+        tile, followed by one more ``<fake_token_around_image>`` before the text.
+        """
+        fake_token = processor.fake_image_token
+        image_block = self.image_token * processor.image_seq_len
+        parts = []
+        for row in range(1, rows + 1):
+            for col in range(1, cols + 1):
+                parts.append(f"{fake_token}<row_{row}_col_{col}>{image_block}")
+
+            parts.append("\n")
+
+        if rows * cols > 1:
+            parts.append("\n")
+            parts.append(f"{fake_token}{processor.global_image_tag}{image_block}")
+            parts.append(fake_token)
+
+        return "".join(parts)
+
+    @override
+    def get_mm_inputs(
+        self,
+        images: list["ImageInput"],
+        videos: list["VideoInput"],
+        audios: list["AudioInput"],
+        imglens: list[int],
+        vidlens: list[int],
+        audlens: list[int],
+        batch_ids: list[list[int]],
+        processor: Optional["ProcessorMixin"],
+    ) -> dict[str, Union[list[int], "torch.Tensor"]]:
+        mm_inputs = super().get_mm_inputs(images, videos, audios, imglens, vidlens, audlens, batch_ids, processor)
+        # Pop metadata keys that must not be passed to the model.
+        for key in ("rows", "cols"):
+            mm_inputs.pop(key, None)
+
+        return mm_inputs
+
+
+@dataclass
 class InternVLPlugin(BasePlugin):
     @override
     def _get_mm_inputs(
@@ -3458,6 +3544,7 @@ PLUGINS = {
     "gemma4": Gemma4Plugin,
     "glm4v": GLM4VPlugin,
     "glm5_next": Glm5NextPlugin,
+    "granite_docling": GraniteDoclingPlugin,
     "intern_vl": InternVLPlugin,
     "kimi_vl": KimiVLPlugin,
     "llama4": Llama4Plugin,
