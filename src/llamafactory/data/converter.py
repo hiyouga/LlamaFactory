@@ -229,6 +229,19 @@ class SharegptDatasetConverter(DatasetConverter):
 
 @dataclass
 class OpenAIDatasetConverter(DatasetConverter):
+    def _format_tool_responses(self, call_ids: list[str | None], responses: list[dict[str, Any]]) -> str:
+        # Aligned messages drop IDs. Keep arrival order unless IDs give a one-to-one match for this turn.
+        if len(call_ids) == len(responses) > 1:
+            response_ids = [response.get("tool_call_id") for response in responses]
+            if all(isinstance(key, str) and key for key in call_ids + response_ids):
+                by_id = dict(zip(response_ids, responses))
+                if len(by_id) == len(call_ids) and by_id.keys() == set(call_ids):
+                    responses = [by_id[key] for key in call_ids]
+
+        return "\n</tool_response>\n<tool_response>\n".join(
+            response[self.dataset_attr.content_tag] for response in responses
+        )
+
     def __call__(self, example: dict[str, Any]) -> dict[str, Any]:
         tag_mapping = {
             self.dataset_attr.user_tag: Role.USER.value,
@@ -250,30 +263,32 @@ class OpenAIDatasetConverter(DatasetConverter):
             system = example.get(self.dataset_attr.system, "") if self.dataset_attr.system else ""
 
         aligned_messages = []
+        tool_call_ids = []
         tool_responses = []
         broken_data = False
-        for turn_idx, message in enumerate(messages):
+        for message in messages:
             role = message[self.dataset_attr.role_tag]
-            content = message[self.dataset_attr.content_tag]
-
-            if role in [self.dataset_attr.assistant_tag, self.dataset_attr.function_tag]:
-                if tool_calls := message.get("tool_calls"):
-                    tool_calls_list = [tool["function"] for tool in tool_calls]
-                    content = json.dumps(tool_calls_list, ensure_ascii=False)
-                    role = self.dataset_attr.function_tag
-
             if role == self.dataset_attr.observation_tag:
-                tool_responses.append(content)
+                tool_responses.append(message)
                 continue
-            elif len(tool_responses) > 0:
-                _content = "\n</tool_response>\n<tool_response>\n".join(tool_responses)
+
+            if tool_responses:
                 aligned_messages.append(
                     {
                         "role": Role.OBSERVATION.value,
-                        "content": _content,
+                        "content": self._format_tool_responses(tool_call_ids, tool_responses),
                     }
                 )
                 tool_responses = []
+
+            content = message[self.dataset_attr.content_tag]
+            tool_call_ids = []
+            if role in [self.dataset_attr.assistant_tag, self.dataset_attr.function_tag]:
+                if tool_calls := message.get("tool_calls"):
+                    tool_call_ids = [tool.get("id") for tool in tool_calls]
+                    tool_calls_list = [tool["function"] for tool in tool_calls]
+                    content = json.dumps(tool_calls_list, ensure_ascii=False)
+                    role = self.dataset_attr.function_tag
 
             aligned_messages.append(
                 {
