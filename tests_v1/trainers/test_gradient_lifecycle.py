@@ -78,6 +78,7 @@ def test_fit_finalizes_accumulated_gradients_before_clipping_and_step(monkeypatc
         _deepspeed_engine=None,
         dp_size=1,
         compute_loss=loss,
+        count_loss_units=lambda batch: BaseTrainer.count_loss_units(None, batch),
         train_batch_generator=Batches([micro_batches, micro_batches]),
     )
     BaseTrainer.fit(trainer)
