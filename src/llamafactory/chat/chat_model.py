@@ -17,6 +17,7 @@
 
 import asyncio
 import os
+import weakref
 from collections.abc import AsyncGenerator, Generator
 from threading import Thread
 from typing import TYPE_CHECKING, Any, Optional
@@ -33,7 +34,8 @@ if TYPE_CHECKING:
 
 def _start_background_loop(loop: "asyncio.AbstractEventLoop") -> None:
     asyncio.set_event_loop(loop)
-    loop.run_forever()
+    with asyncio.Runner(loop_factory=lambda: loop):
+        loop.run_forever()
 
 
 class ChatModel:
@@ -74,9 +76,12 @@ class ChatModel:
         else:
             raise NotImplementedError(f"Unknown backend: {model_args.infer_backend}")
 
-        self._loop = asyncio.new_event_loop()
-        self._thread = Thread(target=_start_background_loop, args=(self._loop,), daemon=True)
-        self._thread.start()
+        # WebChatModel calls this constructor again when loading another engine.
+        if not hasattr(self, "_loop"):
+            self._loop = asyncio.new_event_loop()
+            self._thread = Thread(target=_start_background_loop, args=(self._loop,), daemon=True)
+            self._thread.start()
+            weakref.finalize(self, self._loop.call_soon_threadsafe, self._loop.stop)
 
     def chat(
         self,
