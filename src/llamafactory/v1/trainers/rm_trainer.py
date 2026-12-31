@@ -31,6 +31,9 @@ logger = logging.get_logger(__name__)
 
 def _validate_rm_dataset_format(train_dataset: DataEngine, dataset_path: str) -> None:
     """Validate RM dataset format early for clearer error messages."""
+    if train_dataset.streaming:
+        return
+
     if len(train_dataset) == 0:
         raise ValueError(f"RM training dataset is empty: {dataset_path}")
 
