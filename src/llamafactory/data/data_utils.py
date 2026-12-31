@@ -176,8 +176,12 @@ def _read_json_with_fs(fs: "fsspec.AbstractFileSystem", path: str) -> list[Any]:
     with fs.open(path, "r") as f:
         if path.endswith(".jsonl"):
             return [json.loads(line) for line in f if line.strip()]
-        else:
-            return json.load(f)
+
+        records = json.load(f)
+        if not isinstance(records, list):
+            raise TypeError(f"Expected a JSON array of records in {path}.")
+
+        return records
 
 
 def read_cloud_json(cloud_path: str) -> list[Any]:
@@ -200,4 +204,8 @@ def read_cloud_json(cloud_path: str) -> list[Any]:
     if not files:
         raise ValueError(f"No JSON/JSONL files found in the specified path: {cloud_path}.")
 
-    return sum([_read_json_with_fs(fs, file) for file in files], [])
+    records = []
+    for file in files:
+        records.extend(_read_json_with_fs(fs, file))
+
+    return records
