@@ -182,9 +182,14 @@ class CustomKTOTrainer(KTOTrainer):
 
     @override
     def concatenated_forward(
-        self, model: "PreTrainedModel", batch: dict[str, "torch.Tensor"]
+        self, model: "PreTrainedModel", batch: dict[str, "torch.Tensor"], *, reduce_logits: bool = False
     ) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", "torch.Tensor", "torch.Tensor", "torch.Tensor"]:
         target_logits, target_logps, target_logps_avg = self.forward(model, batch)
+        if reduce_logits:
+            # Only per-class sums are logged. Reduce before the KL forward and avoid copying
+            # [batch, sequence, vocab] into chosen/rejected tensors that outlive this call.
+            target_logits = target_logits.detach().nansum(dim=(1, 2))
+
         with torch.no_grad():
             _, kl_logps, _ = self.forward(model, batch, prefix="kl_")
 
@@ -212,7 +217,7 @@ class CustomKTOTrainer(KTOTrainer):
 
         with torch.no_grad(), ref_context:
             reference_chosen_logps, reference_rejected_logps, _, _, reference_kl_logps, _ = self.concatenated_forward(
-                ref_model, batch
+                ref_model, batch, reduce_logits=True
             )
 
         return reference_chosen_logps, reference_rejected_logps, reference_kl_logps
@@ -232,7 +237,7 @@ class CustomKTOTrainer(KTOTrainer):
             policy_rejected_logits,
             policy_kl_logps,
             policy_chosen_logps_avg,
-        ) = self.concatenated_forward(model, batch)
+        ) = self.concatenated_forward(model, batch, reduce_logits=True)
         reference_chosen_logps, reference_rejected_logps, reference_kl_logps = self.compute_reference_log_probs(
             model, batch
         )
