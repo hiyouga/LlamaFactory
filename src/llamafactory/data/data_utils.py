@@ -71,6 +71,12 @@ def merge_dataset(
             "interleave_once": "all_exhausted_without_replacement",
         }[data_args.mix_strategy]
 
+        if strategy_map != "first_exhausted" and data_args.interleave_probs and 0 in data_args.interleave_probs:
+            raise ValueError(
+                f"`{data_args.mix_strategy}` must exhaust every dataset. Remove zero-weight datasets "
+                "or give them positive `interleave_probs`."
+            )
+
         return interleave_datasets(
             datasets=all_datasets,
             probabilities=data_args.interleave_probs,
