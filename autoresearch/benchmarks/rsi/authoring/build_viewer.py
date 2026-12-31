@@ -238,7 +238,7 @@ def collect_bundle(rsi_root: Path) -> dict[str, Any]:
             "A100 80GB" if "A100" in hw_dev else
             "RTX 3070" if "3070" in hw_dev else
             "Ascend 910C" if "910C" in hw_dev else
-            "Apple M4" if "Apple M4" in hw_dev else hw_dev
+            "Apple M5" if "Apple M5" in hw_dev else hw_dev
         )
         max_seq = int(pub_obj["data"]["max_seq_len"])
         seq_label = f"≤ {max_seq:,}"
@@ -975,7 +975,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div class="kpi-card">
         <div class="kpi-label">硬件生态覆盖</div>
         <div class="kpi-value">5 类设备</div>
-        <div class="kpi-sub">RTX 5090 / 3070 / A100 / Ascend 910C / Mac M4</div>
+        <div class="kpi-sub">RTX 5090 / 3070 / A100 / Ascend 910C / Mac M5</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">进阶维度覆盖</div>

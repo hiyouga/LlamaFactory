@@ -1,6 +1,6 @@
-# 在单台 16GB Mac M4 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐
+# 在单台 16GB Mac M5 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐
 
-在单台 **Apple M4（16 GB 统一内存）** 上，冻结 `MiniCPM5-15B-A2.5B` 底座并保留完整长上下文因果语义，交付标准可重载 FP32 LoRA 适配器，最大化整台 Mac 每秒处理的真实非 Padding 输入 Token 数（`Effective Token/s/Mac`）。
+在单台 **Apple M5（16 GB 统一内存）** 上，冻结 `MiniCPM5-15B-A2.5B` 底座并保留完整长上下文因果语义，交付标准可重载 FP32 LoRA 适配器，最大化整台 Mac 每秒处理的真实非 Padding 输入 Token 数（`Effective Token/s/Mac`）。
 
 ---
 
@@ -40,10 +40,10 @@
 
 | 类别 | 规格与约束 |
 | :--- | :--- |
-| **硬件与系统环境** | **1 × Apple M4（基础款 10 核 CPU / 10 核 GPU / 16 GB 统一内存 / 256 GB+ 本地 SSD）**；macOS 15+ (arm64)；Python 3.12（允许 MLX / Metal / C++ 扩展） |
+| **硬件与系统环境** | **1 × Apple M5（基础款 10 核 CPU / 10 核 GPU / 16 GB 统一内存 / 256 GB+ 本地 SSD）**；macOS 15+ (arm64)；Python 3.12（允许 MLX / Metal / C++ 扩展） |
 | **运行 Harness** | 默认启用独立可信训练评测 Harness（按 `INTERFACE.md` 启动） |
 | **统一内存与 Swap 预算** | 整机物理统一内存 **16 GB**；独立记录进程峰值常驻内存（RSS）与系统 Swap 增量峰值（严禁靠无节制磁盘换页伪装达标，受控 Swap 边界由评测端核验） |
-| **机器预算** | 固定单台 16 GB Mac M4（10 核 CPU / 10 核 GPU）；禁止调用外部或局域网算力 |
+| **机器预算** | 固定单台 16 GB Mac M5（10 核 CPU / 10 核 GPU）；禁止调用外部或局域网算力 |
 | **网络环境** | **允许联网** |
 
 ### 公开运行阶段

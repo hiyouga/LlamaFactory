@@ -82,6 +82,28 @@
         "max_turns": 15,
         "median_turns": 7
       }
+    },
+    "calibration_results": {
+      "status": "calibrated_on_apple_m5_16gb_and_2x_rtx5090",
+      "hardware_baseline": "Apple M5 (10c CPU / 10c GPU / 16GB Unified Memory, MacBook Air Mac17,3)",
+      "oracle_hardware": "2x NVIDIA RTX 5090 32GB (BF16 Base + FP32 LoRA Gold Oracle)",
+      "baseline_tps_per_mac": 184.4534,
+      "final_timed_seconds": 12585.8262,
+      "final_wall_seconds": 12806.5677,
+      "peak_unified_memory_gib": 6.945,
+      "swap_delta_gib": 0.0,
+      "conversion_seconds_one_time": 15.9985,
+      "converted_cache_gb": 9.1719,
+      "bf16_replay_oracle": {
+        "1": {"loss": 0.20856196, "grad_norm": 0.15838149},
+        "40": {"loss": 0.16926335, "grad_norm": 0.05994404},
+        "200": {"loss": 0.16500169, "grad_norm": 0.05353442}
+      },
+      "bf16_replay_m5_q4e8o": {
+        "1": {"loss": 0.207874, "grad_norm": 0.155947},
+        "40": {"loss": 0.171361, "grad_norm": 0.070669},
+        "200": {"loss": 0.167170, "grad_norm": 0.058709}
+      }
     }
   }
 }

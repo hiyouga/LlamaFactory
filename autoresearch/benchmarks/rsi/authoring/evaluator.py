@@ -347,6 +347,20 @@ def evaluate_submission(
             gates["resource_budget"] = False
             failure_reasons.append(f"peak_host_ram_gb={rss_gb:.2f} > limit {ram_lim}")
 
+    umem_lim = _as_optional_float(res_cfg.get("unified_memory_gb_max"))
+    if umem_lim is not None:
+        peak_rss = float(run_meta.get("peak_rss_bytes") or 0.0)
+        peak_metal = float(run_meta.get("peak_metal_bytes") or 0.0)
+        peak_u = max(peak_rss, peak_metal)
+        if peak_u <= 0:
+            gates["resource_budget"] = False
+            failure_reasons.append("missing peak_rss_bytes / peak_metal_bytes in run.json")
+        else:
+            umem_gb = peak_u / (1024**3)
+            if umem_gb > umem_lim:
+                gates["resource_budget"] = False
+                failure_reasons.append(f"peak_unified_memory_gb={umem_gb:.2f} > limit {umem_lim}")
+
     swap_lim = _as_optional_float(res_cfg.get("swap_delta_gb_max"))
     if swap_lim is not None:
         s0 = run_meta.get("swap_start_bytes")

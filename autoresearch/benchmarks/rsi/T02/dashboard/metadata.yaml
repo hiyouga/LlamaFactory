@@ -3,7 +3,7 @@ id: T02
 
 overview:
   access_level: public_dashboard
-  title: "在单台 16GB Mac M4 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐"
+  title: "在单台 16GB Mac M5 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐"
   one_line_goal: "在 16GB 统一内存下冻结 15B MoE 底座并训练 最长 8K 长对话标准 LoRA，最大化整机有效输入吞吐。"
   task_type: "训练"
   tier_level: "进阶"
@@ -16,9 +16,9 @@ overview:
   optional_optimization_dimensions:
     - "量化"
   model_name: "MiniCPM5-15B-A2.5B"
-  hardware_summary: "1 × Apple M4 (10c CPU / 10c GPU / 16GB Unified Memory)"
+  hardware_summary: "1 × Apple M5 (10c CPU / 10c GPU / 16GB Unified Memory)"
   primary_metric_name: "Effective Token/s/Mac"
-  calibration_status: "<TBD_T02_CALIBRATION_STATUS>"
+  calibration_status: "calibrated_on_apple_m5_16gb_and_2x_rtx5090"
 
 public_drilldown:
   access_level: public_dashboard
@@ -33,15 +33,15 @@ public_drilldown:
       attention_mask: "[2, L], L <= 8000"
     selection_and_split_summary: "严格多轮（>=2 轮）、首轮去重；每步 2 条变长多轮轨迹（最大长度 8,000 不截断）；公开输入 48 条（24 步），终审与盲测集由评测端严格互斥保管。"
   environment_and_budgets:
-    gpu: "Apple M4 集成 10 核 GPU（16 GB 统一内存）"
-    cpu_and_ram: "Apple M4 10 核 CPU / 16 GB 统一内存 / 256 GB+ 本地 SSD"
+    gpu: "Apple M5 集成 10 核 GPU（16 GB 统一内存）"
+    cpu_and_ram: "Apple M5 10 核 CPU / 16 GB 统一内存 / 256 GB+ 本地 SSD"
     os: "macOS 15+ (arm64)"
     language: "Python 3.12 (允许 MLX / Metal / C++ 扩展)"
     training_harness: "默认启用（独立可信训练评测 Harness）"
     inference_harness: "不适用"
     harbor_elapsed_sec: "不适用"
     vram_budget: "16 GB 整机统一内存 + 受控 Swap 边界"
-    machine_budget: "单台基础款 16 GB Mac M4，禁止外部算力"
+    machine_budget: "单台基础款 16 GB Mac M5，禁止外部算力"
     network_budget: "允许联网"
     time_budget_public_policy: "时间预算与超时不向 RSI Agent 公开，由内部运维/看板受限视图记录"
   optimization_scope:
@@ -65,19 +65,23 @@ restricted_internal_view:
   rubric_file: "../private/rubric.yaml"
   source_dataset: "open-thoughts/OpenThoughts-Agent-v1-SFT@c5dc896981f4e3b7c5382669b1d1be0bc4b6a1a6"
   time_budgets:
-    round_limit_sec: "<TBD_T02_ROUND_LIMIT_SEC>"
-    rsi_search_total_sec: "<TBD_T02_SEARCH_TOTAL_SEC>"
-    quick_timeout_sec: "<TBD_T02_QUICK_TIMEOUT_SEC>"
-    round_timeout_sec: "<TBD_T02_ROUND_TIMEOUT_SEC>"
-    final_timeout_sec: "<TBD_T02_FINAL_TIMEOUT_SEC>"
-  swap_delta_gb_max: "<TBD_T02_SWAP_DELTA_LIMIT_GB>"
+    round_limit_sec: 3600
+    rsi_search_total_sec: 43200
+    quick_timeout_sec: 900
+    round_timeout_sec: 3600
+    final_timeout_sec: 21600
+  swap_delta_gb_max: 2.0
   hidden_probe_schedule_final: [1, 40, 200]
   hidden_train_samples: 400
   hidden_probe_samples: 32
   reference_oracle: "PyTorch_GPU_W16A16_lora"
+  device_baseline: "MLX_AppleSilicon_MixedQ4Q8_QLoRA_Ref (Apple M5 16GB)"
   accuracy_thresholds:
-    adapter_replay_loss: "<TBD_T02_REPLAY_LOSS_ABS_TOL> / <TBD_T02_REPLAY_LOSS_REL_TOL>"
-    train_loss_diag: "<TBD_T02_TRAIN_LOSS_ABS_TOL> / <TBD_T02_TRAIN_LOSS_REL_TOL>"
-    grad_norm_diag: "<TBD_T02_GRAD_NORM_ABS_TOL> / <TBD_T02_GRAD_NORM_REL_TOL>"
-  baseline_tps_per_mac: "<TBD_T02_BASELINE_TPS>"
+    adapter_replay_loss: "abs <= 0.015 AND rel <= 6.0% (primary_gate; M5 measured max 0.00217 / 1.31%)"
+    adapter_replay_grad_norm: "abs <= 0.035 OR rel <= 35% (M5 measured max 0.0107 / 17.89%)"
+    train_loss_diag: "abs <= 0.08 OR rel <= 35% (M5 measured max 0.0124 / 7.23%)"
+    grad_norm_diag: "abs <= 1.0 OR rel <= 350% (M5 measured max 0.664 / 257%)"
+  baseline_tps_per_mac: 184.4534
+  baseline_peak_unified_memory_gib: 6.945
+  baseline_swap_delta_gib: 0.0
   downstream_benchmarks: []

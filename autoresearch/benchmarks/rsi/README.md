@@ -1,6 +1,6 @@
-# LLaMA-Factory RSI Training Benchmark (v2.1 — T01 ~ T08 标准化题库)
+# LLaMA-Factory RSI Training Benchmark (v2.1 — T01 ~ T08 & T10 标准化题库)
 
-本目录落地团队《题目设计规范对齐》会议标准的**单题三层交付模板**，覆盖首批 **8 道面向小型与典型训练场景的标准化题目（T01 ~ T08）**。所有尚未实机标定的阈值、基线吞吐与超时均以显式 `<TBD_*>` 占位符标记。
+本目录落地团队《题目设计规范对齐》会议标准的**单题三层交付模板**，覆盖当前已建档的 **9 道标准化训练题目（T01 ~ T08 及 T10）**。所有尚未实机标定的阈值、基线吞吐与超时均以显式 `<TBD_*>` 占位符标记。
 
 ```text
 autoresearch/benchmarks/rsi/
@@ -25,12 +25,12 @@ autoresearch/benchmarks/rsi/
         └── statistics.json    # public_stats 与 restricted_hidden_stats 分离
 ```
 
-## 首批 8 道训练题全景总览
+## 当前已建档 9 道训练题全景总览
 
 | 题号 | 看板标准标题 | 难度与主关注点 | 组合维度标签 | 硬件环境 | 主指标 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **T01** | 在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 多轮 Agent 轨迹全参训练吞吐 | 进阶 · **多卡 / 并行** | `多卡 / 并行`、`MoE`、`多轮 Agent Task（训练）` | 2× RTX 5090 32GB (16c/128GB) | `Effective Token/s/GPU` |
-| **T02** | 在单台 16GB Mac M4 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐 | 进阶 · **长序列** | `长序列`、`MoE`、`多轮 Agent Task（训练）` *(可选: 量化)* | 1× Apple M4 16GB 统一内存 | `Effective Token/s/Mac` |
+| **T02** | 在单台 16GB Mac M5 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐 | 进阶 · **长序列** | `长序列`、`MoE`、`多轮 Agent Task（训练）` *(可选: 量化)* | 1× Apple M5 16GB 统一内存 | `Effective Token/s/Mac` |
 | **T03** | 在单卡 RTX 3070 8GB 上优化 Qwen3.5-4B 长对话低显存 LoRA 训练吞吐 | 进阶 · **量化** | `量化`、`长序列`、`多轮 Agent Task（训练）` | 1× RTX 3070 8GB (8c/32GB) | `Effective Token/s/GPU` |
 | **T04** | 在八卡 A100 80GB 上优化 Qwen4-35B-A3B 长序列全参训练吞吐 | 进阶 · **多卡 / 并行** | `多卡 / 并行`、`长序列`、`MoE` | 8× A100 SXM 80GB (64c/512GB) | `Effective Token/s/GPU` |
 | **T05** | 在双卡昇腾 910C 64GB 上优化 Qwen3.8-27B 多模态 128K 长上下文 LoRA 训练吞吐 | 进阶 · **多卡 / 并行** | `多卡 / 并行`、`长序列` | 2× Ascend 910C 64GB (32c/256GB) | `Effective Token/s/NPU` |

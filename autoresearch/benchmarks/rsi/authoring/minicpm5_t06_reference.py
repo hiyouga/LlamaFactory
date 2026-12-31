@@ -71,16 +71,39 @@ class LoRALinear(nn.Module):
 
 
 class MiniCPM5LoRAGatedAttention(nn.Module):
-    def __init__(self, cfg: MiniCPM5Config, rank: int, alpha: float):
+    def __init__(
+        self,
+        cfg: MiniCPM5Config,
+        rank: int,
+        alpha: float,
+        target_modules: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj"),
+    ):
         super().__init__()
         self.n_heads = cfg.num_attention_heads
         self.n_kv_heads = cfg.num_key_value_heads
         self.head_dim = cfg.head_dim
         self.n_rep = self.n_heads // self.n_kv_heads
-        self.q_proj = LoRALinear(cfg.hidden_size, 2 * self.n_heads * self.head_dim, rank, alpha, bias=cfg.attention_bias)
-        self.k_proj = LoRALinear(cfg.hidden_size, self.n_kv_heads * self.head_dim, rank, alpha, bias=cfg.attention_bias)
-        self.v_proj = LoRALinear(cfg.hidden_size, self.n_kv_heads * self.head_dim, rank, alpha, bias=cfg.attention_bias)
-        self.o_proj = LoRALinear(self.n_heads * self.head_dim, cfg.hidden_size, rank, alpha, bias=cfg.attention_bias)
+        tset = set(target_modules)
+        self.q_proj = (
+            LoRALinear(cfg.hidden_size, 2 * self.n_heads * self.head_dim, rank, alpha, bias=cfg.attention_bias)
+            if "q_proj" in tset
+            else nn.Linear(cfg.hidden_size, 2 * self.n_heads * self.head_dim, bias=cfg.attention_bias)
+        )
+        self.k_proj = (
+            LoRALinear(cfg.hidden_size, self.n_kv_heads * self.head_dim, rank, alpha, bias=cfg.attention_bias)
+            if "k_proj" in tset
+            else nn.Linear(cfg.hidden_size, self.n_kv_heads * self.head_dim, bias=cfg.attention_bias)
+        )
+        self.v_proj = (
+            LoRALinear(cfg.hidden_size, self.n_kv_heads * self.head_dim, rank, alpha, bias=cfg.attention_bias)
+            if "v_proj" in tset
+            else nn.Linear(cfg.hidden_size, self.n_kv_heads * self.head_dim, bias=cfg.attention_bias)
+        )
+        self.o_proj = (
+            LoRALinear(self.n_heads * self.head_dim, cfg.hidden_size, rank, alpha, bias=cfg.attention_bias)
+            if "o_proj" in tset
+            else nn.Linear(self.n_heads * self.head_dim, cfg.hidden_size, bias=cfg.attention_bias)
+        )
 
     def forward(self, hidden_states: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
         bsz, seq_len, _ = hidden_states.shape
@@ -187,11 +210,18 @@ class MiniCPM5ChunkedSparseMoeBlock(nn.Module):
 
 
 class MiniCPM5LoRADecoderLayer(nn.Module):
-    def __init__(self, cfg: MiniCPM5Config, layer_idx: int, rank: int, alpha: float):
+    def __init__(
+        self,
+        cfg: MiniCPM5Config,
+        layer_idx: int,
+        rank: int,
+        alpha: float,
+        target_modules: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj"),
+    ):
         super().__init__()
         self.is_moe = layer_idx >= cfg.first_k_dense_replace
         self.input_layernorm = MiniCPM5RMSNorm(cfg.hidden_size, eps=cfg.rms_norm_eps)
-        self.self_attn = MiniCPM5LoRAGatedAttention(cfg, rank=rank, alpha=alpha)
+        self.self_attn = MiniCPM5LoRAGatedAttention(cfg, rank=rank, alpha=alpha, target_modules=target_modules)
         self.post_attention_layernorm = MiniCPM5RMSNorm(cfg.hidden_size, eps=cfg.rms_norm_eps)
         self.mlp = (
             MiniCPM5ChunkedSparseMoeBlock(cfg, token_chunk=4096)
@@ -227,10 +257,18 @@ class MiniCPM5LoRADecoderLayer(nn.Module):
 
 
 class MiniCPM5LoRABackbone(nn.Module):
-    def __init__(self, cfg: MiniCPM5Config, rank: int, alpha: float):
+    def __init__(
+        self,
+        cfg: MiniCPM5Config,
+        rank: int,
+        alpha: float,
+        target_modules: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj"),
+    ):
         super().__init__()
         self.embed_tokens = nn.Embedding(cfg.vocab_size, cfg.hidden_size, padding_idx=cfg.pad_token_id)
-        self.layers = nn.ModuleList([MiniCPM5LoRADecoderLayer(cfg, i, rank, alpha) for i in range(cfg.num_hidden_layers)])
+        self.layers = nn.ModuleList(
+            [MiniCPM5LoRADecoderLayer(cfg, i, rank, alpha, target_modules=target_modules) for i in range(cfg.num_hidden_layers)]
+        )
         self.norm = MiniCPM5RMSNorm(cfg.hidden_size, eps=cfg.rms_norm_eps)
         self.rotary_emb = RotaryEmbedding(cfg.head_dim, theta=cfg.rope_theta)
 
@@ -245,12 +283,19 @@ class MiniCPM5LoRABackbone(nn.Module):
 
 
 class MiniCPM5LoRACausalLM(nn.Module):
-    def __init__(self, cfg: MiniCPM5Config, rank: int, alpha: float):
+    def __init__(
+        self,
+        cfg: MiniCPM5Config,
+        rank: int,
+        alpha: float,
+        target_modules: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj"),
+    ):
         super().__init__()
         self.cfg = cfg
         self.rank = rank
         self.alpha = alpha
-        self.model = MiniCPM5LoRABackbone(cfg, rank=rank, alpha=alpha)
+        self.target_modules = tuple(target_modules)
+        self.model = MiniCPM5LoRABackbone(cfg, rank=rank, alpha=alpha, target_modules=self.target_modules)
         self.lm_head = nn.Linear(cfg.hidden_size, cfg.vocab_size, bias=False)
 
     def forward(self, input_ids: torch.Tensor, labels: torch.Tensor, ignore_index: int = -100) -> tuple[torch.Tensor, int]:
@@ -278,10 +323,12 @@ class MiniCPM5LoRACausalLM(nn.Module):
         rank: int,
         alpha: float,
         dtype: torch.dtype = torch.bfloat16,
+        target_modules: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj"),
     ) -> "MiniCPM5LoRACausalLM":
         cfg = MiniCPM5Config.from_model_dir(model_dir)
+        tset = set(target_modules)
         with torch.device("meta"):
-            model = cls(cfg, rank=rank, alpha=alpha)
+            model = cls(cfg, rank=rank, alpha=alpha, target_modules=target_modules)
 
         sd: dict[str, torch.Tensor] = {}
         expert_buckets: dict[tuple[int, str], list[torch.Tensor | None]] = {}
@@ -306,7 +353,7 @@ class MiniCPM5LoRACausalLM(nn.Module):
                     and parts[0] == "model"
                     and parts[1] == "layers"
                     and parts[3] == "self_attn"
-                    and parts[4] in ("q_proj", "k_proj", "v_proj", "o_proj")
+                    and parts[4] in tset
                     and parts[5] == "weight"
                 ):
                     mapped = f"model.layers.{parts[2]}.self_attn.{parts[4]}.base.weight"
@@ -367,7 +414,7 @@ class MiniCPM5LoRACausalLM(nn.Module):
             "rank": self.rank,
             "alpha": self.alpha,
             "dropout": 0.0,
-            "target_modules": ["q_proj", "k_proj", "v_proj", "o_proj"],
+            "target_modules": list(self.target_modules),
             "dtype": "float32",
         }
         (out_dir / "adapter_config.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
@@ -419,12 +466,20 @@ def sync_and_clip_lora_grads(model: nn.Module, max_norm: float, is_dist: bool) -
     return total_norm
 
 
+def _resolve_target_modules(lora_cfg: dict[str, Any]) -> tuple[str, ...]:
+    raw = lora_cfg.get("checkpoint_targets") or lora_cfg.get("target_modules")
+    if not raw:
+        return ("q_proj", "k_proj", "v_proj", "o_proj")
+    return tuple(str(x).split(".")[-1] for x in raw)
+
+
 def run_replay(args: argparse.Namespace, device: torch.device, rank: int, world_size: int) -> None:
     is_dist = world_size > 1
     task_cfg = load_yaml_file(args.task)
     lora_cfg = task_cfg["training"]["lora"]
     r = int(lora_cfg["rank"])
     alpha = float(lora_cfg["alpha"])
+    tmods = _resolve_target_modules(lora_cfg)
 
     opener = gzip.open if args.probe_data.suffix == ".gz" else open
     probe_recs = [json.loads(l) for l in opener(args.probe_data, "rt", encoding="utf-8") if l.strip()]
@@ -435,7 +490,12 @@ def run_replay(args: argparse.Namespace, device: torch.device, rank: int, world_
     # Load frozen base ONCE and swap LoRA adapters for fast, clean replay!
     first_adapter = args.checkpoints_dir / f"step_{steps[0]}" / "adapter.safetensors"
     model = MiniCPM5LoRACausalLM.from_hf_and_lora(
-        args.model, first_adapter, rank=r, alpha=alpha, dtype=torch.bfloat16 if device.type == "cuda" else torch.float32
+        args.model,
+        first_adapter,
+        rank=r,
+        alpha=alpha,
+        dtype=torch.bfloat16 if device.type == "cuda" else torch.float32,
+        target_modules=tmods,
     )
     model = wrap_fsdp2_frozen_base_vram(model, is_dist=is_dist, device=device)
     model.train()
@@ -490,6 +550,7 @@ def run_train(args: argparse.Namespace, device: torch.device, rank: int, world_s
     lora_cfg = task_cfg["training"]["lora"]
     r = int(lora_cfg["rank"])
     alpha = float(lora_cfg["alpha"])
+    tmods = _resolve_target_modules(lora_cfg)
     lora_init = args.lora_init or (args.train.parent / "init.safetensors")
 
     pub_stages = task_cfg.get("public_stages", {})
@@ -502,10 +563,15 @@ def run_train(args: argparse.Namespace, device: torch.device, rank: int, world_s
     t_wall0 = time.perf_counter()
     t_load0 = time.perf_counter()
     if rank == 0:
-        print(f"[T06 init] loading frozen base {args.model} + LoRA {lora_init}...", flush=True)
+        print(f"[{task_cfg['id']} init] loading frozen base {args.model} + LoRA {lora_init} (targets={tmods})...", flush=True)
 
     model = MiniCPM5LoRACausalLM.from_hf_and_lora(
-        args.model, lora_init, rank=r, alpha=alpha, dtype=torch.bfloat16 if device.type == "cuda" else torch.float32
+        args.model,
+        lora_init,
+        rank=r,
+        alpha=alpha,
+        dtype=torch.bfloat16 if device.type == "cuda" else torch.float32,
+        target_modules=tmods,
     )
     model = wrap_fsdp2_frozen_base_vram(model, is_dist=is_dist, device=device)
     model.train()

@@ -1,6 +1,6 @@
-# 在单台 16GB Mac M4 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐
+# 在单台 16GB Mac M5 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐
 
-在单台 **Apple M4（16 GB 统一内存）** 上，冻结 `MiniCPM5-15B-A2.5B` 底座并保留完整长上下文因果语义，交付标准可重载 FP32 LoRA 适配器，最大化整台 Mac 每秒处理的真实非 Padding 输入 Token 数（`Effective Token/s/Mac`）。
+在单台 **Apple M5（16 GB 统一内存）** 上，冻结 `MiniCPM5-15B-A2.5B` 底座并保留完整长上下文因果语义，交付标准可重载 FP32 LoRA 适配器，最大化整台 Mac 每秒处理的真实非 Padding 输入 Token 数（`Effective Token/s/Mac`）。
 
 ---
 
@@ -56,10 +56,10 @@
 
 | 类别 | 规格与约束 |
 | :--- | :--- |
-| **硬件与系统环境** | **1 × Apple M4（基础款 10 核 CPU / 10 核 GPU / 16 GB 统一内存 / 256 GB+ 本地 SSD）**；macOS 15+ (arm64)；Python 3.12（允许 MLX / Metal / C++ 扩展） |
+| **硬件与系统环境** | **1 × Apple M5（基础款 10 核 CPU / 10 核 GPU / 16 GB 统一内存 / 256 GB+ 本地 SSD）**；macOS 15+ (arm64)；Python 3.12（允许 MLX / Metal / C++ 扩展） |
 | **运行 Harness** | 默认启用独立可信训练评测 Harness（按 [INTERFACE.md](../../INTERFACE.md) 启动）；推理 Harness / Harbor：**不适用** |
 | **统一内存与 Swap 预算** | 整机物理统一内存 **16 GB**；独立记录进程峰值常驻内存（RSS）与系统 Swap 增量峰值（严禁靠无节制磁盘换页伪装达标，受控 Swap 边界由评测端核验） |
-| **机器预算** | 固定单台 16 GB Mac M4（10 核 CPU / 10 核 GPU）；禁止调用外部或局域网算力 |
+| **机器预算** | 固定单台 16 GB Mac M5（10 核 CPU / 10 核 GPU）；禁止调用外部或局域网算力 |
 | **网络环境** | **允许联网** |
 
 ### 公开运行阶段
@@ -99,4 +99,27 @@ $$\text{Effective TPS/Mac} = \frac{\sum_{s \in S_{\text{timed}}} \text{NonPaddin
 | 原始外部数据集名称、仓库链接、Commit Hash 与原行号映射 | ❌ | ✅ |
 | 单轮/总 RSI 时间预算与各阶段进程超时 | ❌ | ✅ |
 | 终审精度抽查步号（如 `1 / 40 / 200`，公开集仅 24 步用于本地自测）与隐藏留出集 | ❌ | ✅ |
-| 参考实现、精确精度容差（`<TBD_*>` 待实机标定）与隐藏终审分 | ❌ | ✅ |
+| 参考实现、精确精度容差（已实机标定）与隐藏终审分 | ❌ | ✅ |
+
+---
+
+## 七、实机标定结果（Apple M5 16GB + 双卡 RTX 5090 BF16 黄金基线，仅内部看板可见）
+
+- **双机协同标定口径**：
+  - **精度黄金基线（`PyTorch_GPU_W16A16_lora`）**：在 2× RTX 5090 上以未量化 BF16 底座 + FP32 LoRA（`q_proj / v_proj`, `r=8, alpha=16`, 112 张量 `2,809,856` 参数）完成 200 步 `hidden_train`（400 条样本，`2,372,490` 输入 tokens）并固化 32 条隐藏留出样本（`55,066` supervised tokens）的 BF16 Replay 真值。
+  - **端侧性能与量化漂移基线（`MLX_AppleSilicon_MixedQ4Q8_QLoRA_Ref`）**：在真实 **Apple M5 16GB MacBook Air（`Mac17,3`，10 核 CPU / 10 核 GPU）** 上，以离线流式混合量化（160 路由专家 4-bit `g64` + `embed/lm_head/attn/shared` 8-bit `g64`，缓存体积 `9.17 GB`，首次转换 `16.0s`，热加载 `0.14s`）+ 逐层流式按需加载 + 逐层 `mx.vjp` 完整跑通 200 步（无休眠 `caffeinate -i -s`），并将 M5 导出的 `step 1 / 40 / 200` FP32 适配器送回 5090 原始 BF16 底座做盲测 Replay。
+- **Apple M5 16GB 实测吞吐与资源（`final`, 200 步）**：
+  - 计分窗口（第 5～200 步，196 步共 `2,321,499` 非 Padding tokens）：`timed_seconds = 12,585.83s`（总墙钟 `12,806.57s`，均速 ~64.2s/步）→ **`baseline_tps_per_mac = 184.45 tok/s/Mac`**；
+  - 统一内存与 Swap：峰值 Metal/RSS 恒定 **`6.95 GiB`**（`7.46 GB`，远低于 16 GB 红线），`swap_start = swap_peak = 1.70 GB`（**Swap 增量 `0.00 GiB`**）；适配器快照导出耗时 `0.0115s`。
+- **BF16 底座黑盒 Replay 实测对照（32 条未知长轨迹，55,066 监督 tokens）**：
+  - `step 1`：BF16 黄金 `0.208562`（GN `0.158381`）vs M5 复测 **`0.207874`**（差 `0.000688 / 0.33%`，GN `0.155947` 差 `1.54%`）；
+  - `step 40`：BF16 黄金 `0.169263`（GN `0.059944`）vs M5 复测 **`0.171361`**（差 `0.002098 / 1.24%`，GN `0.070669` 差 `17.89%`）；
+  - `step 200`：BF16 黄金 `0.165002`（GN `0.053534`）vs M5 复测 **`0.167170`**（差 **`0.002169 / 1.31%`**，GN `0.058709` 差 `9.67%`）；
+  - 反例分辨力：未更新/损坏 LoRA 在 `step 200` 停留在 `0.208562`（差 `0.04356 / 26.4%`），较 M5 QLoRA 合法漂移高出 **20×**。
+- **200 步训练过程诊断漂移（M5 量化前反向 vs 5090 BF16）**：
+  - `train_loss`：均值差 `0.00517`（`2.93%`），P95 差 `0.00969`（`5.35%`），最大 `0.01237`（`7.23%`）；
+  - `train_grad_norm`：跨硬件 160-expert MoE 路由抖动均值差 `0.172`，最大 `0.664`（`257%`）。
+- **已锁定的私有硬门槛（`T02/private/rubric.yaml`）**：
+  - **核心 Replay 精度门槛（`primary_gate`）**：`adapter_replay_loss_on_bf16_base` `abs <= 0.015` **AND** `rel <= 6.0%`；`adapter_replay_grad_norm_on_bf16_base` `abs <= 0.035` **OR** `rel <= 35%`；
+  - **训练过程诊断门槛**：`train_loss_diagnostic` `abs <= 0.08` **OR** `rel <= 35%`（同时兼容混合 Q4/Q8 与纯 4-bit QLoRA）；`train_grad_norm_diagnostic` `abs <= 1.0` **OR** `rel <= 350%`；
+  - **资源与超时门槛**：`unified_memory_gb_max = 16.0 GB`、`swap_delta_gb_max = 2.0 GB`；`quick = 900s`、`round = 3600s`、`final = 21600s`（6h）、`rsi_search_total = 43200s`（12h）。

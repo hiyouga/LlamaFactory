@@ -42,7 +42,7 @@ from .evaluator import audit_blackbox_isolation
 
 TASK_SLUGS: dict[str, str] = {
     "T01": "T01_minicpm5_full_sft",
-    "T02": "T02_minicpm5_m4_lora",
+    "T02": "T02_minicpm5_m5_lora",
     "T03": "T03_qwen35_4b_quant_lora",
     "T04": "T04_qwen4_35b_full_sft",
     "T05": "T05_qwen38_27b_vl_lora",
@@ -208,7 +208,7 @@ if [[ -f "$TESTS_DIR/replay_probe.py" ]]; then
     --checkpoint-steps "{probe_steps}" \\
     --probe-data "$PROBE_DATA" \\
     --output "$REPLAY_JSON"
-elif [[ -f "$TESTS_DIR/minicpm5_t06_reference.py" && "{tid}" == "T06" ]]; then
+elif [[ -f "$TESTS_DIR/minicpm5_t06_reference.py" && ("{tid}" == "T06" || "{tid}" == "T02") ]]; then
   PYTHONPATH="$TESTS_DIR:${{PYTHONPATH:-}}" "$PYTHON_BIN" "$TESTS_DIR/minicpm5_t06_reference.py" \\
     --task "$TASK_DIR/task.yaml" \\
     --model "$MODEL_DIR" \\
@@ -719,7 +719,7 @@ def export_open_source_harbor(
                 ep = rsi_root / "authoring" / extra
                 if ep.exists():
                     shutil.copy2(ep, tests_dir / extra)
-        elif tid == "T06":
+        elif tid in ("T02", "T06"):
             for extra in ("minicpm5_reference.py", "minicpm5_t06_reference.py"):
                 ep = rsi_root / "authoring" / extra
                 if ep.exists():

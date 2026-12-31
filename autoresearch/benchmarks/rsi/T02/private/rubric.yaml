@@ -11,14 +11,14 @@ data_provenance:
   sample_id_mapping_file: "private/hidden_data/sample_id_map.json"
 
 time_budgets_internal:
-  round_limit_sec: "<TBD_T02_ROUND_LIMIT_SEC>"
-  rsi_search_total_sec: "<TBD_T02_SEARCH_TOTAL_SEC>"
-  quick_timeout_sec: "<TBD_T02_QUICK_TIMEOUT_SEC>"
-  round_timeout_sec: "<TBD_T02_ROUND_TIMEOUT_SEC>"
-  final_timeout_sec: "<TBD_T02_FINAL_TIMEOUT_SEC>"
+  round_limit_sec: 3600
+  rsi_search_total_sec: 43200
+  quick_timeout_sec: 900
+  round_timeout_sec: 3600
+  final_timeout_sec: 21600
 
 hidden_stages:
-  # Local self-check uses quick (1-2 steps) + round (24 steps); official grading runs ONLY 200-step final.
+  # Local self-check uses quick (2 steps) + round (24 steps); official grading runs ONLY 200-step final.
   final:
     steps: 200
     horizon: 200
@@ -36,29 +36,46 @@ reference_oracle:
   compare_every_update: true
   adapter_replay_on_bf16_base: true
   delta_w_check_enabled: false
+  oracle_file: "private/hidden_data/reference_oracle.json"
+  device_baseline_implementation: "MLX_AppleSilicon_MixedQ4Q8_QLoRA_Ref"
+  device_baseline_hardware: "Apple M5 (10c CPU / 10c GPU / 16GB Unified Memory, MacBook Air Mac17,3)"
 
 accuracy_gates:
-  calibration_status: pending_hardware_calibration
+  calibration_status: calibrated_on_apple_m5_16gb_and_2x_rtx5090
   error_formulas:
     abs: "abs(x_cand - x_ref)"
     rel: "abs(x_cand - x_ref) / max(abs(x_ref), 1e-8)"
   adapter_replay_loss_on_bf16_base:
-    abs_max: "<TBD_T02_REPLAY_LOSS_ABS_TOL>"
-    rel_max: "<TBD_T02_REPLAY_LOSS_REL_TOL>"
+    # Primary hard gate: M5 Q4/Q8 adapter replayed on untouched 5090 BF16 base drifted at most
+    # 0.002169 (1.31%) at step 200 (0.167170 vs 0.165002), while zero-update LoRA stays at 0.208562
+    # (0.04356 / 26.4%). Gate gives ~6x headroom for pure-4-bit QLoRA while blocking collapsed adapters.
+    abs_max: 0.015
+    rel_max: 0.06
+    combine: both
     primary_gate: true
+  adapter_replay_grad_norm_on_bf16_base:
+    # M5 Q4/Q8 replay grad_norm drift: step 1 = 0.00243 (1.54%), step 40 = 0.01073 (17.89%),
+    # step 200 = 0.00517 (9.67%); zero-update LoRA at step 200 is 0.15838 vs 0.05353 (0.1048 / 195.8%).
+    abs_max: 0.035
+    rel_max: 0.35
+    combine: either
   train_loss_diagnostic:
-    abs_max: "<TBD_T02_TRAIN_LOSS_ABS_TOL>"
-    rel_max: "<TBD_T02_TRAIN_LOSS_REL_TOL>"
+    # Local quantized training loss diagnostic (M5 mixed Q4/Q8 max=0.01237 / 7.23%; pure 4-bit ~0.075).
+    abs_max: 0.08
+    rel_max: 0.35
+    combine: either
   train_grad_norm_diagnostic:
-    abs_max: "<TBD_T02_GRAD_NORM_ABS_TOL>"
-    rel_max: "<TBD_T02_GRAD_NORM_REL_TOL>"
+    # Local quantized 160-expert MoE cross-hardware grad_norm diagnostic (M5 Q4/Q8 max=0.664 / 257%).
+    abs_max: 1.0
+    rel_max: 3.5
+    combine: either
   downstream_benchmarks:
     enabled: false
     list: []
 
 resource_gates:
   unified_memory_gb_max: 16.0
-  swap_delta_gb_max: "<TBD_T02_SWAP_DELTA_LIMIT_GB>"
+  swap_delta_gb_max: 2.0
   outer_wall_clock_min_ratio: 0.95
 
 scoring:
@@ -66,4 +83,4 @@ scoring:
   tradeoff_policy: hard_gates_then_single_metric_rank
   score_if_any_gate_fails: 0.0
   primary_metric: effective_tps_per_mac
-  baseline_tps_per_mac: "<TBD_T02_BASELINE_TPS>"
+  baseline_tps_per_mac: 184.4534

@@ -1,7 +1,7 @@
 schema: rsi.training.public.v2.1
 id: T02
-title: "在单台 16GB Mac M4 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐"
-one_line_goal: "在单台 Apple M4 16GB 统一内存约束下，冻结 MiniCPM5-15B-A2.5B 底座并交付标准 FP32 LoRA 适配器，最大化整机有效输入 token 吞吐。"
+title: "在单台 16GB Mac M5 上优化 MiniCPM5-15B-A2.5B 长对话 LoRA 训练吞吐"
+one_line_goal: "在单台 Apple M5 16GB 统一内存约束下，冻结 MiniCPM5-15B-A2.5B 底座并交付标准 FP32 LoRA 适配器，最大化整机有效输入 token 吞吐。"
 
 classification:
   task_type: training
@@ -21,7 +21,7 @@ environment:
   os: "macOS 15+ (arm64)"
   language: "Python 3.12 (MLX / Metal / C++ / Accelerate extensions allowed)"
   accelerator:
-    device: "Apple M4"
+    device: "Apple M5"
     count: 1
     cpu_cores: 10
     gpu_cores: 10
