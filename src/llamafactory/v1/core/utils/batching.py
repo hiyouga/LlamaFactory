@@ -63,6 +63,12 @@ def _collate_micro_batch(micro_batch: list[ModelInput], cutoff_len: int) -> Batc
     """Pad/truncate then collate one micro batch (text fields stacked, MM features dim-0 concat)."""
     padded = pad_and_truncate(micro_batch, cutoff_len)
     standard_samples = [{k: v for k, v in s.items() if k not in _MULTIMODAL_PASSTHROUGH_KEYS} for s in padded]
+    # default_collate takes its keys from the first row. Text-only rows omit the modality markers.
+    if any("mm_token_type_ids" in sample for sample in standard_samples):
+        for sample in standard_samples:
+            if "mm_token_type_ids" not in sample:
+                sample["mm_token_type_ids"] = torch.zeros_like(sample["input_ids"])
+
     collated = default_collate(standard_samples)
     for key in _MULTIMODAL_PASSTHROUGH_KEYS:
         tensors = [s[key] for s in padded if key in s]
