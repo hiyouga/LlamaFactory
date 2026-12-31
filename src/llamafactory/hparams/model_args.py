@@ -371,6 +371,10 @@ class ExportArguments:
         default="cpu",
         metadata={"help": "The device used in model export, use `auto` to accelerate exporting."},
     )
+    export_seed: int = field(
+        default=42,
+        metadata={"help": "Seed for loading adapters during export. Use the training seed for randomized PiSSA."},
+    )
     export_quantization_bit: int | None = field(
         default=None,
         metadata={"help": "The number of bits to quantize the exported model."},

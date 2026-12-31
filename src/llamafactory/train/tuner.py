@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import torch
 import torch.distributed as dist
-from transformers import EarlyStoppingCallback, PreTrainedModel
+from transformers import EarlyStoppingCallback, PreTrainedModel, set_seed
 
 from ..data import get_template_and_fix_tokenizer
 from ..extras import logging
@@ -185,6 +185,10 @@ def export_model(args: Optional[dict[str, Any]] = None) -> None:
 
     if model_args.adapter_name_or_path is not None and model_args.export_quantization_bit is not None:
         raise ValueError("Please merge adapters before quantizing the model.")
+
+    if model_args.adapter_name_or_path is not None:
+        # PEFT reruns randomized SVD to reconstruct the residual base weights for PiSSA.
+        set_seed(model_args.export_seed)
 
     tokenizer_module = load_tokenizer(model_args)
     tokenizer = tokenizer_module["tokenizer"]
