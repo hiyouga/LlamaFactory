@@ -19,6 +19,7 @@ import inspect
 import math
 import os
 import re
+import struct
 from copy import copy, deepcopy
 from dataclasses import dataclass
 from io import BytesIO
@@ -2324,13 +2325,15 @@ class Qwen2VLPlugin(BasePlugin):
             "frames_indices": frames_indices,
         }
 
-    def _get_qwen_video_size_after_regularization(
+    def _get_qwen_size_after_regularization(
         self, width: int, height: int, image_max_pixels: int, image_min_pixels: int
     ) -> tuple[int, int]:
-        r"""Compute the frame size produced by Qwen-VL image regularization."""
+        r"""Compute the image or video frame size produced by Qwen-VL regularization."""
         if (width * height) > image_max_pixels:
             resize_factor = math.sqrt(image_max_pixels / (width * height))
             width, height = int(width * resize_factor), int(height * resize_factor)
+            if min(width, height) == 0:
+                raise ValueError("height and width must be > 0")  # Same as PIL.Image.resize.
 
         if (width * height) < image_min_pixels:
             resize_factor = math.sqrt(image_min_pixels / (width * height))
@@ -2448,7 +2451,7 @@ class Qwen2VLPlugin(BasePlugin):
             if metadata is None:
                 return None
 
-            width, height = self._get_qwen_video_size_after_regularization(
+            width, height = self._get_qwen_size_after_regularization(
                 metadata["width"], metadata["height"], image_max_pixels, image_min_pixels
             )
             num_frames = len(metadata["sample_indices"])
@@ -2494,6 +2497,70 @@ class Qwen2VLPlugin(BasePlugin):
 
         return {"video_grid_thw": video_metadata["video_grid_thw"]}
 
+    def _get_static_image_size(self, image: "ImageInput") -> tuple[int, int] | None:
+        if isinstance(image, ImageObject):
+            # TIFF orientation and multi-frame formats can depend on the decoder.
+            if image.format not in (None, "JPEG", "PNG") or getattr(image, "is_animated", False):
+                return None
+            # On PNGs without EXIF, getexif() can load the pixels to look for trailing metadata.
+            if image.info.keys() & {"exif", "Raw profile type exif", "xmp", "XML:com.adobe.xmp"}:
+                try:
+                    if image.getexif().get(274, 1) != 1:  # EXIF Orientation
+                        return None
+                except (OSError, SyntaxError, TypeError, ValueError, struct.error):
+                    return None
+            return image.size
+
+        if isinstance(image, dict):
+            image = image["bytes"] if image["bytes"] is not None else image["path"]
+        if not isinstance(image, (str, bytes)):
+            return None
+
+        with Image.open(BytesIO(image) if isinstance(image, bytes) else image) as opened_image:
+            return self._get_static_image_size(opened_image)
+
+    def _get_image_grid(self, images: list["ImageInput"], processor: "MMProcessor") -> Optional["torch.Tensor"]:
+        image_processor = processor.image_processor
+        # Custom processors may crop, tile, or resize differently for the same source dimensions.
+        if type(image_processor).__module__.rpartition(".")[0] != "transformers.models.qwen2_vl":
+            return None
+        if not image_processor.do_resize:
+            return None
+
+        size = image_processor.size
+        min_pixels, max_pixels = size["shortest_edge"], size["longest_edge"]
+        # Older transformers processors can override size at preprocessing time.
+        if getattr(image_processor, "min_pixels", None) not in (None, min_pixels) or getattr(
+            image_processor, "max_pixels", None
+        ) not in (None, max_pixels):
+            return None
+
+        if type(image_processor).__module__.endswith(".image_processing_pil_qwen2_vl"):
+            from transformers.models.qwen2_vl.image_processing_pil_qwen2_vl import smart_resize
+        else:
+            from transformers.models.qwen2_vl.image_processing_qwen2_vl import smart_resize
+
+        patch_size = image_processor.patch_size
+        image_max_pixels = getattr(processor, "image_max_pixels", 768 * 768)
+        image_min_pixels = getattr(processor, "image_min_pixels", 32 * 32)
+        image_grid_thw = []
+        for image in images:
+            image_size = self._get_static_image_size(image)
+            if image_size is None:
+                return None
+
+            width, height = self._get_qwen_size_after_regularization(*image_size, image_max_pixels, image_min_pixels)
+            resized_height, resized_width = smart_resize(
+                height,
+                width,
+                factor=patch_size * image_processor.merge_size,
+                min_pixels=min_pixels,
+                max_pixels=max_pixels,
+            )
+            image_grid_thw.append([1, resized_height // patch_size, resized_width // patch_size])
+
+        return torch.tensor(image_grid_thw, dtype=torch.long)
+
     def _get_mm_token_metadata(
         self,
         images: list["ImageInput"],
@@ -2506,7 +2573,11 @@ class Qwen2VLPlugin(BasePlugin):
 
         mm_inputs = {}
         if len(images) != 0:
-            mm_inputs.update(self._get_mm_inputs(images, [], [], processor))
+            image_grid = self._get_image_grid(images, processor)
+            if image_grid is None:
+                mm_inputs.update(self._get_mm_inputs(images, [], [], processor))
+            else:
+                mm_inputs["image_grid_thw"] = image_grid
 
         if len(videos) != 0:
             video_inputs = self._get_video_token_metadata(videos, processor)
