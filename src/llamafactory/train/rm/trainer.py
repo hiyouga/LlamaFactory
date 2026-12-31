@@ -26,6 +26,7 @@ from typing_extensions import override
 
 from ...extras import logging
 from ...extras.packages import is_transformers_version_greater_than
+from ...model.model_utils.valuehead import RewardModelWithValueHead
 from ..callbacks import FixValueHeadModelCallback, SaveProcessorCallback
 from ..trainer_utils import create_custom_optimizer, create_custom_scheduler
 
@@ -95,7 +96,17 @@ class PairwiseTrainer(Trainer):
         Note that the first element will be removed from the output tuple.
         See: https://github.com/huggingface/transformers/blob/v4.40.0/src/transformers/trainer.py#L3842
         """
-        _, _, values = model(**inputs, output_hidden_states=True, return_dict=True, use_cache=False)
+        forward_kwargs = {"output_hidden_states": True, "return_dict": True, "use_cache": False}
+        # Leave unverified wrappers and compiled forwards on the normal TRL path.
+        if (
+            type(model) is RewardModelWithValueHead
+            and not self.is_deepspeed_enabled
+            and not self.is_fsdp_enabled
+            and not self.args.torch_compile
+        ):
+            forward_kwargs["reward_values_only"] = True
+
+        _, _, values = model(**inputs, **forward_kwargs)
         batch_size = inputs["input_ids"].size(0) // 2
         chosen_masks, rejected_masks = torch.split(inputs["attention_mask"], batch_size, dim=0)
         chosen_rewards, rejected_rewards = torch.split(values, batch_size, dim=0)

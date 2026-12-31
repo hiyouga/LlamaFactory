@@ -40,7 +40,7 @@ from .model_utils.liger_kernel import apply_liger_kernel
 from .model_utils.misc import register_autoclass
 from .model_utils.mod import convert_pretrained_model_to_mod, load_mod_pretrained_model
 from .model_utils.unsloth import load_unsloth_peft_model, load_unsloth_pretrained_model
-from .model_utils.valuehead import load_valuehead_params
+from .model_utils.valuehead import RewardModelWithValueHead, load_valuehead_params
 from .patcher import patch_config, patch_model, patch_processor, patch_tokenizer, patch_valuehead_model
 
 
@@ -294,7 +294,10 @@ def load_model(
     model = init_adapter(config, model, model_args, finetuning_args, is_trainable)
 
     if add_valuehead:
-        model = AutoModelForCausalLMWithValueHead.from_pretrained(model)
+        valuehead_cls = (
+            RewardModelWithValueHead if finetuning_args.stage == "rm" else AutoModelForCausalLMWithValueHead
+        )
+        model = valuehead_cls.from_pretrained(model)
         patch_valuehead_model(model)
 
         if model_args.adapter_name_or_path is not None:
