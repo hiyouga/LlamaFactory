@@ -216,6 +216,8 @@ llamafactory-cli webchat examples/inference/qwen3_lora_sft.yaml
 llamafactory-cli api examples/inference/qwen3_lora_sft.yaml
 ```
 
+For templates that support thinking mode, a `/v1/chat/completions` request can override the server's `enable_thinking` setting with `"chat_template_kwargs": {"enable_thinking": false}`. This applies to both streaming and non-streaming requests. Omit the field or use `null` to use the server setting.
+
 ### Extras
 
 #### Full-Parameter Fine-Tuning using GaLore

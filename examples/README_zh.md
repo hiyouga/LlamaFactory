@@ -216,6 +216,8 @@ llamafactory-cli webchat examples/inference/qwen3_lora_sft.yaml
 llamafactory-cli api examples/inference/qwen3_lora_sft.yaml
 ```
 
+如果当前模板支持思考模式，可在 `/v1/chat/completions` 请求中通过 `"chat_template_kwargs": {"enable_thinking": false}` 覆盖服务端的 `enable_thinking` 设置。该选项适用于流式和非流式请求，省略字段或设为 `null` 时使用服务端的设置。
+
 ### 杂项
 
 #### 使用 GaLore 进行全参数训练

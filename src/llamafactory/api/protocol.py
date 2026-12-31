@@ -16,7 +16,7 @@ import time
 from enum import StrEnum, unique
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 
 @unique
@@ -94,7 +94,12 @@ class ChatCompletionMessage(BaseModel):
     tool_calls: list[FunctionCall] | None = None
 
 
+class ChatTemplateKwargs(BaseModel):
+    enable_thinking: StrictBool | None = None
+
+
 class ChatCompletionRequest(BaseModel):
+    chat_template_kwargs: ChatTemplateKwargs | None = None
     model: str
     messages: list[ChatMessage]
     tools: list[FunctionAvailable] | None = None
