@@ -20,6 +20,7 @@ from packaging import version
 from typing_extensions import override
 
 from ..data import get_template_and_fix_tokenizer
+from ..data.mm_plugin import get_vllm_video_inputs
 from ..extras import logging
 from ..extras.constants import AUDIO_PLACEHOLDER, IMAGE_PLACEHOLDER, VIDEO_PLACEHOLDER, EngineName
 from ..extras.misc import get_device_count
@@ -186,6 +187,7 @@ class VllmEngine(BaseEngine):
         sampling_params = SamplingParams(**sampling_kwargs)
 
         multi_modal_data = {}
+        video_metadata_kwargs = None
         if images is not None:  # add image features
             multi_modal_data["image"] = self.template.mm_plugin._regularize_images(
                 images,
@@ -194,13 +196,14 @@ class VllmEngine(BaseEngine):
             )["images"]
 
         if videos is not None:
-            multi_modal_data["video"] = self.template.mm_plugin._regularize_videos(
+            multi_modal_data["video"], video_metadata_kwargs = get_vllm_video_inputs(
+                self.template.mm_plugin,
                 videos,
                 image_max_pixels=self.model_args.video_max_pixels,
                 image_min_pixels=self.model_args.video_min_pixels,
                 video_fps=self.model_args.video_fps,
                 video_maxlen=self.model_args.video_maxlen,
-            )["videos"]
+            )
 
         if audios is not None:
             audio_data = self.template.mm_plugin._regularize_audios(
@@ -209,8 +212,12 @@ class VllmEngine(BaseEngine):
             )
             multi_modal_data["audio"] = zip(audio_data["audios"], audio_data["sampling_rates"])
 
+        inputs = {"prompt_token_ids": prompt_ids, "multi_modal_data": multi_modal_data or None}
+        if video_metadata_kwargs is not None:
+            inputs["mm_processor_kwargs"] = video_metadata_kwargs
+
         result_generator = self.model.generate(
-            {"prompt_token_ids": prompt_ids, "multi_modal_data": multi_modal_data or None},
+            inputs,
             sampling_params=sampling_params,
             request_id=request_id,
             lora_request=self.lora_request,

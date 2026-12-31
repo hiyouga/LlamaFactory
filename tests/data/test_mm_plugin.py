@@ -21,7 +21,7 @@ import pytest
 import torch
 from PIL import Image
 
-from llamafactory.data.mm_plugin import get_mm_plugin
+from llamafactory.data.mm_plugin import get_mm_plugin, get_vllm_video_inputs
 from llamafactory.extras.packages import is_pyav_available, is_transformers_version_greater_than
 from llamafactory.hparams import get_infer_args
 from llamafactory.model import load_tokenizer
@@ -468,6 +468,58 @@ def test_qwen3_vl_plugin():
         },
         {"role": "assistant", "content": "They are different."},
     ]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize("name", ["qwen3_vl", "glm4v"])
+def test_vllm_video_inputs_keep_separate_metadata(name):
+    plugin = get_mm_plugin(name=name, video_token="<video>")
+    first = [Image.new("RGB", (32, 32), "red")] * 3
+    second = [Image.new("RGB", (32, 32), "blue")] * 2
+    items, kwargs = get_vllm_video_inputs(
+        plugin, [first, second], image_max_pixels=4096, image_min_pixels=256, video_fps=2.0, video_maxlen=8
+    )
+    assert kwargs == {"do_sample_frames": False}
+    assert len(items) == 2
+    assert len(first) == 3  # padding must not mutate the caller's list
+    for (frames, metadata), indices in zip(items, [[0, 1, 2, 2], [0, 1]], strict=True):
+        assert frames.shape == (len(indices), 32, 32, 3)
+        assert metadata["frames_indices"] == indices
+        assert metadata["do_sample_frames"] is False
+    assert [meta["total_num_frames"] for _, meta in items] == [3, 2]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.skipif(not is_pyav_available(), reason="Requires pyav")
+def test_vllm_video_inputs_source_fps():
+    import av
+
+    video_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "..", "data", "mllm_demo_data", "1.mp4")
+    if not os.path.exists(video_path):
+        pytest.skip("Video file not found")
+
+    with av.open(video_path) as container:
+        stream = container.streams.video[0]
+        source_fps, total_frames = float(stream.average_rate), stream.frames
+
+    plugin = get_mm_plugin(name="qwen3_vl", video_token="<video>")
+    items, _ = get_vllm_video_inputs(
+        plugin, [video_path], image_max_pixels=65536, image_min_pixels=256, video_fps=2.0, video_maxlen=3
+    )
+    frames, metadata = items[0]
+    assert len(frames) == 4
+    assert metadata["fps"] == source_fps
+    assert metadata["total_num_frames"] == total_frames
+    last = total_frames - 1
+    assert metadata["frames_indices"] == [0, last // 2, last, last]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_vllm_video_inputs_keep_plain_frames():
+    plugin = get_mm_plugin(name="qwen2_vl", video_token="<video>")
+    videos, kwargs = get_vllm_video_inputs(plugin, VIDEOS, image_max_pixels=4096, image_min_pixels=256)
+    assert kwargs is None
+    assert isinstance(videos[0][0], Image.Image)
 
 
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
