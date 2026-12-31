@@ -554,18 +554,15 @@ def create_custom_scheduler(
     optimizer: Optional["torch.optim.Optimizer"] = None,
 ) -> None:
     if training_args.lr_scheduler_type == "warmup_stable_decay":
-        num_warmup_steps = training_args.get_warmup_steps(num_training_steps)
-        remaining_steps = num_training_steps - num_warmup_steps
-        num_stable_steps = remaining_steps // 3  # use 1/3 for stable by default
-        num_decay_steps = remaining_steps - num_stable_steps
         scheduler_kwargs = training_args.lr_scheduler_kwargs or {}
-        default_kwargs = {
-            "num_stable_steps": num_stable_steps,
-            "num_decay_steps": num_decay_steps,
-        }
-        for key, value in default_kwargs.items():
-            if key not in scheduler_kwargs:
-                scheduler_kwargs[key] = value
+        # Transformers infers the stable phase from the total, warmup and decay steps.
+        if scheduler_kwargs.get("num_decay_steps") is None:
+            remaining_steps = num_training_steps - training_args.get_warmup_steps(num_training_steps)
+            num_stable_steps = scheduler_kwargs.get("num_stable_steps")
+            if num_stable_steps is None:
+                num_stable_steps = remaining_steps // 3  # use 1/3 for stable by default
+
+            scheduler_kwargs["num_decay_steps"] = max(remaining_steps - num_stable_steps, 0)
 
         training_args.lr_scheduler_kwargs = scheduler_kwargs
 
