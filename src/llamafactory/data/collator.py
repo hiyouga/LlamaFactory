@@ -546,6 +546,16 @@ class SFTDataCollatorWith4DAttentionMask(MultiModalDataCollatorForSeq2Seq):
     def __call__(self, features: list[dict[str, Any]]) -> dict[str, "torch.Tensor"]:
         features = super().__call__(features)
         has_dummy_image = features.pop("has_dummy_image", False)
+        if self.neat_packing or self.block_diag_attn:
+            labels = features.get("labels")
+            attention_mask = features.get("attention_mask")
+            if attention_mask is not None and labels is not None and labels.shape == features["input_ids"].shape:
+                # Discard the target that causal shifting would pair with the preceding segment.
+                segment_ids = attention_mask[:, : labels.size(1)]
+                previous, current = segment_ids[:, :-1], segment_ids[:, 1:]
+                segment_starts = (previous > 0) & (current > 0) & (previous != current)
+                labels[:, 1:].masked_fill_(segment_starts, IGNORE_INDEX)
+
         if self.block_diag_attn and self.attn_implementation != "flash_attention_2":
             features["attention_mask"] = prepare_4d_attention_mask(features["attention_mask"], self.compute_dtype)
 
