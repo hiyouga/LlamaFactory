@@ -486,7 +486,7 @@ def get_train_args(args: dict[str, Any] | list[str] | None = None) -> _TRAIN_CLS
         raise ValueError("RM and PPO stages do not support `load_best_model_at_end`.")
 
     if finetuning_args.stage == "ppo":
-        if not training_args.do_train:
+        if not training_args.do_train and not training_args.tokenize_only:
             raise ValueError("PPO training does not support evaluation, use the SFT stage to evaluate models.")
 
         if model_args.shift_attn:
@@ -514,6 +514,19 @@ def get_train_args(args: dict[str, Any] | list[str] | None = None) -> _TRAIN_CLS
 
     if training_args.do_train and data_args.dataset is None:
         raise ValueError("Please specify dataset for training.")
+
+    if training_args.tokenize_only:
+        if data_args.tokenized_path is None:
+            raise ValueError("`tokenized_path` must be specified when `tokenize_only` is True.")
+
+        if data_args.streaming:
+            raise ValueError("`tokenize_only` is incompatible with `streaming` mode.")
+
+        if data_args.dataset is None and data_args.eval_dataset is None:
+            raise ValueError("Please specify `dataset` or `eval_dataset` when `tokenize_only` is True.")
+
+        if finetuning_args.stage == "decision":
+            raise ValueError("`tokenize_only` does not support the `decision` stage.")
 
     if (training_args.do_eval or training_args.do_predict or training_args.predict_with_generate) and (
         data_args.eval_dataset is None and data_args.val_size < 1e-6
