@@ -14,8 +14,10 @@
 
 from dataclasses import dataclass
 
+import torch
 from transformers import HfArgumentParser
 
+from llamafactory.hparams import parser
 from llamafactory.hparams.parser import _parse_args
 
 
@@ -44,3 +46,21 @@ def test_warmup_ratio_kept_when_supported():
     (args,) = _parse_args(HfArgumentParser(V4Args), {"warmup_ratio": 0.1})
     assert args.warmup_ratio == 0.1
     assert args.warmup_steps == 0
+
+
+def test_use_cpu_keeps_training_model_device_map_on_cpu(monkeypatch, tmp_path):
+    monkeypatch.setattr(parser, "get_current_device", lambda: torch.device("cuda", 0))
+    model_args, _, training_args, _, _ = parser.get_train_args(
+        {
+            "model_name_or_path": "unused",
+            "stage": "sft",
+            "do_train": True,
+            "dataset": "unused",
+            "output_dir": str(tmp_path),
+            "use_cpu": True,
+            "report_to": "none",
+        }
+    )
+
+    assert training_args.device.type == "cpu"
+    assert model_args.device_map == {"": torch.device("cpu")}
