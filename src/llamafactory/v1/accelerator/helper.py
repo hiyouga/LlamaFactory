@@ -195,7 +195,7 @@ def get_process_group_backend() -> str:
 
 def all_gather(tensor: Tensor, group: Optional[ProcessGroup] = None) -> Tensor:
     """Gathers the tensor from all ranks and stacks them at the first dim."""
-    world_size = get_world_size()
+    world_size = dist.get_world_size(group=group)
     output_tensor = torch.empty(world_size * tensor.numel(), dtype=tensor.dtype, device=tensor.device)
     dist.all_gather_into_tensor(output_tensor, tensor, group=group)
     return output_tensor.view(-1, *tensor.size())
