@@ -12,12 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import asyncio
 import sys
+from unittest.mock import Mock, patch
 
 import pytest
 
 from llamafactory.chat import ChatModel
 from llamafactory.extras.packages import is_sglang_available
+from llamafactory.hparams import GeneratingArguments
 
 
 MODEL_NAME = "Qwen/Qwen2.5-0.5B"
@@ -37,6 +40,35 @@ INFER_ARGS = {
 MESSAGES = [
     {"role": "user", "content": "Hi"},
 ]
+
+
+@pytest.mark.parametrize("seed", [None, 0, 42])
+def test_stream_chat_sampling_seed(seed):
+    """Check the native /generate payload without starting an SGLang server."""
+    from llamafactory.chat.sglang_engine import SGLangEngine
+
+    engine = object.__new__(SGLangEngine)
+    engine.base_url = "http://localhost"
+    engine.lora_request = False
+    engine.generating_args = GeneratingArguments().to_dict()
+    engine.tokenizer = engine.processor = None
+    engine.template = Mock()
+    engine.template.mm_plugin.process_messages.return_value = MESSAGES
+    engine.template.encode_oneturn.return_value = ([1, 2], [])
+    engine.template.get_stop_token_ids.return_value = [3]
+
+    with patch("llamafactory.chat.sglang_engine.requests.post") as post:
+        post.return_value.status_code = 200
+        post.return_value.iter_lines.return_value = [b'data: {"text": "Hi"}', b"data: [DONE]"]
+        assert asyncio.run(anext(engine.stream_chat(MESSAGES, seed=seed))) == "Hi"
+
+    params = post.call_args.kwargs["json"]["sampling_params"]
+    assert "seed" not in params
+    if seed is None:
+        assert "sampling_seed" not in params
+    else:
+        assert type(params["sampling_seed"]) is int
+        assert params["sampling_seed"] == seed
 
 
 @pytest.mark.runs_on(["cuda"])

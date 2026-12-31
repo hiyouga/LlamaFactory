@@ -207,7 +207,7 @@ class SGLangEngine(BaseEngine):
             else self.generating_args["skip_special_tokens"],
         }
         if seed is not None:
-            sampling_params["seed"] = seed
+            sampling_params["sampling_seed"] = seed
 
         def stream_request():
             json_data = {
