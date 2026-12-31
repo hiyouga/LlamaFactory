@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
+
 import pytest
 
 from llamafactory.data import Role
@@ -62,3 +64,73 @@ def test_sharegpt_converter():
         "_videos": None,
         "_audios": None,
     }
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+def test_openai_ranking_converter_preserves_tool_calls():
+    def call(city: str) -> dict:
+        return {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "type": "function",
+                    "id": "call_1",
+                    "function": {"name": "weather", "arguments": json.dumps({"city": city})},
+                }
+            ],
+        }
+
+    dataset_attr = DatasetAttr(
+        "file",
+        "pairs.json",
+        formatting="openai",
+        ranking=True,
+        messages="messages",
+        chosen="chosen",
+        rejected="rejected",
+        role_tag="role",
+        content_tag="content",
+        user_tag="user",
+        assistant_tag="assistant",
+        observation_tag="tool",
+    )
+    dataset_converter = get_dataset_converter("openai", dataset_attr, DataArguments())
+    row = dataset_converter(
+        {
+            "messages": [{"role": "user", "content": "Weather in Oslo?"}],
+            "chosen": call("Oslo"),
+            "rejected": call("Rome"),
+        }
+    )
+    assert row["_response"] == [
+        {
+            "role": Role.FUNCTION.value,
+            "content": json.dumps(
+                [{"name": "weather", "arguments": json.dumps({"city": "Oslo"})}], ensure_ascii=False
+            ),
+        },
+        {
+            "role": Role.FUNCTION.value,
+            "content": json.dumps(
+                [{"name": "weather", "arguments": json.dumps({"city": "Rome"})}], ensure_ascii=False
+            ),
+        },
+    ]
+
+    mixed = dataset_converter(
+        {
+            "messages": [{"role": "user", "content": "Weather in Oslo?"}],
+            "chosen": call("Oslo"),
+            "rejected": {"role": "assistant", "content": "I cannot check the weather."},
+        }
+    )
+    assert mixed["_response"] == [
+        {
+            "role": Role.FUNCTION.value,
+            "content": json.dumps(
+                [{"name": "weather", "arguments": json.dumps({"city": "Oslo"})}], ensure_ascii=False
+            ),
+        },
+        {"role": Role.ASSISTANT.value, "content": "I cannot check the weather."},
+    ]

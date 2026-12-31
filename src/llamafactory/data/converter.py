@@ -229,6 +229,16 @@ class SharegptDatasetConverter(DatasetConverter):
 
 @dataclass
 class OpenAIDatasetConverter(DatasetConverter):
+    def _convert_message(self, message: dict[str, Any]) -> tuple[str, Any]:
+        role = message[self.dataset_attr.role_tag]
+        content = message[self.dataset_attr.content_tag]
+        if role in [self.dataset_attr.assistant_tag, self.dataset_attr.function_tag]:
+            if tool_calls := message.get("tool_calls"):
+                tool_calls_list = [tool["function"] for tool in tool_calls]
+                content = json.dumps(tool_calls_list, ensure_ascii=False)
+                role = self.dataset_attr.function_tag
+        return role, content
+
     def __call__(self, example: dict[str, Any]) -> dict[str, Any]:
         tag_mapping = {
             self.dataset_attr.user_tag: Role.USER.value,
@@ -253,14 +263,7 @@ class OpenAIDatasetConverter(DatasetConverter):
         tool_responses = []
         broken_data = False
         for turn_idx, message in enumerate(messages):
-            role = message[self.dataset_attr.role_tag]
-            content = message[self.dataset_attr.content_tag]
-
-            if role in [self.dataset_attr.assistant_tag, self.dataset_attr.function_tag]:
-                if tool_calls := message.get("tool_calls"):
-                    tool_calls_list = [tool["function"] for tool in tool_calls]
-                    content = json.dumps(tool_calls_list, ensure_ascii=False)
-                    role = self.dataset_attr.function_tag
+            role, content = self._convert_message(message)
 
             if role == self.dataset_attr.observation_tag:
                 tool_responses.append(content)
@@ -321,15 +324,17 @@ class OpenAIDatasetConverter(DatasetConverter):
                 logger.warning_rank0(f"Invalid role tag in {[chosen, rejected]}.")
                 broken_data = True
 
+            chosen_role, chosen_content = self._convert_message(chosen)
+            rejected_role, rejected_content = self._convert_message(rejected)
             prompt = aligned_messages
             response = [
                 {
-                    "role": tag_mapping[chosen[self.dataset_attr.role_tag]],
-                    "content": chosen[self.dataset_attr.content_tag],
+                    "role": tag_mapping[chosen_role],
+                    "content": chosen_content,
                 },
                 {
-                    "role": tag_mapping[rejected[self.dataset_attr.role_tag]],
-                    "content": rejected[self.dataset_attr.content_tag],
+                    "role": tag_mapping[rejected_role],
+                    "content": rejected_content,
                 },
             ]
         else:  # normal example
