@@ -575,3 +575,10 @@ def test_minicpm5_tool_round_trip(arguments):
     function_formatter = FunctionFormatter(slots=["{{content}}"], tool_format="minicpm5")
     rendered = function_formatter.apply(content=json.dumps({"name": "test_tool", "arguments": arguments}))[0]
     assert formatter.extract(rendered) == [("test_tool", json.dumps(arguments, ensure_ascii=False))]
+
+
+@pytest.mark.runs_on(["cpu", "mps", "xpu"])
+@pytest.mark.parametrize("call", ['test_tool("city")', 'test_tool(**{"a": 1})', "test_tool(a=1, a=2)"])
+def test_lfm2_tool_extractor_rejects_lossy_arguments(call):
+    content = f"<|tool_call_start|>[{call}]<|tool_call_end|>"
+    assert ToolFormatter(tool_format="lfm2").extract(content) == content
