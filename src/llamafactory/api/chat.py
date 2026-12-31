@@ -89,7 +89,7 @@ def _process_request(
     if request.messages[0].role == Role.SYSTEM:
         content = request.messages.pop(0).content
         if isinstance(content, list):
-            system = content[0].text if content else ""
+            system = "".join(item.text for item in content if item.type == "text" and item.text is not None)
         else:
             system = content
     else:
