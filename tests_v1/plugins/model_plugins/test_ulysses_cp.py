@@ -16,7 +16,9 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+import torch.distributed as dist
 import torch.multiprocessing as mp
+import torch.nn.functional as F
 from torch import nn
 
 import llamafactory.v1.plugins.model_plugins.parallelization.hook as hook_module
@@ -204,3 +206,84 @@ def test_prepare_multimodal_sequence_parallel_batch_preserves_encoder_inputs_and
         assert prepared.local_shift_labels.tolist() == ([[2, 3]] if rank == 0 else [[IGNORE_INDEX, IGNORE_INDEX]])
         assert prepared.local_shift_loss_weights.tolist() == ([[0.5, 2.0]] if rank == 0 else [[0.0, 0.0]])
         assert prepared.global_loss_weight_sum.item() == 2.5
+
+
+@pytest.mark.parametrize(
+    ("num_heads", "num_kv_heads", "cp_size", "valid"),
+    [
+        (32, 8, 8, True),
+        (32, 4, 8, True),
+        (32, 4, 16, True),
+        (16, 1, 8, True),
+        (32, 6, 8, False),
+        (30, 4, 8, False),
+    ],
+)
+def test_apply_ulysses_attention_head_divisibility(
+    monkeypatch: pytest.MonkeyPatch, num_heads: int, num_kv_heads: int, cp_size: int, valid: bool
+):
+    monkeypatch.setattr(ulysses, "set_ulysses_sequence_parallel_group", lambda _g: None)
+    monkeypatch.setattr(ulysses.sys, "modules", {})
+    model = SimpleNamespace(config=SimpleNamespace(num_attention_heads=num_heads, num_key_value_heads=num_kv_heads))
+
+    if valid:
+        ulysses.apply_ulysses_attention(model, cp_size, group=object())
+    else:
+        with pytest.raises(AssertionError):
+            ulysses.apply_ulysses_attention(model, cp_size, group=object())
+
+
+def _sdpa_flash_bridge(query, key, value, _attention_mask, *, is_causal=True, **_kwargs):
+    qt = query.transpose(1, 2)
+    kt = key.transpose(1, 2)
+    vt = value.transpose(1, 2)
+    out = F.scaled_dot_product_attention(qt, kt, vt, is_causal=is_causal, enable_gqa=(qt.shape[1] != kt.shape[1]))
+    return out.transpose(1, 2).contiguous()
+
+
+def _test_kv_replication_worker(rank: int, world_size: int, master_port: int):
+    dist.init_process_group(
+        backend="gloo",
+        init_method=f"tcp://127.0.0.1:{master_port}",
+        rank=rank,
+        world_size=world_size,
+    )
+    try:
+        group = dist.group.WORLD
+        batch_size, seq_len, head_dim = 2, 16, 16
+        local_seq = seq_len // world_size
+        sl = slice(rank * local_seq, (rank + 1) * local_seq)
+
+        # Test both GQA (H_kv=2 < cp_size=4) and MQA (H_kv=1 < cp_size=4)
+        for num_q_heads, num_kv_heads in ((8, 2), (8, 1)):
+            torch.manual_seed(1234 + num_kv_heads)
+            q_full = torch.randn(batch_size, seq_len, num_q_heads, head_dim, requires_grad=True)
+            k_full = torch.randn(batch_size, seq_len, num_kv_heads, head_dim, requires_grad=True)
+            v_full = torch.randn(batch_size, seq_len, num_kv_heads, head_dim, requires_grad=True)
+            grad_full = torch.randn(batch_size, seq_len, num_q_heads, head_dim)
+
+            # Single-rank non-CP reference
+            ref_out = _sdpa_flash_bridge(q_full, k_full, v_full, None, is_causal=True)
+            ref_out.backward(grad_full)
+
+            # CP with KV head replication
+            q_local = q_full.detach()[:, sl].contiguous().requires_grad_(True)
+            k_local = k_full.detach()[:, sl].contiguous().requires_grad_(True)
+            v_local = v_full.detach()[:, sl].contiguous().requires_grad_(True)
+            grad_local = grad_full[:, sl].contiguous()
+
+            attn = ulysses.UlyssesAttention(sequence_process_group=group, attn_fn=_sdpa_flash_bridge)
+            cp_out = attn(q_local, k_local, v_local, None, seq_len, causal=True)
+            cp_out.backward(grad_local)
+
+            torch.testing.assert_close(cp_out, ref_out.detach()[:, sl], rtol=1e-5, atol=1e-5)
+            torch.testing.assert_close(q_local.grad, q_full.grad[:, sl], rtol=1e-5, atol=1e-5)
+            torch.testing.assert_close(k_local.grad, k_full.grad[:, sl], rtol=1e-5, atol=1e-5)
+            torch.testing.assert_close(v_local.grad, v_full.grad[:, sl], rtol=1e-5, atol=1e-5)
+    finally:
+        dist.destroy_process_group()
+
+
+def test_ulysses_kv_replication_matches_non_cp_attention_distributed():
+    master_port = find_available_port()
+    mp.spawn(_test_kv_replication_worker, args=(4, master_port), nprocs=4)
