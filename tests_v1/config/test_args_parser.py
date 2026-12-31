@@ -19,6 +19,14 @@ from unittest.mock import patch
 from llamafactory.v1.config.arg_parser import get_args
 
 
+def test_default_output_dir_is_unique_per_run():
+    _, _, first, _ = get_args({})
+    _, _, second, _ = get_args({})
+
+    assert Path(first.output_dir).parent == Path("outputs")
+    assert first.output_dir != second.output_dir
+
+
 def test_get_args_from_yaml(tmp_path: Path):
     config_yaml = """
         ### model

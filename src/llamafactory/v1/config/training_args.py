@@ -27,7 +27,7 @@ logger = get_logger(__name__)
 @dataclass
 class TrainingArguments:
     output_dir: str = field(
-        default=os.path.join("outputs", str(uuid4().hex)),
+        default_factory=lambda: os.path.join("outputs", uuid4().hex),
         metadata={"help": "Path to the output directory."},
     )
     micro_batch_size: int = field(
