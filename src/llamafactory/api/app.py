@@ -14,7 +14,8 @@
 
 import asyncio
 import os
-from contextlib import asynccontextmanager
+import secrets
+from contextlib import asynccontextmanager, suppress
 from functools import partial
 from typing import Annotated
 
@@ -59,11 +60,18 @@ async def sweeper() -> None:
 
 @asynccontextmanager
 async def lifespan(app: "FastAPI", chat_model: "ChatModel"):  # collects GPU memory
+    sweeper_task: asyncio.Task | None = None
     if chat_model.engine.name == EngineName.HF:
-        asyncio.create_task(sweeper())
+        sweeper_task = asyncio.create_task(sweeper())
 
-    yield
-    torch_gc()
+    try:
+        yield
+    finally:
+        if sweeper_task is not None:
+            sweeper_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await sweeper_task
+        torch_gc()
 
 
 def create_app(chat_model: "ChatModel") -> "FastAPI":
@@ -80,7 +88,7 @@ def create_app(chat_model: "ChatModel") -> "FastAPI":
     security = HTTPBearer(auto_error=False)
 
     async def verify_api_key(auth: Annotated[HTTPAuthorizationCredentials | None, Depends(security)]):
-        if api_key and (auth is None or auth.credentials != api_key):
+        if api_key and (auth is None or not secrets.compare_digest(auth.credentials, api_key)):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key.")
 
     @app.get(
