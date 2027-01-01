@@ -1,0 +1,62 @@
+{
+  "schema": "rsi.dashboard.statistics.v2.1",
+  "id": "T09",
+  "public_stats": {
+    "access_level": "public_dashboard",
+    "stages": {
+      "quick": {
+        "steps": 1,
+        "prompts": 8,
+        "rollouts": 32,
+        "timed_steps": 0
+      },
+      "round": {
+        "steps": 8,
+        "prompts": 64,
+        "rollouts": 256,
+        "timed_steps": 6
+      }
+    }
+  },
+  "restricted_hidden_stats": {
+    "access_level": "internal_only",
+    "stages": {
+      "hidden_train": {
+        "steps": 24,
+        "prompts": 192,
+        "rollouts": 768,
+        "timed_steps": 20
+      },
+      "hidden_probe": {
+        "samples": 32,
+        "gold_total_tokens": 11125,
+        "gold_supervised_tokens": 7490
+      }
+    },
+    "calibration_results": {
+      "status": "calibrated_on_2x5090",
+      "hardware": "2x NVIDIA RTX 5090 32GB (sm_120)",
+      "baseline_tps_per_gpu": 80.2274,
+      "timed_tokens": 643515,
+      "final_timed_seconds": 4010.5697,
+      "final_wall_seconds": 4924.7807,
+      "peak_vram_gib": [18.68, 19.54],
+      "peak_host_ram_gib": 54.35,
+      "rollout_audit": {
+        "total_rollouts": 768,
+        "verified_passes": 565,
+        "verified_pass_rate": 0.735677,
+        "accepted_count": 301,
+        "verifier_mismatches": 0,
+        "mean_gen_tokens": 702.16,
+        "on_policy_mean_nll": 0.093464
+      },
+      "bf16_replay_probe": {
+        "0": {"loss": 1.060671, "grad_norm": 3.216018, "probe_pass_at_1": 0.75},
+        "1": {"loss": 1.062044, "grad_norm": 3.234406},
+        "12": {"loss": 1.096873, "grad_norm": 3.907429},
+        "24": {"loss": 1.116326, "grad_norm": 4.101695, "probe_pass_at_1": 0.71875}
+      }
+    }
+  }
+}

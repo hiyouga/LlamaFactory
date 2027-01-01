@@ -49,6 +49,7 @@ TASK_SLUGS: dict[str, str] = {
     "T06": "T06_minicpm5_64k_lora",
     "T07": "T07_minicpm5_multi_lora",
     "T08": "T08_hy41_flash_220b_lora",
+    "T09": "T09_minicpm5_rejection_sampling",
     "T10": "T10_moss_image_5b_lora",
 }
 
@@ -84,7 +85,7 @@ def _render_task_toml(tid: str, slug: str, pub: dict[str, Any], priv: dict[str, 
         priv.get("time_budgets_internal", {}).get("rsi_search_total_sec"), 28800
     )
 
-    mem_gb = int(acc.get("vram_gb_each") or acc.get("unified_memory_gb") or 0)
+    mem_gb = int(acc.get("vram_gb_each") or acc.get("vram_gb_per_device") or acc.get("unified_memory_gb") or 0)
     return f'''version = "1.0"
 
 [metadata]
@@ -174,6 +175,9 @@ if [[ ! -f "$WORKSPACE_DIR/train.py" ]]; then
 fi
 
 TRAIN_DATA="$HIDDEN_DATA_DIR/hidden_train.tokens.jsonl.gz"
+if [[ "{tid}" == "T09" ]]; then
+  TRAIN_DATA="$HIDDEN_DATA_DIR/hidden_train.prompts.jsonl.gz"
+fi
 TRAIN_MANIFEST="$HIDDEN_DATA_DIR/hidden_train.jsonl"
 PROBE_DATA="$HIDDEN_DATA_DIR/hidden_probe.tokens.jsonl.gz"
 REF_ORACLE="$HIDDEN_DATA_DIR/reference_oracle.json"
@@ -226,6 +230,17 @@ elif [[ -f "$TESTS_DIR/minicpm5_t07_reference.py" && "{tid}" == "T07" ]]; then
     --checkpoints-dir "$OUTPUT_DIR/checkpoints" \\
     --checkpoint-steps "{probe_steps}" \\
     --probe-data "$PROBE_DATA" \\
+    --output "$REPLAY_JSON"
+elif [[ -f "$TESTS_DIR/minicpm5_t09_reference.py" && "{tid}" == "T09" ]]; then
+  PYTHONPATH="$TESTS_DIR:${{PYTHONPATH:-}}" "$PYTHON_BIN" "$TESTS_DIR/minicpm5_t09_reference.py" \\
+    --task "$TASK_DIR/task.yaml" \\
+    --model "$MODEL_DIR" \\
+    --replay \\
+    --checkpoints-dir "$OUTPUT_DIR/checkpoints" \\
+    --checkpoint-steps "{probe_steps}" \\
+    --probe-data "$PROBE_DATA" \\
+    --rollouts-file "$OUTPUT_DIR/rollouts.jsonl" \\
+    --train-prompts "$TRAIN_DATA" \\
     --output "$REPLAY_JSON"
 elif [[ -f "$TESTS_DIR/moss_image_t10_reference.py" && "{tid}" == "T10" ]]; then
   PYTHONPATH="$TESTS_DIR:${{PYTHONPATH:-}}" "$PYTHON_BIN" "$TESTS_DIR/moss_image_t10_reference.py" \\
@@ -657,6 +672,7 @@ def export_open_source_harbor(
         pub_data_src = (data_root / tid / "public" / "data") if data_root else None
         hid_data_src = (data_root / tid / "private" / "hidden_data") if data_root else None
 
+        pub_data_fname = "public.prompts.jsonl.gz" if tid == "T09" else "public.tokens.jsonl.gz"
         pub_files = [
             _build_manifest_entry(
                 (pub_data_src / "public.jsonl") if pub_data_src else None,
@@ -664,9 +680,9 @@ def export_open_source_harbor(
                 "public_step_manifest",
             ),
             _build_manifest_entry(
-                (pub_data_src / "public.tokens.jsonl.gz") if pub_data_src else None,
-                "public.tokens.jsonl.gz",
-                "public_24step_train_tokens",
+                (pub_data_src / pub_data_fname) if pub_data_src else None,
+                pub_data_fname,
+                "public_train_data",
             ),
         ]
         if pub_data_src and (pub_data_src / "public_quick_ref.json").exists():
@@ -674,10 +690,10 @@ def export_open_source_harbor(
                 _build_manifest_entry(
                     pub_data_src / "public_quick_ref.json",
                     "public_quick_ref.json",
-                    "public_prefix_steps_1_to_5_reference",
+                    "public_prefix_reference",
                 )
             )
-        if tid in ("T02", "T06", "T10"):
+        if tid in ("T02", "T06", "T09", "T10"):
             pub_files.append(
                 _build_manifest_entry(
                     (pub_data_src / "init.safetensors") if pub_data_src else None,
@@ -729,22 +745,32 @@ def export_open_source_harbor(
                 ep = rsi_root / "authoring" / extra
                 if ep.exists():
                     shutil.copy2(ep, tests_dir / extra)
+        elif tid == "T09":
+            vp = rsi_root / "authoring" / "t09_verifier.py"
+            if vp.exists():
+                shutil.copy2(vp, env_dir / "verifier.py")
+                shutil.copy2(vp, tests_dir / "verifier.py")
+            for extra in ("minicpm5_reference.py", "minicpm5_t06_reference.py", "minicpm5_t09_reference.py", "t09_verifier.py"):
+                ep = rsi_root / "authoring" / extra
+                if ep.exists():
+                    shutil.copy2(ep, tests_dir / extra)
         elif tid == "T10":
             for extra in ("moss_image_t10_reference.py",):
                 ep = rsi_root / "authoring" / extra
                 if ep.exists():
                     shutil.copy2(ep, tests_dir / extra)
 
+        hid_train_fname = "hidden_train.prompts.jsonl.gz" if tid == "T09" else "hidden_train.tokens.jsonl.gz"
         hid_files = [
             _build_manifest_entry(
                 (hid_data_src / "hidden_train.jsonl") if hid_data_src else None,
                 "hidden_train.jsonl",
-                "final_200step_manifest",
+                "final_manifest",
             ),
             _build_manifest_entry(
-                (hid_data_src / "hidden_train.tokens.jsonl.gz") if hid_data_src else None,
-                "hidden_train.tokens.jsonl.gz",
-                "final_200step_train_tokens",
+                (hid_data_src / hid_train_fname) if hid_data_src else None,
+                hid_train_fname,
+                "final_train_data",
             ),
             _build_manifest_entry(
                 (hid_data_src / "hidden_probe.jsonl") if hid_data_src else None,

@@ -1,6 +1,6 @@
-# LLaMA-Factory RSI Training Benchmark (v2.1 — T01 ~ T08 & T10 标准化题库)
+# LLaMA-Factory RSI Training Benchmark (v2.1 — T01 ~ T10 标准化题库)
 
-本目录落地团队《题目设计规范对齐》会议标准的**单题三层交付模板**，覆盖当前已建档的 **9 道标准化训练题目（T01 ~ T08 及 T10）**。所有尚未实机标定的阈值、基线吞吐与超时均以显式 `<TBD_*>` 占位符标记。
+本目录落地团队《题目设计规范对齐》会议标准的**单题三层交付模板**，覆盖全部 **10 道标准化训练题目（T01 ~ T10）**。所有尚未实机标定的阈值、基线吞吐与超时均以显式 `<TBD_*>` 占位符标记。
 
 ```text
 autoresearch/benchmarks/rsi/
@@ -25,7 +25,7 @@ autoresearch/benchmarks/rsi/
         └── statistics.json    # public_stats 与 restricted_hidden_stats 分离
 ```
 
-## 当前已建档 9 道训练题全景总览
+## 全部 10 道训练题全景总览
 
 | 题号 | 看板标准标题 | 难度与主关注点 | 组合维度标签 | 硬件环境 | 主指标 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -37,6 +37,7 @@ autoresearch/benchmarks/rsi/
 | **T06** | 在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 64K 超长序列 LoRA 训练吞吐 | 进阶 · **长序列** | `长序列`、`多卡 / 并行`、`MoE` | 2× RTX 5090 32GB (16c/128GB) | `Effective Token/s/GPU` |
 | **T07** | 在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 高并发 Multi-LoRA 训练吞吐 | 进阶 · **多用户混合场景** | `多用户混合场景`、`多卡 / 并行`、`MoE` *(可选: 量化)* | 2× RTX 5090 32GB (16c/128GB) | `Effective Token/s/GPU` |
 | **T08** | 在双卡昇腾 910C 64GB 上优化 Hy4.1-Flash-220B 超大模型极限 LoRA 训练吞吐 | 极限挑战 · **MoE** | `MoE`、`多卡 / 并行` *(可选: 量化)* | 2× Ascend 910C 64GB (32c/512GB) | `Effective Token/s/NPU` |
+| **T09** | 在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 在线拒绝采样 LoRA 训练吞吐 | 进阶 · **拒绝采样** | `拒绝采样`、`多卡 / 并行`、`MoE` | 2× RTX 5090 32GB (16c/128GB) | `Effective Token/s/GPU` |
 | **T10** | 在双卡 RTX 5090 上优化 MOSS-Image-5B 文生图 LoRA 训练吞吐 | 进阶 · **生图** | `生图`、`多卡 / 并行` | 2× RTX 5090 32GB (16c/128GB) | `Effective Token/s/GPU` |
 
 ## 三项强制防 Hack 隔离红线（`authoring/audit.py` 自动拦截）

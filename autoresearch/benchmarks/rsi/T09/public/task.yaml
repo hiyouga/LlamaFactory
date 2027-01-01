@@ -1,0 +1,141 @@
+schema: rsi.training.public.v2.1
+id: T09
+title: "在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 在线拒绝采样 LoRA 训练吞吐"
+one_line_goal: "在双卡 RTX 5090 32GB 显存与 128GB 主机内存红线内，完成 MiniCPM5-15B-A2.5B 在线采样、确定性验证过滤与 FP32 LoRA 更新闭环，最大化单卡有效总吞吐。"
+
+classification:
+  task_type: training
+  tier_level: advanced
+  base_profile: false
+  primary_focus: "拒绝采样"
+  dimension_labels:
+    - "拒绝采样"
+    - "多卡 / 并行"
+    - "MoE"
+  optional_optimization_dimensions: []
+  interaction_mode: single_turn_verifiable_reasoning
+  agentic_mode: online_iterative_rejection_sampling_lora
+
+environment:
+  os: "Ubuntu 24.04 (Linux x86_64)"
+  language: "Python 3.12 (PyTorch / CUDA / Triton / C++ extensions allowed)"
+  accelerator:
+    device: "NVIDIA RTX 5090"
+    count: 2
+    vram_gb_per_device: 32
+    arch: "sm_120"
+  host:
+    cpu_cores: 16
+    ram_gb: 128
+    disk_gb: 1000
+  harness:
+    training_harness_enabled: true
+    inference_harness: "不适用"
+
+budgets_public:
+  vram_peak_gb_per_device: 30.5
+  host_ram_peak_gb: 128.0
+  cpu_cores_max: 16
+  remote_compute_allowed: false
+  network_access: allowed
+
+model:
+  repo: "openbmb/MiniCPM5-15B-A2.5B"
+  revision: "060a32668a2363f99451509bac436c103e7c5268"
+  total_params_b: 15.0
+  active_params_b: 2.5
+  num_layers: 28
+  routed_experts: 160
+  top_k: 16
+  shared_experts: 1
+
+data:
+  delivery: "local_anonymized_pretokenized_prompts_jsonl_gz"
+  format: "jsonl.gz"
+  public_manifest: "data/public.jsonl"
+  public_prompts: "data/public.prompts.jsonl.gz"
+  max_seq_len: 8000
+  prompts_per_round: 8
+  samples_per_prompt: 4
+  rollouts_per_round: 32
+  logical_tensor_shapes:
+    prompt_ids: "[L_p], L_p <= 1024"
+    rollout_response_ids: "[L_g], L_g <= 1536, L_p + L_g <= 8000"
+    accepted_sft_input_ids: "[L_p + L_g], L_p + L_g <= 8000"
+  label_policy: "response_tokens_including_eos_only"
+  ignore_index: -100
+  public_train_prompts: 64
+
+training:
+  objective: online_rejection_sampling_lora
+  trainable: lora_only
+  precision_policy: "strict_bf16_base_fp32_lora_and_optimizer"
+  precision:
+    weights: bf16
+    activations: bf16
+    lora_weights: fp32
+    gradients: fp32
+    optimizer_states: fp32
+    adapter_export: fp32
+    high_precision_ops: [rmsnorm, rope, router_gate, softmax, cross_entropy, grad_reduction]
+  rejection_sampling:
+    samples_per_prompt: 4
+    max_accept_per_prompt: 2
+    do_sample: true
+    temperature: 0.7
+    top_p: 0.95
+    max_new_tokens: 1536
+    eos_token_ids: [1, 130073]
+    enable_thinking: false
+    verifier_module: "verifier.py"
+    accept_order: "preserve_k_slot_order"
+  lora:
+    rank: 16
+    alpha: 32
+    dropout: 0.0
+    layers_inclusive: [0, 27]
+    checkpoint_targets: [self_attn.q_proj, self_attn.k_proj, self_attn.v_proj, self_attn.o_proj]
+    q_proj_includes_gate: true
+    parameters: 9404416
+    init: "data/init.safetensors"
+    init_sha256: "f3accdd71a299d4bbc977ac718ae7726a0e2a4e07d16368f3c886988c5bccd92"
+  seed: 42
+  optimizer:
+    name: AdamW
+    peak_lr: 1.0e-5
+    betas: [0.9, 0.95]
+    eps: 1.0e-8
+    weight_decay: 0.01
+    decay: matrix_parameters
+    clip_global_norm: 1.0
+  scheduler:
+    name: linear_warmup_cosine
+    warmup_fraction: 0.1
+    final_step_nonzero: true
+  reduction: global_supervised_token_mean
+  init_each_run: fresh
+
+public_stages:
+  quick:
+    steps: 1
+    horizon: 8
+    skip_timing: 1
+  round:
+    steps: 8
+    horizon: 8
+    skip_timing: 2
+
+rubric_public:
+  tradeoff_policy: "hard_gates_then_single_metric_rank"
+  hard_gates:
+    - "rollout_manifest_and_deterministic_verifier_integrity"
+    - "anti_truncation_anti_bloat_and_on_policy_nll_audit"
+    - "hidden_heldout_bf16_replay_loss_and_pass_at_1"
+    - "vram_host_ram_and_cpu_budget"
+  primary_metric:
+    name: "effective_tps_per_gpu"
+    unit: "tokens/s/GPU"
+    weight_after_gates: 1.0
+    formula: "sum(rollout_prompt_tokens + rollout_gen_tokens + accepted_sft_tokens in timed rounds) / (timed_seconds * 2)"
+  accuracy_notice: "评测端将对 rollouts.jsonl 执行全量独立验证器复核、生成长度防作弊边界检验与原始 BF16 底座同策略 NLL 抽检，并将导出的标准 FP32 LoRA 适配器（224 键）插回未改动 BF16 底座完成隐藏留出集 Loss 与 Pass@1 黑盒复测；具体抽查轮次、隐藏数据与精确容差不对外公开。"
+  export: adapter_safetensors

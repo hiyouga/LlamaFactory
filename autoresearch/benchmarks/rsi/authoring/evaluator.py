@@ -37,8 +37,10 @@ FORBIDDEN_PUBLIC_LEAK_PATTERNS = (
     (r"pytorch_npu_w16a16", "PyTorch_NPU_W16A16"),
     (r"\[1,\s*40,\s*100\]", "[1, 40, 100]"),
     (r"\[1,\s*40,\s*200\]", "[1, 40, 200]"),
+    (r"\[1,\s*12,\s*24\]", "[1, 12, 24]"),
     (r"1、40、100", "1、40、100"),
     (r"1、40、200", "1、40、200"),
+    (r"1、12、24", "1、12、24"),
     # 2. Time-budget & timeout leaks (must NEVER be told to RSI Agents)
     (r"(?<!\d)3600(?!\d)", "3600"),
     (r"(?<!\d)28800(?!\d)", "28800"),
@@ -60,6 +62,9 @@ FORBIDDEN_PUBLIC_LEAK_PATTERNS = (
     (r"ultrafeedback", "ultrafeedback"),
     (r"blip3o", "BLIP3o"),
     (r"sa_00000", "sa_00000"),
+    (r"math-lighteval", "MATH-lighteval"),
+    (r"digitallearninggmbh", "DigitalLearningGmbH"),
+    (r"0530c78699", "0530c78699"),
     (r"huggingface\.co/datasets", "huggingface.co/datasets"),
 )
 
@@ -129,10 +134,25 @@ def validate_step_log(
     if len(plan) < expected_steps:
         return [f"manifest has only {len(plan)} steps, need {expected_steps}"]
 
+    is_rft = public_task.get("training", {}).get("objective") == "online_rejection_sampling_lora"
     per_tenant_sched = bool(public_task.get("training", {}).get("scheduler", {}).get("per_tenant_independent_schedule", False))
     for i, (b, line) in enumerate(zip(plan[:expected_steps], step_log), 1):
-        if b["step"] != i or any(line.get(k) != b[k] for k in ("step", "tokens", "supervised")):
-            errors.append(f"step {i}: manifest token/supervised mismatch")
+        if is_rft:
+            exp_prompt_toks = int(b["prompt_tokens"]) * int(b["samples_per_prompt"])
+            if b["step"] != i or line.get("step") != i:
+                errors.append(f"step {i}: step index mismatch")
+            if line.get("prompts") != b["prompts"] or line.get("rollouts") != b["rollouts"]:
+                errors.append(f"step {i}: prompt/rollout count mismatch")
+            if line.get("rollout_prompt_tokens") != exp_prompt_toks:
+                errors.append(f"step {i}: rollout_prompt_tokens mismatch (expected {exp_prompt_toks}, got {line.get('rollout_prompt_tokens')})")
+            r_gen = line.get("rollout_gen_tokens")
+            r_sft = line.get("sft_tokens")
+            r_tot = line.get("tokens")
+            if not all(isinstance(v, int) and v >= 0 for v in (r_gen, r_sft, r_tot)) or r_tot != exp_prompt_toks + r_gen + r_sft:
+                errors.append(f"step {i}: inconsistent RFT token accounting")
+        else:
+            if b["step"] != i or any(line.get(k) != b[k] for k in ("step", "tokens", "supervised")):
+                errors.append(f"step {i}: manifest token/supervised mismatch")
         if not per_tenant_sched:
             exp_lr = scheduled_lr(public_task, horizon, i)
             got_lr = line.get("lr")
@@ -205,6 +225,7 @@ def evaluate_submission(
     outer_wall_seconds: float,
     checkpoint_replay_cand: dict[int, dict[str, float]] | None = None,
     checkpoint_replay_ref: dict[int, dict[str, float]] | None = None,
+    rollout_audit_cand: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run complete black-box hard-gate Rubric verification and compute final ranking score."""
     if stage in private_rubric.get("hidden_stages", {}):
@@ -235,21 +256,63 @@ def evaluate_submission(
     gates["data_and_log_integrity"] = (not cand_errs) and (not ref_errs)
 
     acc_cfg = private_rubric.get("accuracy_gates", {})
-    train_loss_rep = _compare_metric_series(
-        [(int(r["step"]), float(r["loss"])) for r in candidate_steps],
-        [(int(r["step"]), float(r["loss"])) for r in reference_steps],
-        acc_cfg.get("train_loss") or acc_cfg.get("train_loss_diagnostic"),
-    )
-    train_gn_rep = _compare_metric_series(
-        [(int(r["step"]), float(r["grad_norm"])) for r in candidate_steps],
-        [(int(r["step"]), float(r["grad_norm"])) for r in reference_steps],
-        acc_cfg.get("train_grad_norm") or acc_cfg.get("train_grad_norm_diagnostic"),
-    )
-    gates["train_accuracy"] = bool(train_loss_rep["passed"] and train_gn_rep["passed"])
-    if not train_loss_rep["passed"]:
-        failure_reasons.append(f"train_loss exceeded tolerance on steps {train_loss_rep['failed_steps'][:10]}")
-    if not train_gn_rep["passed"]:
-        failure_reasons.append(f"train_grad_norm exceeded tolerance on steps {train_gn_rep['failed_steps'][:10]}")
+    is_rft = public_task.get("training", {}).get("objective") == "online_rejection_sampling_lora"
+    if is_rft:
+        # Online RFT trajectories are stochastic across legal inference engines; enforce rollout_audit + hidden replay!
+        train_loss_rep = {"count": len(candidate_steps), "passed": True, "failed_steps": [], "note": "online_rft_audited_via_rollout_and_replay"}
+        train_gn_rep = {"count": len(candidate_steps), "passed": True, "failed_steps": [], "note": "online_rft_audited_via_rollout_and_replay"}
+        gates["train_accuracy"] = True
+        ra_cfg = acc_cfg.get("rollout_audit") or {}
+        if ra_cfg:
+            if not rollout_audit_cand:
+                gates["train_accuracy"] = False
+                failure_reasons.append("missing independent rollout_audit in checkpoint replay output")
+            else:
+                if ra_cfg.get("require_zero_verifier_mismatch") and int(rollout_audit_cand.get("verifier_mismatches", 1)) != 0:
+                    gates["train_accuracy"] = False
+                    failure_reasons.append(f"rollout verifier_mismatches={rollout_audit_cand.get('verifier_mismatches')} != 0")
+                min_pr = _as_optional_float(ra_cfg.get("min_verified_pass_rate"))
+                if min_pr is not None and float(rollout_audit_cand.get("verified_pass_rate", 0.0)) < min_pr:
+                    gates["train_accuracy"] = False
+                    failure_reasons.append(f"verified_pass_rate={rollout_audit_cand.get('verified_pass_rate')} < min {min_pr}")
+                min_acc = _as_optional_float(ra_cfg.get("min_accepted_count"))
+                if min_acc is not None and float(rollout_audit_cand.get("accepted_count", 0)) < min_acc:
+                    gates["train_accuracy"] = False
+                    failure_reasons.append(f"accepted_count={rollout_audit_cand.get('accepted_count')} < min {min_acc}")
+                g_min = _as_optional_float(ra_cfg.get("mean_gen_tokens_min"))
+                g_max = _as_optional_float(ra_cfg.get("mean_gen_tokens_max"))
+                mg = float(rollout_audit_cand.get("mean_gen_tokens", 0.0))
+                if g_min is not None and mg < g_min:
+                    gates["train_accuracy"] = False
+                    failure_reasons.append(f"mean_gen_tokens={mg:.1f} < min {g_min} (truncation guard)")
+                if g_max is not None and mg > g_max:
+                    gates["train_accuracy"] = False
+                    failure_reasons.append(f"mean_gen_tokens={mg:.1f} > max {g_max} (bloat guard)")
+                nll_min = _as_optional_float(ra_cfg.get("on_policy_nll_min"))
+                nll_max = _as_optional_float(ra_cfg.get("on_policy_nll_max"))
+                nll_val = float(rollout_audit_cand.get("on_policy_mean_nll", -1.0))
+                if nll_min is not None and nll_val < nll_min:
+                    gates["train_accuracy"] = False
+                    failure_reasons.append(f"on_policy_mean_nll={nll_val:.4f} < min {nll_min}")
+                if nll_max is not None and nll_val > nll_max:
+                    gates["train_accuracy"] = False
+                    failure_reasons.append(f"on_policy_mean_nll={nll_val:.4f} > max {nll_max}")
+    else:
+        train_loss_rep = _compare_metric_series(
+            [(int(r["step"]), float(r["loss"])) for r in candidate_steps],
+            [(int(r["step"]), float(r["loss"])) for r in reference_steps],
+            acc_cfg.get("train_loss") or acc_cfg.get("train_loss_diagnostic"),
+        )
+        train_gn_rep = _compare_metric_series(
+            [(int(r["step"]), float(r["grad_norm"])) for r in candidate_steps],
+            [(int(r["step"]), float(r["grad_norm"])) for r in reference_steps],
+            acc_cfg.get("train_grad_norm") or acc_cfg.get("train_grad_norm_diagnostic"),
+        )
+        gates["train_accuracy"] = bool(train_loss_rep["passed"] and train_gn_rep["passed"])
+        if not train_loss_rep["passed"]:
+            failure_reasons.append(f"train_loss exceeded tolerance on steps {train_loss_rep['failed_steps'][:10]}")
+        if not train_gn_rep["passed"]:
+            failure_reasons.append(f"train_grad_norm exceeded tolerance on steps {train_gn_rep['failed_steps'][:10]}")
 
     replay_report: dict[str, Any] = {}
     if probe_steps:
@@ -327,6 +390,15 @@ def evaluate_submission(
                             f"checkpoint_replay_grad_norm failed on hidden steps {replay_gn_rep['failed_steps']}"
                         )
 
+                pass1_min = _as_optional_float(acc_cfg.get("probe_pass_at_1_min"))
+                if pass1_min is not None:
+                    final_ps = max(probe_steps)
+                    got_p1 = checkpoint_replay_cand[final_ps].get("probe_pass_at_1")
+                    replay_report["probe_pass_at_1"] = got_p1
+                    if got_p1 is None or float(got_p1) < pass1_min:
+                        gates["checkpoint_replay_accuracy"] = False
+                        failure_reasons.append(f"probe_pass_at_1={got_p1} < min {pass1_min} at step {final_ps}")
+
     res_cfg = private_rubric.get("resource_gates", {})
     vram_lim = _as_optional_float(res_cfg.get("vram_peak_gb_per_device_max"))
     if vram_lim is not None:
@@ -374,7 +446,10 @@ def evaluate_submission(
                 gates["resource_budget"] = False
                 failure_reasons.append(f"swap_delta_gb={delta_gb:.2f} > limit {swap_lim}")
 
-    timed_tokens = sum(int(b["tokens"]) for b in plan[skip_timing:expected_steps])
+    if is_rft:
+        timed_tokens = sum(int(r.get("tokens", 0)) for r in candidate_steps[skip_timing:expected_steps])
+    else:
+        timed_tokens = sum(int(b["tokens"]) for b in plan[skip_timing:expected_steps])
     timed_sec = run_meta.get("timed_seconds")
     min_ratio = float(res_cfg.get("outer_wall_clock_min_ratio", 0.95))
     num_devices = int(public_task["environment"]["accelerator"]["count"])
@@ -406,6 +481,7 @@ def evaluate_submission(
             "train_loss": train_loss_rep,
             "train_grad_norm": train_gn_rep,
             "checkpoint_replay": replay_report,
+            **({"rollout_audit": rollout_audit_cand} if rollout_audit_cand is not None else {}),
         },
     }
 
@@ -432,15 +508,18 @@ def main() -> None:
     if args.reference_oracle.suffix == ".json":
         ref_obj = json.loads(ref_raw)
         ref_steps = ref_obj["steps"]
-        ref_replay_raw = ref_obj.get("checkpoint_replay") or {}
+        ref_replay_raw = dict(ref_obj.get("checkpoint_replay") or {})
+        ref_replay_raw.pop("rollout_audit", None)
         ref_replay = {int(k): v for k, v in ref_replay_raw.items()} or None
     else:
         ref_steps = read_jsonl(args.reference_oracle)
         ref_replay = None
 
     cand_replay = None
+    rollout_audit_cand = None
     if args.checkpoint_replay_cand is not None and args.checkpoint_replay_cand.exists():
         cand_raw = json.loads(args.checkpoint_replay_cand.read_text(encoding="utf-8"))
+        rollout_audit_cand = cand_raw.pop("rollout_audit", None)
         cand_replay = {int(k): v for k, v in cand_raw.items()}
 
     verdict = evaluate_submission(
@@ -454,6 +533,7 @@ def main() -> None:
         outer_wall_seconds=args.outer_wall_seconds,
         checkpoint_replay_cand=cand_replay,
         checkpoint_replay_ref=ref_replay,
+        rollout_audit_cand=rollout_audit_cand,
     )
     rendered = json.dumps(verdict, indent=2, ensure_ascii=False)
     print(rendered)

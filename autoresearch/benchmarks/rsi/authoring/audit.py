@@ -14,7 +14,7 @@ from autoresearch.harness.task_spec import load_yaml_or_json
 from .evaluator import audit_blackbox_isolation, read_jsonl, scheduled_lr
 
 RSI_ROOT = Path(__file__).resolve().parents[1]
-ALL_TASK_IDS = ("T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T10")
+ALL_TASK_IDS = ("T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10")
 
 
 def require(ok: bool, context: str) -> None:
@@ -103,6 +103,45 @@ def audit_task_specs(
         if data_root is not None and (data_root / tid / "public" / "data").exists():
             dtdir = data_root / tid
             seen_ids: set[str] = set()
+            is_rft_prompts = pub["data"].get("delivery") == "local_anonymized_pretokenized_prompts_jsonl_gz"
+            if is_rft_prompts:
+                for name, mpath, ppath, is_public in [
+                    ("public", dtdir / "public" / "data" / "public.jsonl", dtdir / "public" / "data" / "public.prompts.jsonl.gz", True),
+                    ("hidden_train", dtdir / "private" / "hidden_data" / "hidden_train.jsonl", dtdir / "private" / "hidden_data" / "hidden_train.prompts.jsonl.gz", False),
+                    ("hidden_probe", dtdir / "private" / "hidden_data" / "hidden_probe.jsonl", dtdir / "private" / "hidden_data" / "hidden_probe.tokens.jsonl.gz", False),
+                ]:
+                    if not mpath.exists():
+                        continue
+                    plan = read_jsonl(mpath)
+                    for b in plan:
+                        if "sample_ids" in b:
+                            for sid in b["sample_ids"]:
+                                require(sid not in seen_ids, f"{tid}/{name} duplicate sample {sid}")
+                                seen_ids.add(str(sid))
+                        elif "sample_id" in b:
+                            sid = str(b["sample_id"])
+                            require(sid not in seen_ids, f"{tid}/{name} duplicate sample {sid}")
+                            seen_ids.add(sid)
+                    if is_public and ppath.exists():
+                        with gzip.open(ppath, "rt", encoding="utf-8") as f:
+                            for line in f:
+                                if not line.strip():
+                                    continue
+                                rec = json.loads(line)
+                                require("row" not in rec, f"{tid}/{name}: raw 'row' leaked in public prompts!")
+                checked_samples = len(seen_ids)
+                init_p = dtdir / "public" / "data" / "init.safetensors"
+                exp_sha = str(pub["training"]["lora"].get("init_sha256", ""))
+                if init_p.exists() and exp_sha and not exp_sha.startswith("<TBD_"):
+                    got = hashlib.sha256(init_p.read_bytes()).hexdigest()
+                    require(got == exp_sha, f"{tid} init.safetensors checksum mismatch")
+                summary[tid] = {
+                    "blackbox_leaks": 0,
+                    "checked_distinct_samples": checked_samples,
+                    "primary_focus": pub["classification"]["primary_focus"],
+                    "dimension_labels": pub["classification"]["dimension_labels"],
+                }
+                continue
             manifests = [
                 ("public", dtdir / "public" / "data" / "public.jsonl", dtdir / "public" / "data" / "public.tokens.jsonl.gz", True),
                 (

@@ -1,0 +1,85 @@
+schema: rsi.dashboard.metadata.v2.1
+id: T09
+
+overview:
+  access_level: public_dashboard
+  title: "在双卡 RTX 5090 上优化 MiniCPM5-15B-A2.5B 在线拒绝采样 LoRA 训练吞吐"
+  one_line_goal: "在双卡 32GB 显存内优化 15B MoE 在线采样、确定性验证过滤与 FP32 LoRA 更新闭环，最大化单卡有效总吞吐。"
+  task_type: "训练"
+  tier_level: "进阶"
+  base_profile: false
+  primary_focus: "拒绝采样"
+  dimension_labels:
+    - "拒绝采样"
+    - "多卡 / 并行"
+    - "MoE"
+  optional_optimization_dimensions: []
+  model_name: "MiniCPM5-15B-A2.5B"
+  hardware_summary: "2 × NVIDIA RTX 5090 32GB (16c / 128GB RAM)"
+  primary_metric_name: "Effective Token/s/GPU"
+  calibration_status: "calibrated_on_2x5090"
+
+public_drilldown:
+  access_level: public_dashboard
+  data_spec:
+    delivery: "匿名化本地预分词推理题切片（不公开外部数据集名称与原行号）"
+    format: "jsonl.gz (prompt_ids + answer)"
+    interaction_mode: "单轮可验证推理题（最大总长 8,000）"
+    agentic_mode: "在线迭代拒绝采样（Rollout → Verify → Filter → LoRA SFT → Sync）"
+    logical_tensor_shapes:
+      prompt_ids: "[L_p], L_p <= 1024"
+      rollout_response_ids: "[L_g], L_g <= 1536"
+      accepted_sft_input_ids: "[L_p + L_g], <= 8000"
+    selection_and_split_summary: "首题去重的可验证推理难题；每轮 8 题 × 4 条在线采样（最多保留 2 条/题）执行 1 步 FP32 LoRA 更新；公开 8 轮（64 题），终审与留出集由评测端严格隔离保管。"
+  environment_and_budgets:
+    gpu: "2 × NVIDIA RTX 5090 32GB (sm_120)"
+    cpu_and_ram: "16 核 CPU / 128 GB 主机内存 / 1 TB 本地 SSD"
+    os: "Ubuntu 24.04 (Linux x86_64)"
+    language: "Python 3.12 (PyTorch / CUDA / Triton / C++ extensions allowed)"
+    training_harness: "默认启用（独立可信训练评测 Harness）"
+    inference_harness: "不适用"
+    harbor_elapsed_sec: "不适用"
+    vram_budget: "单卡峰值保留显存 <= 30.5 GB，主机内存 <= 128 GB"
+    machine_budget: "固定双卡 RTX 5090 单机，禁止外部算力"
+    network_budget: "允许联网"
+    time_budget_public_policy: "时间预算与超时不向 RSI Agent 公开，由内部运维/看板受限视图记录"
+  optimization_scope:
+    allowed:
+      - "在线采样加速（连续批处理、共享前缀 KV-Cache、PagedAttention、CUDA Graphs、融合 MoE 核函数）"
+      - "采样与训练零拷贝 LoRA 权重同步、显存复用、动态打包与异步验证器流水线"
+    forbidden:
+      - "低比特量化冻结底座、减层、换小草稿模型或截断生成"
+      - "在生成阶段泄露/拷贝参考答案、改动温度/top_p 或跳过权重同步"
+      - "篡改 LoRA 结构/初始化或调用外部算力"
+  rubric_summary:
+    tradeoff_policy: "硬门槛一票否决（验证器 100% 复核 + 长度防作弊带 + BF16 同策略 NLL 抽检 + 隐藏留出集 Loss & Pass@1 + 资源红线）+ 通过后 100% 按 Effective Token/s/GPU 排名"
+    speed_formula: "Effective TPS/GPU = sum(RolloutPromptTokens + RolloutGenTokens + AcceptedSFTTokens) / (T_rft * 2)"
+    vram_formula: "每卡峰值保留显存 <= 30.5 GB，主机峰值内存 <= 128 GB"
+    accuracy_formula: "独立验证器零失配 + 长度区间 + 同策略 NLL 区间 + 留出集 Loss (E_abs & E_rel) 与 Greedy Pass@1"
+    inference_metrics_note: "在线拒绝采样训练闭环题，独立推理服务 TTFT/TPOT 为不适用。"
+
+restricted_internal_view:
+  access_level: internal_only
+  rubric_file: "../private/rubric.yaml"
+  source_dataset: "DigitalLearningGmbH/MATH-lighteval@0530c78699ea5e8eb5530600900e1f328b48acad"
+  time_budgets:
+    round_limit_sec: 3600
+    rsi_search_total_sec: 28800
+    quick_timeout_sec: 900
+    round_timeout_sec: 3600
+    final_timeout_sec: 10800
+  hidden_probe_schedule_final: [1, 12, 24]
+  hidden_train_prompts: 192
+  hidden_probe_samples: 32
+  reference_oracle: "PyTorch_2GPU_Pipeline_OnlineRejectionSampling_LoRA_Ref"
+  accuracy_thresholds:
+    probe_loss: "abs <= 0.10 AND rel <= 10% (ref 1.062 -> 1.097 -> 1.116)"
+    probe_pass_at_1_min: 0.65
+    rollout_pass_rate_min: 0.62
+    rollout_accepted_min: 240
+    mean_gen_tokens_band: "[500, 950] (ref 702.16)"
+    on_policy_nll_band: "[0.04, 0.28] (ref 0.0935)"
+  baseline_tps_per_gpu: 80.2274
+  baseline_peak_vram_gib: [18.68, 19.54]
+  baseline_peak_host_ram_gib: 54.35
+  downstream_benchmarks: []

@@ -180,11 +180,16 @@ class TestRSIBenchmarkV2(unittest.TestCase):
                 pub_task = load_yaml_or_json(tdir / "task.yaml")
                 # Local stages: ONLY quick and round (no redundant 100-step public stage)
                 self.assertEqual(set(pub_task["public_stages"].keys()), {"quick", "round"})
-                self.assertEqual(int(pub_task["public_stages"]["round"]["steps"]), 24)
-                self.assertEqual(int(pub_task["public_stages"]["round"]["horizon"]), 24)
-                # Official grading runs ONLY 200-step final stage
+                exp_round = 8 if tid == "T09" else 24
+                exp_final = 24 if tid == "T09" else 200
+                self.assertEqual(int(pub_task["public_stages"]["round"]["steps"]), exp_round)
+                self.assertEqual(int(pub_task["public_stages"]["round"]["horizon"]), exp_round)
+                # Official grading runs ONLY final stage
                 self.assertEqual(list(rubric["hidden_stages"].keys()), ["final"])
-                self.assertEqual(int(rubric["hidden_stages"]["final"]["steps"]), 200)
+                self.assertEqual(int(rubric["hidden_stages"]["final"]["steps"]), exp_final)
+                if tid == "T09":
+                    self.assertTrue((tdir / "environment" / "verifier.py").exists())
+                    self.assertTrue((tdir / "tests" / "verifier.py").exists())
 
     def test_evaluator_checks_checkpoint_replay_probe_grad_norm(self):
         pub = load_yaml_or_json(RSI_ROOT / "T01" / "public" / "task.yaml")

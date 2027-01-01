@@ -18,7 +18,7 @@ from typing import Any
 from autoresearch.harness.task_spec import load_yaml_or_json
 
 RSI_ROOT = Path(__file__).resolve().parents[1]
-ALL_TASK_IDS = ("T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08")
+ALL_TASK_IDS = ("T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10")
 
 
 def _inline_md(text: str) -> str:
@@ -261,10 +261,14 @@ def collect_bundle(rsi_root: Path) -> dict[str, Any]:
             method_summary = f"LoRA (r={lora['rank']}, α={lora['alpha']}{extra_l})"
 
         if "weights" in prec:
-            mw = "FP32 Master" if prec.get("master_weights") else "无 FP32 Master"
+            mom = str(prec.get("moments") or prec.get("optimizer_states") or "fp32").upper()
+            if "lora_weights" in prec:
+                mw = f"LoRA {str(prec['lora_weights']).upper()}"
+            else:
+                mw = "FP32 Master" if prec.get("master_weights") else "无 FP32 Master"
             precision_summary = (
                 f"W-{str(prec['weights']).upper()} / A-{str(prec['activations']).upper()} / "
-                f"G-{str(prec['gradients']).upper()} / O-{str(prec['moments']).upper()} ({mw})"
+                f"G-{str(prec['gradients']).upper()} / O-{mom} ({mw})"
             )
         elif "compute_options" in prec:
             opts = "/".join(str(x).upper() for x in prec["compute_options"])
@@ -287,8 +291,9 @@ def collect_bundle(rsi_root: Path) -> dict[str, Any]:
         )
 
         bud = pub_obj["budgets_public"]
-        if "vram_peak_gb_per_device_limit" in bud:
-            vram_str = f"≤ {bud['vram_peak_gb_per_device_limit']} GB/卡"
+        vram_lim = bud.get("vram_peak_gb_per_device_limit") or bud.get("vram_peak_gb_per_device")
+        if vram_lim is not None:
+            vram_str = f"≤ {vram_lim} GB/卡"
         else:
             vram_str = f"{bud.get('unified_memory_gb_limit', 16)} GB 统一内存"
         host_str = (
@@ -296,7 +301,12 @@ def collect_bundle(rsi_root: Path) -> dict[str, Any]:
             f"{host.get('ram_gb', acc.get('unified_memory_gb', '-'))}GB"
         )
         gbs_val = pub_obj["data"].get("global_batch_size")
-        gbs_str = f"{gbs_val}" if gbs_val is not None else f"≤{pub_obj['data'].get('max_concurrent_adapters', 20)} 并发租户"
+        if gbs_val is not None:
+            gbs_str = f"{gbs_val}"
+        elif "prompts_per_round" in pub_obj["data"]:
+            gbs_str = f"{pub_obj['data']['prompts_per_round']}题×{pub_obj['data'].get('samples_per_prompt', 4)}采样"
+        else:
+            gbs_str = f"≤{pub_obj['data'].get('max_concurrent_adapters', 20)} 并发租户"
         shapes = pub_obj["data"].get("logical_tensor_shapes", {})
         shape_str = str(
             shapes.get("padded_batch_input_ids")
