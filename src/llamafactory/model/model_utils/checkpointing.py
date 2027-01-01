@@ -26,6 +26,7 @@ from types import MethodType
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 import torch
+from transformers.integrations import is_deepspeed_zero3_enabled
 
 from ...extras import logging
 from ...extras.constants import LAYERNORM_NAMES
@@ -98,7 +99,7 @@ def get_unsloth_gradient_checkpointing_func() -> Callable:
 
 
 def get_custom_gradient_checkpointing_func(gradient_checkpointing_func: Callable) -> Callable:
-    r"""Only applies gradient checkpointing to trainable layers."""
+    r"""Only applies gradient checkpointing to trainable layers and to frozen layers needing input gradients under ZeRO-3."""
 
     @wraps(gradient_checkpointing_func, assigned=WRAPPER_ASSIGNMENTS + ("__self__",))
     def custom_gradient_checkpointing_func(func: Callable, *args: Union["torch.Tensor", Any], **kwargs):
@@ -119,6 +120,10 @@ def get_custom_gradient_checkpointing_func(gradient_checkpointing_func: Callable
                 if torch.is_tensor(arg) and torch.is_floating_point(arg):
                     arg.requires_grad_(True)
                     break  # assume the first tensor is always the hidden states
+        elif is_deepspeed_zero3_enabled() and any(torch.is_tensor(arg) and arg.requires_grad for arg in args):
+            # frozen layers still need input gradients for earlier trainable layers; checkpointing them stops
+            # autograd from saving the gathered ZeRO-3 parameters (e.g. MoE expert weights) until backward
+            has_grad = True
 
         if has_grad:
             return gradient_checkpointing_func(func, *args, **kwargs)

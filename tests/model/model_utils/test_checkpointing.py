@@ -19,6 +19,7 @@ import pytest
 import torch
 
 from llamafactory.extras.misc import get_current_device
+from llamafactory.model.model_utils import checkpointing
 from llamafactory.model.model_utils.checkpointing import get_custom_gradient_checkpointing_func
 from llamafactory.train.test_utils import load_train_model
 
@@ -77,6 +78,123 @@ def test_checkpointing_resolves_module_from_unbound_partial():
     assert checkpoint_calls
     assert hidden_states.requires_grad
     torch.testing.assert_close(output, torch.ones(1))
+
+
+class _FrozenLayer(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.ones(1), requires_grad=False)
+
+    def forward(self, hidden_states):
+        return hidden_states * self.weight
+
+
+class _FrozenLinear(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.randn(4, 4), requires_grad=False)
+
+    def forward(self, hidden_states):
+        return torch.tanh(hidden_states @ self.weight)
+
+
+def _collecting_checkpoint_func(calls):
+    def checkpoint_func(func, *args, **kwargs):
+        calls.append(func)
+        return func(*args, **kwargs)
+
+    return checkpoint_func
+
+
+def test_checkpointing_skips_frozen_layer_without_zero3(monkeypatch):
+    monkeypatch.setattr(checkpointing, "is_deepspeed_zero3_enabled", lambda: False)
+    calls = []
+    layer = _FrozenLayer()
+    hidden_states = torch.ones(1, requires_grad=True)
+    checkpoint = get_custom_gradient_checkpointing_func(_collecting_checkpoint_func(calls))
+
+    output = checkpoint(partial(_FrozenLayer.forward, layer), hidden_states)
+
+    assert not calls
+    torch.testing.assert_close(output, torch.ones(1))
+
+
+def test_checkpointing_applies_to_frozen_layer_under_zero3(monkeypatch):
+    monkeypatch.setattr(checkpointing, "is_deepspeed_zero3_enabled", lambda: True)
+    calls = []
+    layer = _FrozenLayer()
+    hidden_states = torch.ones(1, requires_grad=True)
+    checkpoint = get_custom_gradient_checkpointing_func(_collecting_checkpoint_func(calls))
+
+    output = checkpoint(partial(_FrozenLayer.forward, layer), hidden_states)
+
+    assert calls
+    assert hidden_states.requires_grad
+    torch.testing.assert_close(output, torch.ones(1))
+
+
+def test_checkpointing_skips_frozen_layer_without_grad_inputs_under_zero3(monkeypatch):
+    monkeypatch.setattr(checkpointing, "is_deepspeed_zero3_enabled", lambda: True)
+    calls = []
+    layer = _FrozenLayer()
+    hidden_states = torch.ones(1)
+    checkpoint = get_custom_gradient_checkpointing_func(_collecting_checkpoint_func(calls))
+
+    output = checkpoint(partial(_FrozenLayer.forward, layer), hidden_states)
+
+    assert not calls
+    assert not hidden_states.requires_grad
+    torch.testing.assert_close(output, torch.ones(1))
+
+
+@pytest.mark.parametrize("use_reentrant", [True, False])
+def test_checkpointing_frozen_layer_gradients_under_zero3(monkeypatch, use_reentrant):
+    monkeypatch.setattr(checkpointing, "is_deepspeed_zero3_enabled", lambda: True)
+    torch.manual_seed(0)
+    layer = _FrozenLinear()
+    reference_input = torch.randn(2, 4, requires_grad=True)
+    reference_output = layer(reference_input)
+    reference_output.sum().backward()
+
+    checkpoint = get_custom_gradient_checkpointing_func(
+        partial(torch.utils.checkpoint.checkpoint, use_reentrant=use_reentrant)
+    )
+    hidden_states = reference_input.detach().clone().requires_grad_(True)
+    output = checkpoint(partial(_FrozenLinear.forward, layer), hidden_states)
+    output.sum().backward()
+
+    torch.testing.assert_close(output, reference_output)
+    torch.testing.assert_close(hidden_states.grad, reference_input.grad)
+
+
+@pytest.mark.parametrize("use_reentrant", [True, False])
+def test_checkpointing_frozen_layer_does_not_save_weights_under_zero3(monkeypatch, use_reentrant):
+    monkeypatch.setattr(checkpointing, "is_deepspeed_zero3_enabled", lambda: True)
+    layer = _FrozenLinear()
+
+    saved_plain = []
+
+    def pack_plain(tensor):
+        saved_plain.append(tuple(tensor.shape))
+        return tensor
+
+    with torch.autograd.graph.saved_tensors_hooks(pack_plain, lambda tensor: tensor):
+        layer(torch.randn(2, 4, requires_grad=True))
+
+    checkpoint = get_custom_gradient_checkpointing_func(
+        partial(torch.utils.checkpoint.checkpoint, use_reentrant=use_reentrant)
+    )
+    saved_checkpointed = []
+
+    def pack_checkpointed(tensor):
+        saved_checkpointed.append(tuple(tensor.shape))
+        return tensor
+
+    with torch.autograd.graph.saved_tensors_hooks(pack_checkpointed, lambda tensor: tensor):
+        checkpoint(partial(_FrozenLinear.forward, layer), torch.randn(2, 4, requires_grad=True))
+
+    assert (4, 4) in saved_plain
+    assert (4, 4) not in saved_checkpointed
 
 
 def test_upcast_layernorm():
