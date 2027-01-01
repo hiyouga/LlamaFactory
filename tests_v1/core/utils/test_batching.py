@@ -503,6 +503,28 @@ def test_inject_audio_dummy_into_text_batch():
     assert torch.all(collated["loss_weights"][:, seqlen:] == 0.0)
 
 
+def test_inject_grows_token_type_ids_padded_with_zero():
+    """Dummy injection must extend token_type_ids with 0 so preference masks stay aligned."""
+    import torch
+
+    from llamafactory.v1.core.utils.batching import _collate_micro_batch, _inject_dummy_into_collated
+
+    s1 = _text_sample(10)
+    s1["token_type_ids"] = [1] * 5 + [2] * 5
+    s2 = _text_sample(6)
+    s2["token_type_ids"] = [1] * 3 + [2] * 3
+    collated = _collate_micro_batch([s1, s2], cutoff_len=4096)
+    seqlen = collated["input_ids"].shape[1]
+    expected_prefix = collated["token_type_ids"].clone()
+
+    frag = _image_fragment(n_pad=4)
+    _inject_dummy_into_collated(collated, frag, marker=1)
+
+    assert collated["token_type_ids"].shape == collated["input_ids"].shape
+    assert torch.equal(collated["token_type_ids"][:, :seqlen], expected_prefix)
+    assert torch.all(collated["token_type_ids"][:, seqlen:] == 0)
+
+
 def test_audio_truncation_drops_orphaned_item_and_zeros_tokens():
     """Truncating mid-audio trims the orphaned feature row and zeros its in-window tokens."""
     import torch
