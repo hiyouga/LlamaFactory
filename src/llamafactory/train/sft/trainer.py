@@ -201,11 +201,9 @@ class CustomSeq2SeqTrainer(Seq2SeqTrainer):
     def compute_loss(self, model, inputs, *args, **kwargs):
         if self.finetuning_args.use_asft_loss:
             with torch.no_grad():
-                ref_outputs = self.ref_model(
-                    input_ids=inputs["input_ids"],
-                    attention_mask=inputs.get("attention_mask", None),
-                )
-                ref_logits = ref_outputs.logits
+                # Keep visual inputs and positions aligned without computing a second supervised loss.
+                ref_inputs = {key: value for key, value in inputs.items() if key != "labels"}
+                ref_logits = self.ref_model(**ref_inputs).logits
             outputs = model(**inputs)
             return self.compute_loss_func(outputs, inputs["labels"], ref_logits)
         else:
