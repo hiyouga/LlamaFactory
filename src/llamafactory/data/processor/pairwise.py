@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ...extras import logging
 from ...extras.constants import IGNORE_INDEX
+from ..mm_plugin import Qwen2VLPlugin
 from .processor_utils import DatasetProcessor, infer_seqlen
 
 
@@ -58,6 +59,26 @@ class PairwiseDatasetProcessor(DatasetProcessor):
         source_len, target_len = infer_seqlen(
             len(prompt_ids), max(len(chosen_ids), len(rejected_ids)), self.data_args.cutoff_len
         )
+        mm_plugin = self.template.mm_plugin
+        if type(mm_plugin) is Qwen2VLPlugin and (images or videos):
+            vision_tokens = [mm_plugin.vision_bos_token, mm_plugin.vision_eos_token]
+            if images and mm_plugin.image_token:
+                vision_tokens.append(mm_plugin.image_token)
+            if videos and mm_plugin.video_token:
+                vision_tokens.append(mm_plugin.video_token)
+
+            vision_token_ids = set(self.tokenizer.convert_tokens_to_ids(vision_tokens))
+            vision_token_ids.discard(None)
+            vision_token_ids.discard(self.tokenizer.unk_token_id)
+            if any(
+                not vision_token_ids.isdisjoint(ids)
+                for ids in (prompt_ids[source_len:], chosen_ids[target_len:], rejected_ids[target_len:])
+            ):
+                raise ValueError(
+                    "Pairwise truncation removed Qwen2-VL visual tokens while the media inputs are still present. "
+                    "Please increase cutoff_len or reduce image_max_pixels or video_max_pixels."
+                )
+
         prompt_ids = prompt_ids[:source_len]
         chosen_ids = chosen_ids[:target_len]
         rejected_ids = rejected_ids[:target_len]
