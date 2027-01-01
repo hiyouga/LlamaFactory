@@ -102,6 +102,8 @@ def _inject_dummy_into_collated(collated: BatchInput, fragment: dict, marker: in
     collated["attention_mask"][0, seqlen:] = 1
     collated["labels"] = _grow(collated["labels"], IGNORE_INDEX)  # dummy region stays ignored
     collated["loss_weights"] = _grow(collated["loss_weights"], 0.0)
+    if "token_type_ids" in collated:
+        collated["token_type_ids"] = _grow(collated["token_type_ids"], 0)
     if "position_ids" in collated:
         pos = _grow(collated["position_ids"], 0)
         pos[0, seqlen:] = torch.arange(seqlen + 1, new_len + 1, dtype=pos.dtype)
