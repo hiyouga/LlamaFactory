@@ -24,8 +24,9 @@ from typing import Any, Optional
 import torch
 import torch.distributed as dist
 import torch.nn.functional as F
+from accelerate.utils import recursively_apply
 from hyper_parallel.core.optimizer import ChainedOptimizer, get_hyper_optimizer
-from hyper_parallel.data.parallel import shard_batch_for_cp
+from hyper_parallel.core.tensor_parallel.loss_parallel import loss_parallel
 from hyper_parallel.integration.llamafactory import (
     HSDPModule,
     HyperParallelArguments,
@@ -39,12 +40,21 @@ from hyper_parallel.integration.llamafactory import (
 from hyper_parallel.integration.llamafactory import (
     clip_grad_norm_ as hp_clip_grad_norm_,
 )
+from hyper_parallel.models.external_state import get_model_external_state
 from torch import nn
 
 from ..sft.trainer import CustomSeq2SeqTrainer
+from .batching import build_model_parallel_dataloader
+from .model_registry import get_cp_input_preparer
 
 
 logger = logging.getLogger(__name__)
+
+
+def _hsdp_checkpoint_model(model: nn.Module):
+    external = get_model_external_state(model)
+    checkpoint_model = getattr(external, "checkpoint_model", None)
+    return model if checkpoint_model is None else checkpoint_model(model)
 
 
 class _TrainerOptimizerAdapter(torch.optim.Optimizer):
@@ -103,65 +113,6 @@ def _create_hyper_muon_optimizer(model: nn.Module, training_args) -> torch.optim
         len(adamw_params),
     )
     return _TrainerOptimizerAdapter(optimizer)
-
-
-def _shard_inputs_for_cp(inputs: dict[str, Any], cp_mesh) -> dict[str, Any]:
-    """Adapt HuggingFace batches to Hyper's existing CP batch contract."""
-    inputs = dict(inputs)
-    seq_len = inputs["input_ids"].shape[1]
-    if "position_ids" not in inputs:
-        position_ids = torch.arange(
-            seq_len,
-            device=inputs["input_ids"].device,
-            dtype=torch.long,
-        ).unsqueeze(0)
-        inputs["position_ids"] = position_ids.expand(inputs["input_ids"].shape[0], -1)
-
-    global_attention_mask = inputs.get("attention_mask")
-    global_labels = inputs.get("labels")
-    preserve_attention_mask = (
-        isinstance(global_attention_mask, torch.Tensor)
-        and global_attention_mask.ndim == 2
-        and global_attention_mask.shape[-1] == seq_len
-    )
-    sharded = shard_batch_for_cp(inputs, cp_mesh)
-    if preserve_attention_mask:
-        pad_len = (-seq_len) % (cp_mesh.size() * 2)
-        if pad_len > 0:
-            global_attention_mask = torch.nn.functional.pad(global_attention_mask, (0, pad_len), value=0)
-        sharded["attention_mask"] = global_attention_mask
-    if isinstance(global_labels, torch.Tensor) and global_labels.shape[-1] == seq_len:
-        sharded["labels"] = global_labels
-    return sharded
-
-
-def _pad_inputs_for_model_cp(inputs: dict[str, Any], cp_mesh) -> dict[str, Any]:
-    """Pad only token-aligned fields when a multimodal model shards internally."""
-    inputs = dict(inputs)
-    seq_len = inputs["input_ids"].shape[1]
-    pad_len = (-seq_len) % (cp_mesh.size() * 2)
-    if pad_len == 0:
-        return inputs
-
-    pad_values = {
-        "input_ids": 0,
-        "labels": -100,
-        "attention_mask": 0,
-        "mm_token_type_ids": 0,
-    }
-    for name in ("input_ids", "labels", "attention_mask", "mm_token_type_ids", "position_ids"):
-        value = inputs.get(name)
-        if not isinstance(value, torch.Tensor) or value.shape[-1] != seq_len:
-            continue
-        if name == "position_ids":
-            increment = torch.arange(1, pad_len + 1, device=value.device, dtype=value.dtype)
-            increment = increment.reshape(*([1] * (value.ndim - 1)), pad_len)
-            pad = value[..., -1:] + increment
-            pad = pad.expand(*value.shape[:-1], pad_len)
-        else:
-            pad = value.new_full((*value.shape[:-1], pad_len), pad_values[name])
-        inputs[name] = torch.cat((value, pad), dim=-1)
-    return inputs
 
 
 def _build_cp_shift_labels(
@@ -261,93 +212,8 @@ def _enable_cp_causal_lm_loss(model: nn.Module, cp_mesh) -> None:
     model.loss_function = cp_loss_function
 
 
-class _CPBatchRepeatedBatchSampler(torch.utils.data.BatchSampler):
-    """Repeat logical batches so Accelerate shards CP peers onto the same samples."""
-
-    def __init__(self, sampler, batch_size: int, drop_last: bool, repeat_factor: int, logical_group_size: int):
-        super().__init__(sampler, batch_size, drop_last)
-        self.repeat_factor = repeat_factor
-        self.logical_group_size = logical_group_size
-
-    def __len__(self):
-        logical_length = super().__len__()
-        if not self.drop_last and logical_length > 0:
-            logical_length = _ceil_div(logical_length, self.logical_group_size) * self.logical_group_size
-        return logical_length * self.repeat_factor
-
-    def __iter__(self):
-        initial_data = []
-        logical_count = 0
-        pad_cursor = 0
-        max_initial_data = self.batch_size * self.logical_group_size
-
-        def collect_initial_data(batch):
-            if len(initial_data) < max_initial_data:
-                initial_data.extend(batch[: max_initial_data - len(initial_data)])
-
-        def get_padding_item():
-            nonlocal pad_cursor
-            item = initial_data[pad_cursor % len(initial_data)]
-            pad_cursor += 1
-            return item
-
-        def pad_batch(batch):
-            batch = list(batch)
-            if self.drop_last or len(batch) == self.batch_size:
-                return batch
-
-            while len(batch) < self.batch_size:
-                batch.append(get_padding_item())
-            return batch
-
-        def make_padding_batch():
-            return [get_padding_item() for _ in range(self.batch_size)]
-
-        def repeat_batch(batch):
-            for _ in range(self.repeat_factor):
-                yield list(batch)
-
-        for batch in super().__iter__():
-            collect_initial_data(batch)
-            batch = pad_batch(batch)
-            logical_count += 1
-            yield from repeat_batch(batch)
-
-        if self.drop_last or logical_count == 0:
-            return
-
-        while logical_count % self.logical_group_size != 0:
-            logical_count += 1
-            yield from repeat_batch(make_padding_batch())
-
-
-class _CPDataLoaderLengthProxy:
-    """Keep baseline logical dataloader length while yielding CP-repeated batches."""
-
-    def __init__(self, dataloader, logical_length: int):
-        self._dataloader = dataloader
-        self._logical_length = logical_length
-
-    def __iter__(self):
-        return iter(self._dataloader)
-
-    def __len__(self):
-        return self._logical_length
-
-    def __getattr__(self, name):
-        return getattr(self._dataloader, name)
-
-
-def _ceil_div(numerator: int, denominator: int) -> int:
-    return (numerator + denominator - 1) // denominator
-
-
 class HyperParallelTrainer(CustomSeq2SeqTrainer):
-    """Trainer that replaces Accelerate FSDP2 with HyperParallel fully_shard.
-
-    Inherits CustomSeq2SeqTrainer for training algorithm logic (loss, metrics,
-    prediction, sampler, etc.) and only overrides HSDP-specific behavior.
-    """
+    """Connect HyperParallel training to LlamaFactory's Trainer lifecycle."""
 
     def __init__(
         self,
@@ -370,14 +236,16 @@ class HyperParallelTrainer(CustomSeq2SeqTrainer):
             raise ValueError("HyperParallel trainer requires Accelerate FSDP2 mode to be enabled.")
 
         self._cp_size = hp_args.cp_size
+        self._tp_size = hp_args.tp_size
+        self._loss_parallel = hp_args.loss_parallel
+        self._model_parallel_size = self._cp_size * self._tp_size
         self._cp_mesh = distributed_setup.mesh_context.cp_mesh
+        self._tp_mesh = distributed_setup.mesh_context.device_mesh["tp"]
         if self._cp_size > 1 and self._cp_mesh is None:
             raise RuntimeError("HyperParallel CP requires a cp_mesh from DistributedSetup.")
         if self._cp_size > 1:
             _enable_cp_causal_lm_loss(self.model, self._cp_mesh)
-        self._model_shards_cp_inputs = any(
-            getattr(module, "_hp_cp_shards_inputs", False) for module in self.model.modules()
-        )
+            self._prepare_cp_inputs = get_cp_input_preparer(self.model, self._cp_mesh)
 
         self._orig_accelerator_clip_grad_norm = self.accelerator.clip_grad_norm_
         self._orig_fsdp2_prepare_model = None
@@ -451,30 +319,18 @@ class HyperParallelTrainer(CustomSeq2SeqTrainer):
         return super()._wrap_model(model, training=training)
 
     def _get_train_sampler(self, train_dataset=None):
-        """Match the no-CP baseline sampler semantics before CP repeats whole logical batches."""
+        """Match the no-CP baseline sampler semantics before model-parallel peers share batches."""
         if train_dataset is None:
             train_dataset = self.train_dataset
         if getattr(self.finetuning_args, "disable_shuffling", False):
             return torch.utils.data.SequentialSampler(train_dataset)
         return super()._get_train_sampler(train_dataset)
 
-    def _build_cp_batch_sampler(self, dataset, shuffle: bool, batch_size: int, drop_last: bool):
-        """Repeat complete logical batches so CP groups consume the same baseline batch."""
-        sampler = self._get_train_sampler(dataset) if shuffle else torch.utils.data.SequentialSampler(dataset)
-        return _CPBatchRepeatedBatchSampler(
-            sampler,
-            batch_size=batch_size,
-            drop_last=drop_last,
-            repeat_factor=self._cp_size,
-            logical_group_size=max(1, dist.get_world_size() // self._cp_size),
-        )
-
-    def _get_cp_dataloader(self, dataset, batch_size: int, shuffle: bool):
-        """Create a train dataloader whose logical batches are shared within each CP group."""
+    def _get_model_parallel_dataloader(self, dataset, batch_size: int, shuffle: bool, description: str = "Training"):
+        """Share each logical batch within its model-parallel group."""
         if isinstance(dataset, torch.utils.data.IterableDataset):
             raise NotImplementedError(
-                "HyperParallel CP training requires a map-style dataset because iterable datasets cannot "
-                "repeat logical batches across CP ranks."
+                "HyperParallel model parallelism requires a map-style dataset to repeat logical batches."
             )
 
         try:
@@ -483,59 +339,97 @@ class HyperParallelTrainer(CustomSeq2SeqTrainer):
             datasets = None
 
         if datasets is not None and isinstance(dataset, datasets.Dataset):
-            dataset = self._remove_unused_columns(dataset, description="Training")
+            dataset = self._remove_unused_columns(dataset, description=description)
             data_collator = self.data_collator
         else:
-            data_collator = self._get_collator_with_removed_columns(self.data_collator, description="Training")
+            data_collator = self._get_collator_with_removed_columns(self.data_collator, description=description)
 
-        batch_sampler = self._build_cp_batch_sampler(
+        sampler = self._get_train_sampler(dataset) if shuffle else torch.utils.data.SequentialSampler(dataset)
+        return build_model_parallel_dataloader(
             dataset,
-            shuffle=shuffle,
+            sampler,
+            data_collator,
             batch_size=batch_size,
-            drop_last=self.args.dataloader_drop_last,
+            model_parallel_size=self._model_parallel_size,
+            training_args=self.args,
+            accelerator=self.accelerator,
         )
-        logical_batches = len(batch_sampler) // self._cp_size
-        dp_size = max(1, dist.get_world_size() // self._cp_size)
-        logical_length = (
-            logical_batches // dp_size if self.args.dataloader_drop_last else _ceil_div(logical_batches, dp_size)
-        )
-
-        dataloader_params = {
-            "batch_sampler": batch_sampler,
-            "collate_fn": data_collator,
-            "num_workers": self.args.dataloader_num_workers,
-            "pin_memory": self.args.dataloader_pin_memory,
-            "persistent_workers": self.args.dataloader_persistent_workers
-            if self.args.dataloader_num_workers > 0
-            else False,
-        }
-        if self.args.dataloader_num_workers > 0:
-            dataloader_params["prefetch_factor"] = self.args.dataloader_prefetch_factor
-
-        from transformers.trainer import seed_worker  # pylint: disable=C0415
-
-        dataloader_params["worker_init_fn"] = partial(
-            seed_worker,
-            num_workers=self.args.dataloader_num_workers,
-            rank=self.args.process_index,
-        )
-
-        dataloader = self.accelerator.prepare(torch.utils.data.DataLoader(dataset, **dataloader_params))
-        return _CPDataLoaderLengthProxy(dataloader, logical_length)
 
     def get_train_dataloader(self):
-        """Keep the no-CP logical batch stream, then repeat each whole batch across CP peers."""
+        """Repeat each logical training batch across TP and CP peers."""
         if self.train_dataset is None:
             raise ValueError("Trainer: training requires a train_dataset.")
-        if self._cp_size <= 1:
+        if self._model_parallel_size <= 1:
             return super().get_train_dataloader()
 
         shuffle = not getattr(self.finetuning_args, "disable_shuffling", False)
-        return self._get_cp_dataloader(
+        return self._get_model_parallel_dataloader(
             dataset=self.train_dataset,
             batch_size=self._train_batch_size,
             shuffle=shuffle,
         )
+
+    def _get_dataloader(
+        self, dataset, description, batch_size, sampler_fn=None, is_training=False, dataloader_key=None
+    ):
+        if self._tp_size > 1 and not is_training:
+            if self._cp_size > 1:
+                raise ValueError("HyperParallel evaluation does not support combined TP and CP.")
+            return self._get_model_parallel_dataloader(dataset, batch_size, shuffle=False, description=description)
+        return super()._get_dataloader(dataset, description, batch_size, sampler_fn, is_training, dataloader_key)
+
+    def _gather_tp_metrics(self, values, num_examples: int):
+        """Keep one result per TP group and remove padded examples on the final batch."""
+
+        def deduplicate(gathered):
+            logical = gathered.reshape(-1, self._tp_size, self.args.eval_batch_size, *gathered.shape[1:])[:, 0]
+            logical = logical.flatten(0, 1)
+            if self.accelerator.gradient_state.end_of_dataloader and not self.args.dataloader_drop_last:
+                remainder = num_examples % logical.shape[0]
+                if remainder:
+                    logical = logical[:remainder]
+            return logical
+
+        return recursively_apply(deduplicate, self.accelerator.gather(values))
+
+    def evaluation_loop(self, dataloader, *args, **kwargs):
+        """Use Hyper's model preparation and count each TP example once."""
+        was_patched = self._accelerator_patches_active
+        original_gather = self.gather_function
+        self._activate_accelerator_patches()
+        try:
+            if self._tp_size > 1:
+                self.gather_function = partial(self._gather_tp_metrics, num_examples=len(dataloader.dataset))
+            return super().evaluation_loop(dataloader, *args, **kwargs)
+        finally:
+            self.gather_function = original_gather
+            if not was_patched:
+                self._restore_accelerator_patches()
+
+    def prediction_step(self, model, inputs, prediction_loss_only, ignore_keys=None, **gen_kwargs):
+        """Compute the TP loss and assemble the vocabulary only for requested logits."""
+        if not self._loss_parallel:
+            return super().prediction_step(model, inputs, prediction_loss_only, ignore_keys, **gen_kwargs)
+        if self.args.predict_with_generate:
+            raise ValueError("HyperParallel loss_parallel does not support predict_with_generate.")
+
+        with loss_parallel(mesh=self._tp_mesh):
+            loss, logits, labels = super().prediction_step(
+                model, inputs, prediction_loss_only, ignore_keys, **gen_kwargs
+            )
+        if logits is not None:
+            # Transformers returns the language-model logits first, followed by any auxiliary outputs.
+            local_logits = logits[0] if isinstance(logits, tuple) else logits
+            vocab_size = self.model.config.get_text_config().vocab_size
+            shard_width = (vocab_size + self._tp_size - 1) // self._tp_size
+            if local_logits.shape[-1] < shard_width:
+                local_logits = F.pad(local_logits, (0, shard_width - local_logits.shape[-1]))
+            local_logits = local_logits.contiguous()
+            shards = [torch.empty_like(local_logits) for _ in range(self._tp_size)]
+            dist.all_gather(shards, local_logits, group=self._tp_mesh.get_group())
+            full_logits = torch.cat(shards, dim=-1)[..., :vocab_size]
+            logits = (full_logits, *logits[1:]) if isinstance(logits, tuple) else full_logits
+        return loss, logits, labels
 
     def _move_model_to_device(self, model: nn.Module, device: Optional[torch.device] = None):
         """Skip redundant device moves for HSDP-wrapped models."""
@@ -564,36 +458,41 @@ class HyperParallelTrainer(CustomSeq2SeqTrainer):
         inputs = self._prepare_inputs(inputs)
 
         if self._cp_size > 1:
-            if self._model_shards_cp_inputs:
-                inputs = _pad_inputs_for_model_cp(inputs, self._cp_mesh)
-            else:
-                inputs = _shard_inputs_for_cp(inputs, self._cp_mesh)
+            inputs = self._prepare_cp_inputs(inputs)
 
         sync_gradients = getattr(self.accelerator, "sync_gradients", True)
         if isinstance(model, HSDPModule):
             model.set_is_last_backward(sync_gradients)
             model.set_requires_gradient_sync(sync_gradients)
 
-        compute_loss_context_manager = getattr(self, "compute_loss_context_manager", nullcontext)
-        with compute_loss_context_manager():
-            loss = self.compute_loss(model, inputs, num_items_in_batch=num_items_in_batch)
+        loss_parallel_context = loss_parallel(mesh=self._tp_mesh) if self._loss_parallel else nullcontext()
+        with loss_parallel_context:
+            compute_loss_context_manager = getattr(self, "compute_loss_context_manager", nullcontext)
+            with compute_loss_context_manager():
+                loss = self.compute_loss(model, inputs, num_items_in_batch=num_items_in_batch)
 
-        if self.args.n_gpu > 1:
+            # Hyper's vocab-parallel cross entropy keeps a single-element
+            # reduction tensor so its distributed autograd collectives retain
+            # a stable shape. Trainer's running loss is a scalar, so normalize
+            # both that result and ordinary model losses to the same contract.
             loss = loss.mean()
 
-        if not getattr(self, "model_accepts_loss_kwargs", False) and getattr(self, "compute_loss_func", None) is None:
-            accumulation_steps = getattr(
-                self,
-                "current_gradient_accumulation_steps",
-                self.args.gradient_accumulation_steps,
-            )
-            loss = loss / accumulation_steps
+            if (
+                not getattr(self, "model_accepts_loss_kwargs", False)
+                and getattr(self, "compute_loss_func", None) is None
+            ):
+                accumulation_steps = getattr(
+                    self,
+                    "current_gradient_accumulation_steps",
+                    self.args.gradient_accumulation_steps,
+                )
+                loss = loss / accumulation_steps
 
-        # The loss already accounts for the accumulation window, either via
-        # num_items_in_batch or the explicit division above. Compensate the
-        # additional scaling inside Accelerator.backward() so it happens once.
-        backward_loss = loss * self.accelerator.gradient_accumulation_steps
-        self.accelerator.backward(backward_loss)
+            # The loss already accounts for the accumulation window, either via
+            # num_items_in_batch or the explicit division above. Compensate the
+            # additional scaling inside Accelerator.backward() so it happens once.
+            backward_loss = loss * self.accelerator.gradient_accumulation_steps
+            self.accelerator.backward(backward_loss)
 
         if isinstance(model, HSDPModule) and sync_gradients:
             hsdp_sync_stream()
@@ -614,7 +513,7 @@ class HyperParallelTrainer(CustomSeq2SeqTrainer):
     def _save_optimizer_and_scheduler(self, output_dir: str) -> None:
         """Save model/optimizer shards per-rank and scheduler."""
         save_hsdp_checkpoint(
-            model=self.model,
+            model=_hsdp_checkpoint_model(self.model),
             optimizer=self.optimizer,
             lr_scheduler=self.lr_scheduler,
             output_dir=output_dir,
@@ -624,7 +523,7 @@ class HyperParallelTrainer(CustomSeq2SeqTrainer):
     def _load_from_checkpoint(self, resume_from_checkpoint: str, model: Optional[nn.Module] = None) -> None:
         """Load model from HSDP sharded checkpoint."""
         target = model if model is not None else self.model
-        loaded = load_hsdp_model(target, resume_from_checkpoint)
+        loaded = load_hsdp_model(_hsdp_checkpoint_model(target), resume_from_checkpoint)
         if not loaded:
             return super()._load_from_checkpoint(resume_from_checkpoint, model=model)
         self._pending_hsdp_checkpoint = resume_from_checkpoint
@@ -637,8 +536,16 @@ class HyperParallelTrainer(CustomSeq2SeqTrainer):
             return
         load_hsdp_optimizer_and_scheduler(self.optimizer, self.lr_scheduler, ckpt_dir)
 
+    def _load_best_model(self) -> None:
+        if not load_hsdp_model(_hsdp_checkpoint_model(self.model), self.state.best_model_checkpoint):
+            super()._load_best_model()
+
     def save_model(self, output_dir: Optional[str] = None, _internal_call: bool = False):
-        """Save model weights in HuggingFace-compatible format."""
+        """Export full Hugging Face weights when requested by the FSDP plugin."""
+        if "FULL_STATE_DICT" not in str(self.accelerator.state.fsdp_plugin.state_dict_type):
+            # Trainer saves resumable shards through _save_optimizer_and_scheduler.
+            return
+
         save_dir = output_dir or self.args.output_dir
         os.makedirs(save_dir, exist_ok=True)
         export_to_hf_format(self.model, getattr(self, "processing_class", None), save_dir)

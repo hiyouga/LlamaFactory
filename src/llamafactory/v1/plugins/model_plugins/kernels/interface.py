@@ -30,7 +30,13 @@ from .ops.rope.npu_rope import NpuRoPEKernel  # noqa: F401
 
 
 _AUTO_KERNELS = {
-    DeviceType.NPU: ("npu_fused_moe", "npu_fused_rmsnorm", "npu_fused_rope", "npu_fused_swiglu"),
+    DeviceType.NPU: (
+        "npu_fused_moe",
+        "npu_fused_rmsnorm",
+        "npu_fused_rope",
+        "npu_fused_swiglu",
+        "flash-linear-attention",
+    ),
     DeviceType.SUPA: ("supa_fused_rmsnorm",),
 }
 
@@ -38,7 +44,7 @@ _AUTO_KERNELS = {
 def _apply_auto_kernels(model: HFModel, **kwargs) -> HFModel:
     device_type = get_current_accelerator().type
     for kernel_name in _AUTO_KERNELS.get(device_type, ()):
-        model = KernelPlugin(kernel_name).apply(model=model, **kwargs)
+        model = KernelPlugin(kernel_name).apply(model=model, automatic=True, **kwargs)
 
     return model
 

@@ -156,6 +156,11 @@ def add_z3_leaf_module(model: "PreTrainedModel") -> None:
 
         _set_z3_leaf_modules(model, [Qwen3_5MoeSparseMoeBlock])
 
+    if model_type in ("qwen4_moe", "qwen4_moe_text"):
+        from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeTextSparseMoeBlock
+
+        _set_z3_leaf_modules(model, [Qwen4MoeTextSparseMoeBlock])
+
     if model_type == "xing4_0":
         # Xing4.0 uses custom code
         _set_z3_leaf_modules(model, ["Xing4_0MoE"])

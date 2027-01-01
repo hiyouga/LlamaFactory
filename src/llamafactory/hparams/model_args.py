@@ -106,6 +106,10 @@ class BaseModelArguments:
         default="main",
         metadata={"help": "The specific model version to use (can be a branch name, tag name or commit id)."},
     )
+    ple_embedding_on_cpu: bool = field(
+        default=True,
+        metadata={"help": "Freeze and share the Qwen4 PLE table on CPU when supported by the SFT backend."},
+    )
     low_cpu_mem_usage: bool = field(
         default=True,
         metadata={"help": "Whether or not to use memory-efficient model loading."},

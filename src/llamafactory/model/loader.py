@@ -13,9 +13,13 @@
 # limitations under the License.
 
 import os
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, TypedDict
 
 import torch
+import torch.distributed as dist
+from torch import nn
 from transformers import (
     AutoConfig,
     AutoModelForCausalLM,
@@ -31,6 +35,7 @@ from ..extras import logging
 from ..extras.misc import count_parameters, skip_check_imports, try_download_model_from_other_hub
 from ..extras.packages import is_torch_version_greater_than
 from .adapter import init_adapter
+from .model_utils.embedding import QWEN4_PLE_EMBEDDING_NAME, prepare_shared_cpu_embedding
 from .model_utils.liger_kernel import apply_liger_kernel
 from .model_utils.misc import register_autoclass
 from .model_utils.mod import convert_pretrained_model_to_mod, load_mod_pretrained_model
@@ -135,6 +140,86 @@ def load_config(model_args: "ModelArguments") -> "PretrainedConfig":
     return config
 
 
+def _load_qwen4_with_shared_ple(load_class, init_kwargs):
+    """Load the original Qwen4 checkpoint and share one PLE table across local ranks."""
+    from transformers.conversion_mapping import (
+        USER_REGISTERED_MAPPINGS,
+        get_checkpoint_conversion_mapping,
+        register_checkpoint_conversion_mapping,
+    )
+    from transformers.core_model_loading import Concatenate
+
+    if not dist.is_initialized() or int(os.getenv("LOCAL_WORLD_SIZE", "1")) != dist.get_world_size():
+        raise ValueError("Shared CPU PLE requires native FSDP2 on one host.")
+
+    rank = dist.get_rank()
+    directory = None
+    shared_path = None
+    model_type = "qwen4_moe_text"
+    original = get_checkpoint_conversion_mapping(model_type)
+    mapping = get_checkpoint_conversion_mapping(model_type)
+    was_registered = model_type in USER_REGISTERED_MAPPINGS
+
+    class SharedConcatenate(Concatenate):
+        @torch.no_grad()
+        def convert(self, input_dict, source_patterns, target_patterns, **kwargs):
+            nonlocal directory, shared_path
+            shards = input_dict[source_patterns[0]]
+            dtype = shards[0].dtype
+            shape = torch.Size((sum(shard.shape[0] for shard in shards), *shards[0].shape[1:]))
+            result = [None]
+            if rank == 0:
+                try:
+                    directory = tempfile.TemporaryDirectory(prefix="llamafactory-ple-", dir="/dev/shm")
+                    table_path = Path(directory.name) / "weight"
+                    with table_path.open("xb") as file:
+                        os.posix_fallocate(file.fileno(), 0, shape.numel() * shards[0].element_size())
+                    weight = torch.from_file(str(table_path), shared=True, size=shape.numel(), dtype=dtype).view(shape)
+                    torch.cat(shards, dim=0, out=weight)
+                    result[0] = (str(table_path), None)
+                except (OSError, RuntimeError) as exc:
+                    result[0] = (None, str(exc))
+
+            dist.broadcast_object_list(result, src=0)
+            shared_path, error = result[0]
+            if error is not None:
+                raise RuntimeError(f"Unable to materialize the shared Qwen4 PLE table: {error}")
+
+            if rank != 0:
+                weight = torch.from_file(shared_path, shared=True, size=shape.numel(), dtype=dtype).view(shape)
+            return {self.get_target_pattern(target_patterns): weight}
+
+    for converter in mapping or ():
+        if converter.source_patterns == ["ngram_embedding.shard_*.weight"]:
+            converter.operations = [SharedConcatenate(dim=0, num_shards_attribute="split_ngram_parts")]
+            break
+    else:
+        raise RuntimeError("The Transformers Qwen4 PLE shard conversion is unavailable.")
+
+    register_checkpoint_conversion_mapping(model_type, mapping, overwrite=True)
+    try:
+        model = load_class.from_pretrained(**{**init_kwargs, "device_map": {"": "cpu"}})
+        if shared_path is None:
+            return model
+
+        dist.barrier()
+        for name, module in model.named_modules():
+            if name.endswith("." + QWEN4_PLE_EMBEDDING_NAME) and type(module) is nn.Embedding:
+                weight = module.weight
+                if weight.device.type == "cpu" and weight.untyped_storage().filename == shared_path:
+                    prepare_shared_cpu_embedding(module)
+                    return model
+                break
+
+        raise RuntimeError("Shared CPU PLE requires a Qwen4 checkpoint with sharded n-gram weights.")
+    finally:
+        register_checkpoint_conversion_mapping(model_type, original, overwrite=True)
+        if not was_registered:
+            USER_REGISTERED_MAPPINGS.discard(model_type)
+        if directory is not None:
+            directory.cleanup()
+
+
 def load_model(
     tokenizer: "PreTrainedTokenizer",
     model_args: "ModelArguments",
@@ -147,6 +232,24 @@ def load_model(
     config = load_config(model_args)
     patch_config(config, tokenizer, model_args, init_kwargs, is_trainable)
     apply_liger_kernel(config, model_args, is_trainable, require_logits=(finetuning_args.stage not in ["pt", "sft"]))
+
+    use_cpu_ple = (
+        config.model_type in {"qwen4_moe", "qwen4_moe_text"}
+        and model_args.ple_embedding_on_cpu
+        and is_trainable
+        and finetuning_args.stage == "sft"
+        and finetuning_args.finetuning_type in {"full", "lora"}
+        and os.getenv("ACCELERATE_USE_FSDP", "").lower() == "true"
+        and os.getenv("FSDP_VERSION") == "2"
+        and os.getenv("FSDP_CPU_RAM_EFFICIENT_LOADING", "").lower() == "false"
+        and model_args.quantization_bit is None
+        and not model_args.train_from_scratch
+        and not model_args.use_unsloth
+        and model_args.mixture_of_depths is None
+        and bool(getattr(config.get_text_config(), "ple_layer_ids", None))
+        and dist.is_initialized()
+        and os.getenv("LOCAL_WORLD_SIZE", "1") == str(dist.get_world_size())
+    )
 
     model = None
     if model_args.use_unsloth:
@@ -175,7 +278,10 @@ def load_model(
             if model_args.train_from_scratch:
                 model = load_class.from_config(config, trust_remote_code=model_args.trust_remote_code)
             else:
-                model = load_class.from_pretrained(**init_kwargs)
+                if use_cpu_ple:
+                    model = _load_qwen4_with_shared_ple(load_class, init_kwargs)
+                else:
+                    model = load_class.from_pretrained(**init_kwargs)
                 if getattr(model.config, "model_type", None) in ["qwen2_5_omni", "qwen3_omni_moe"]:
                     model = getattr(model, "thinker")
 
