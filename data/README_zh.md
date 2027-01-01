@@ -87,6 +87,18 @@
 }
 ```
 
+如果数据集只有 `instruction` 和 `output` 两列，请在 `dataset_info.json` 中保留 `columns`，并省略其中的 `query`。如果省略整个 `columns`，加载器会默认读取 `input` 列。
+
+```json
+"数据集名称": {
+  "file_name": "data.json",
+  "columns": {
+    "prompt": "instruction",
+    "response": "output"
+  }
+}
+```
+
 > [!TIP]
 > 如果模型本身具备推理能力（如 Qwen3）而数据集不包含思维链，LLaMA-Factory 会自动为数据添加空思维链。当 `enable_thinking` 为 `True` 时（慢思考，默认），空思维链会添加到模型回答中并且计算损失，否则会添加到用户指令中并且不计算损失（快思考）。请在训练和推理时保持 `enable_thinking` 参数一致。
 >

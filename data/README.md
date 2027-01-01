@@ -88,6 +88,18 @@ Regarding the above dataset, the *dataset description* in `dataset_info.json` sh
 }
 ```
 
+If your dataset contains only `instruction` and `output`, omit `query` from the column mapping. Keep the `columns` block in `dataset_info.json`. Without it, the loader looks for an `input` column by default.
+
+```json
+"dataset_name": {
+  "file_name": "data.json",
+  "columns": {
+    "prompt": "instruction",
+    "response": "output"
+  }
+}
+```
+
 > [!TIP]  
 > If the model has reasoning capabilities (e.g. Qwen3) but the dataset does not contain chain-of-thought (CoT), LLaMA-Factory will automatically add empty CoT to the data. When `enable_thinking` is `True` (slow thinking, by default), the empty CoT will be added to the model responses and loss computation will be considered; otherwise (fast thinking), it will be added to the user prompts and loss computation will be ignored. Please keep the `enable_thinking` parameter consistent during training and inference.
 >
