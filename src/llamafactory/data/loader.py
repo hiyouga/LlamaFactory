@@ -76,6 +76,9 @@ def _load_single_dataset(
         if os.path.isdir(local_path):  # is directory
             for file_name in os.listdir(local_path):
                 data_files.append(os.path.join(local_path, file_name))
+
+            if not data_files:
+                raise ValueError(f"No dataset files found in directory {local_path}.")
         elif os.path.isfile(local_path):  # is file
             data_files.append(local_path)
         else:
