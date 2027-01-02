@@ -22,6 +22,7 @@ from ..config.arg_utils import ModelClass
 from ..core.base_trainer import BaseTrainer
 from ..core.data_engine import DataEngine
 from ..core.model_engine import ModelEngine
+from ..core.utils.attention import make_document_attention_mask
 from ..utils import logging
 from ..utils.types import BatchInput, HFModel, Tensor
 
@@ -112,10 +113,10 @@ class RMTrainer(BaseTrainer):
             )
         token_type_ids = token_type_ids.to(self.device, non_blocking=True)
 
-        # Use token_type_ids as document-index attention mask (values: 1=chosen, 2=rejected, 0=padding).
-        # Transformers v5 models natively support this format in _update_causal_mask,
-        # constructing the correct block-diagonal causal mask internally for all attention backends.
-        model_attention_mask = token_type_ids
+        # Keep the two documents of a row apart (values: 1=chosen, 2=rejected, 0=padding).
+        # A 2D mask is only interpreted as a padding mask by Transformers, so it would let the
+        # rejected answer attend to the chosen one: build the block-diagonal 4D mask instead.
+        model_attention_mask = make_document_attention_mask(token_type_ids)
 
         # Build position_ids that reset at each document boundary.
         batch_size, seq_len = token_type_ids.shape
