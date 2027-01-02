@@ -145,6 +145,6 @@ class PairwiseTrainer(Trainer):
         with open(output_prediction_file, "w", encoding="utf-8") as writer:
             res: list[str] = []
             for c_score, r_score in zip(chosen_scores, rejected_scores):
-                res.append(json.dumps({"chosen": round(float(c_score), 2), "rejected": round(float(r_score), 2)}))
+                res.append(json.dumps({"chosen": float(c_score), "rejected": float(r_score)}))
 
             writer.write("\n".join(res))
