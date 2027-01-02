@@ -159,6 +159,7 @@ def _load_qwen4_with_shared_ple(load_class, init_kwargs):
     original = get_checkpoint_conversion_mapping(model_type)
     mapping = get_checkpoint_conversion_mapping(model_type)
     was_registered = model_type in USER_REGISTERED_MAPPINGS
+    ple_shm_dir = os.getenv("PLE_SHM_DIR") or "/dev/shm"
 
     class SharedConcatenate(Concatenate):
         @torch.no_grad()
@@ -170,7 +171,8 @@ def _load_qwen4_with_shared_ple(load_class, init_kwargs):
             result = [None]
             if rank == 0:
                 try:
-                    directory = tempfile.TemporaryDirectory(prefix="llamafactory-ple-", dir="/dev/shm")
+                    os.makedirs(ple_shm_dir, exist_ok=True)
+                    directory = tempfile.TemporaryDirectory(prefix="llamafactory-ple-", dir=ple_shm_dir)
                     table_path = Path(directory.name) / "weight"
                     with table_path.open("xb") as file:
                         os.posix_fallocate(file.fileno(), 0, shape.numel() * shards[0].element_size())
@@ -237,7 +239,7 @@ def load_model(
         config.model_type in {"qwen4_moe", "qwen4_moe_text"}
         and model_args.ple_embedding_on_cpu
         and is_trainable
-        and finetuning_args.stage == "sft"
+        and finetuning_args.stage in {"sft", "dpo", "kto"}
         and finetuning_args.finetuning_type in {"full", "lora"}
         and os.getenv("ACCELERATE_USE_FSDP", "").lower() == "true"
         and os.getenv("FSDP_VERSION") == "2"

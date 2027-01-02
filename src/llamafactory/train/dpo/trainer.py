@@ -32,22 +32,37 @@ from typing_extensions import override
 from ...extras.constants import IGNORE_INDEX
 from ...extras.packages import is_transformers_version_greater_than
 from ..callbacks import SaveProcessorCallback
-from ..trainer_utils import create_custom_optimizer, create_custom_scheduler, get_batch_logps, nested_detach
+from ..trainer_utils import (
+    configure_shared_cpu_ple_fsdp2,
+    create_custom_optimizer,
+    create_custom_scheduler,
+    get_batch_logps,
+    nested_detach,
+    save_shared_cpu_ple_lora_model,
+)
 
 
 if TYPE_CHECKING:
     from transformers import PreTrainedModel, ProcessorMixin
 
-    from ...hparams import FinetuningArguments
+    from ...hparams import FinetuningArguments, ModelArguments
 
 
 class CustomDPOTrainer(DPOTrainer):
+    @override
+    def save_model(self, output_dir: Optional[str] = None, _internal_call: bool = False) -> None:
+        if save_shared_cpu_ple_lora_model(self, output_dir, _internal_call):
+            return
+
+        super().save_model(output_dir, _internal_call)
+
     def __init__(
         self,
         model: Union["PreTrainedModel", torch.nn.Module],
         ref_model: Optional[Union["PreTrainedModel", torch.nn.Module]],
         finetuning_args: "FinetuningArguments",
         processor: Optional["ProcessorMixin"],
+        model_args: Optional["ModelArguments"] = None,
         disable_dropout: bool = True,
         **kwargs,
     ):
@@ -85,6 +100,7 @@ class CustomDPOTrainer(DPOTrainer):
         self.ld_alpha = finetuning_args.ld_alpha
 
         Trainer.__init__(self, model=model, **kwargs)
+        self._shared_cpu_ple = configure_shared_cpu_ple_fsdp2(self, model_args)
         self.model_accepts_loss_kwargs = False  # overwrite trainer's default behavior
         if not hasattr(self, "accelerator"):
             raise AttributeError("Please update `transformers`.")

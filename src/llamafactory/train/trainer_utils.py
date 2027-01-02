@@ -19,6 +19,7 @@
 
 import json
 import os
+import re
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Optional, Union
 
@@ -589,11 +590,81 @@ def create_custom_scheduler(
             param.register_post_accumulate_grad_hook(scheduler_hook)
 
 
+def configure_shared_cpu_ple_fsdp2(trainer: "Trainer", model_args: Optional["ModelArguments"]) -> bool:
+    r"""Register frozen Qwen4 SharedCPUEmbedding as an FSDP2 ignored module when enabled."""
+    modules = []
+    if (
+        model_args is not None
+        and model_args.ple_embedding_on_cpu
+        and getattr(getattr(trainer.model, "config", None), "model_type", None) in {"qwen4_moe", "qwen4_moe_text"}
+    ):
+        from ..model.model_utils.embedding import QWEN4_PLE_EMBEDDING_NAME, SharedCPUEmbedding
+
+        modules = [
+            (name, module) for name, module in trainer.model.named_modules() if isinstance(module, SharedCPUEmbedding)
+        ]
+
+    if not modules:
+        return False
+
+    plugin = trainer.accelerator.state.fsdp_plugin
+    if not trainer.accelerator.is_fsdp2 or plugin.cpu_ram_efficient_loading:
+        raise ValueError("Shared CPU PLE requires native FSDP2 with CPU RAM-efficient loading disabled.")
+
+    name, module = modules[0]
+    if (
+        len(modules) != 1
+        or not name.endswith("." + QWEN4_PLE_EMBEDDING_NAME)
+        or any(param.requires_grad for param in module.parameters())
+    ):
+        raise ValueError("The Qwen4 PLE embedding must be frozen and excluded from the LoRA targets.")
+
+    ignored = plugin.ignored_modules
+    if isinstance(ignored, str):
+        ignored = [
+            submod.to(trainer.accelerator.device)
+            for subname, submod in trainer.model.named_modules()
+            if re.fullmatch(ignored, subname)
+        ]
+    plugin.ignored_modules = list(ignored or ()) + [module]
+    return True
+
+
+def save_shared_cpu_ple_lora_model(
+    trainer: "Trainer", output_dir: Optional[str] = None, _internal_call: bool = False
+) -> bool:
+    r"""Save LoRA adapters with ignore_frozen_params=True so CPU-shared PLE stays ungathered."""
+    if not getattr(trainer, "_shared_cpu_ple", False) or trainer.finetuning_args.finetuning_type != "lora":
+        return False
+
+    from torch.distributed.checkpoint.state_dict import StateDictOptions, get_model_state_dict
+
+    state = get_model_state_dict(
+        trainer.model,
+        options=StateDictOptions(full_state_dict=True, cpu_offload=True, ignore_frozen_params=True),
+    )
+    if trainer.args.should_save:
+        trainer._save(output_dir, state_dict=state)
+    if trainer.args.push_to_hub and not _internal_call:
+        trainer.push_to_hub(commit_message="Model save", revision=trainer.args.hub_revision)
+    return True
+
+
+def _chunk_per_token_logps(chunk_logits: "torch.Tensor", chunk_labels: "torch.Tensor") -> "torch.Tensor":
+    chunk_fp32 = chunk_logits.float()
+    return -F.cross_entropy(
+        chunk_fp32.reshape(-1, chunk_fp32.size(-1)),
+        chunk_labels.reshape(-1),
+        reduction="none",
+    ).view(chunk_labels.shape)
+
+
 def get_batch_logps(
     logits: "torch.Tensor",
     labels: "torch.Tensor",
     label_pad_token_id: int = IGNORE_INDEX,
     ld_alpha: Optional[float] = None,
+    chunk_size: int = 512,
 ) -> tuple["torch.Tensor", "torch.Tensor"]:
     r"""Compute the log probabilities of the given labels under the given logits.
 
@@ -605,11 +676,28 @@ def get_batch_logps(
     if logits.shape[:-1] != labels.shape:
         raise ValueError("Logits (batchsize x seqlen) and labels must have the same shape.")
 
-    labels = labels[:, 1:].clone()
+    labels = labels[:, 1:].to(logits.device).clone()
     logits = logits[:, :-1, :]
     loss_mask = labels != label_pad_token_id
     labels[labels == label_pad_token_id] = 0  # dummy token
-    per_token_logps = torch.gather(logits.log_softmax(-1), dim=2, index=labels.unsqueeze(2)).squeeze(2)
+    seq_len = logits.size(1)
+    if chunk_size > 0 and (seq_len > chunk_size or logits.dtype != torch.float32):
+        chunk_out = []
+        use_ckpt = logits.requires_grad and torch.is_grad_enabled()
+        for start in range(0, seq_len, chunk_size):
+            end = min(start + chunk_size, seq_len)
+            c_logits = logits[:, start:end, :]
+            c_labels = labels[:, start:end]
+            if use_ckpt:
+                c_logps = torch.utils.checkpoint.checkpoint(
+                    _chunk_per_token_logps, c_logits, c_labels, use_reentrant=False
+                )
+            else:
+                c_logps = _chunk_per_token_logps(c_logits, c_labels)
+            chunk_out.append(c_logps)
+        per_token_logps = torch.cat(chunk_out, dim=1)
+    else:
+        per_token_logps = torch.gather(logits.float().log_softmax(-1), dim=2, index=labels.unsqueeze(2)).squeeze(2)
 
     valid_length = loss_mask.sum(-1)
     if ld_alpha is not None:

@@ -17,7 +17,6 @@
 
 import json
 import os
-import re
 from functools import partial
 from types import MethodType
 from typing import TYPE_CHECKING, Any, Optional, Union
@@ -31,7 +30,12 @@ from ...extras import logging
 from ...extras.constants import IGNORE_INDEX
 from ..callbacks import SaveProcessorCallback
 from ..fp8_utils import configure_fp8_environment, patch_accelerator_for_fp8, verify_fp8_status
-from ..trainer_utils import create_custom_optimizer, create_custom_scheduler
+from ..trainer_utils import (
+    configure_shared_cpu_ple_fsdp2,
+    create_custom_optimizer,
+    create_custom_scheduler,
+    save_shared_cpu_ple_lora_model,
+)
 
 
 if TYPE_CHECKING:
@@ -50,19 +54,10 @@ class CustomSeq2SeqTrainer(Seq2SeqTrainer):
 
     @override
     def save_model(self, output_dir: Optional[str] = None, _internal_call: bool = False) -> None:
-        if not self._shared_cpu_ple or self.finetuning_args.finetuning_type != "lora":
-            return super().save_model(output_dir, _internal_call)
+        if save_shared_cpu_ple_lora_model(self, output_dir, _internal_call):
+            return
 
-        from torch.distributed.checkpoint.state_dict import StateDictOptions, get_model_state_dict
-
-        state = get_model_state_dict(
-            self.model,
-            options=StateDictOptions(full_state_dict=True, cpu_offload=True, ignore_frozen_params=True),
-        )
-        if self.args.should_save:
-            self._save(output_dir, state_dict=state)
-        if self.args.push_to_hub and not _internal_call:
-            self.push_to_hub(commit_message="Model save", revision=self.args.hub_revision)
+        super().save_model(output_dir, _internal_call)
 
     def __init__(
         self,
@@ -82,39 +77,7 @@ class CustomSeq2SeqTrainer(Seq2SeqTrainer):
                 patch_accelerator_for_fp8()
 
         super().__init__(**kwargs)
-        modules = []
-        if (
-            model_args is not None
-            and model_args.ple_embedding_on_cpu
-            and getattr(getattr(self.model, "config", None), "model_type", None) in {"qwen4_moe", "qwen4_moe_text"}
-        ):
-            from ...model.model_utils.embedding import QWEN4_PLE_EMBEDDING_NAME, SharedCPUEmbedding
-
-            modules = [
-                (name, module) for name, module in self.model.named_modules() if isinstance(module, SharedCPUEmbedding)
-            ]
-        self._shared_cpu_ple = bool(modules)
-        if self._shared_cpu_ple:
-            plugin = self.accelerator.state.fsdp_plugin
-            if not self.accelerator.is_fsdp2 or plugin.cpu_ram_efficient_loading:
-                raise ValueError("Shared CPU PLE requires native FSDP2 with CPU RAM-efficient loading disabled.")
-
-            name, module = modules[0]
-            if (
-                len(modules) != 1
-                or not name.endswith("." + QWEN4_PLE_EMBEDDING_NAME)
-                or any(param.requires_grad for param in module.parameters())
-            ):
-                raise ValueError("The Qwen4 PLE embedding must be frozen and excluded from the LoRA targets.")
-
-            ignored = plugin.ignored_modules
-            if isinstance(ignored, str):
-                ignored = [
-                    module.to(self.accelerator.device)
-                    for name, module in self.model.named_modules()
-                    if re.fullmatch(ignored, name)
-                ]
-            plugin.ignored_modules = list(ignored or ()) + [module]
+        self._shared_cpu_ple = configure_shared_cpu_ple_fsdp2(self, model_args)
         if processor is not None:
             # avoid wrong loss under gradient accumulation
             # https://github.com/huggingface/transformers/pull/36044#issuecomment-2746657112
