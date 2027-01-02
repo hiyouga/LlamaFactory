@@ -40,6 +40,16 @@ else:
     _TORCH_NPU_IMPORT_ERROR = None
 
 
+def _apply_npu_rotary_single(x, cos, sin):
+    rotary_dim = cos.shape[-1]
+    if rotary_dim < x.shape[-1]:
+        x_rot, x_pass = x[..., :rotary_dim], x[..., rotary_dim:]
+        x_embed = torch_npu.npu_rotary_mul(x_rot, cos, sin, "half").to(x.dtype)
+        return torch.cat([x_embed, x_pass], dim=-1)
+
+    return torch_npu.npu_rotary_mul(x, cos, sin, "half").to(x.dtype)
+
+
 def _apply_npu_rotary_emb(q, k, cos, sin):
     """Apply NPU-accelerated rotary embedding with automatic Partial RoPE detection.
 
@@ -49,33 +59,23 @@ def _apply_npu_rotary_emb(q, k, cos, sin):
 
     Args:
         q (Tensor): Query tensor.
-        k (Tensor): Key tensor.
+        k (Tensor | None): Optional key tensor.
         cos (Tensor): Cosine part of rotary embedding (already unsqueezed).
         sin (Tensor): Sine part of rotary embedding (already unsqueezed).
 
     Returns:
-        tuple[Tensor, Tensor]: The embedded query and key tensors ``(q_embed, k_embed)``.
+        Tensor | tuple[Tensor, Tensor]: Embedded query tensor when ``k is None``,
+            otherwise ``(q_embed, k_embed)``.
     """
-    rotary_dim = cos.shape[-1]
-    query_dim = q.shape[-1]
+    q_embed = _apply_npu_rotary_single(q, cos, sin)
+    if k is None:
+        return q_embed
 
-    if rotary_dim < query_dim:
-        q_rot, q_pass = q[..., :rotary_dim], q[..., rotary_dim:]
-        k_rot, k_pass = k[..., :rotary_dim], k[..., rotary_dim:]
-
-        q_embed = torch_npu.npu_rotary_mul(q_rot, cos, sin, "half").to(q.dtype)
-        k_embed = torch_npu.npu_rotary_mul(k_rot, cos, sin, "half").to(k.dtype)
-
-        q_embed = torch.cat([q_embed, q_pass], dim=-1)
-        k_embed = torch.cat([k_embed, k_pass], dim=-1)
-    else:
-        q_embed = torch_npu.npu_rotary_mul(q, cos, sin, "half").to(q.dtype)
-        k_embed = torch_npu.npu_rotary_mul(k, cos, sin, "half").to(k.dtype)
-
+    k_embed = _apply_npu_rotary_single(k, cos, sin)
     return q_embed, k_embed
 
 
-def _apply_rotary_pos_emb(q, k, cos, sin, position_ids=None, unsqueeze_dim=1):
+def _apply_rotary_pos_emb(q, k=None, cos=None, sin=None, position_ids=None, unsqueeze_dim=1):
     """Apply Rotary Position Embedding to query and key tensors using NPU optimization.
 
     This function automatically supports both Full RoPE and Partial RoPE based on
@@ -124,6 +124,8 @@ _MODEL_TYPE_TO_PATCHES = {
     "qwen3_5_text": _default_rope_patch("qwen3_5"),
     "qwen3_5_moe": _default_rope_patch("qwen3_5_moe"),
     "qwen3_5_moe_text": _default_rope_patch("qwen3_5_moe"),
+    "qwen4_moe": _default_rope_patch("qwen4_moe"),
+    "qwen4_moe_text": _default_rope_patch("qwen4_moe"),
 }
 
 
