@@ -341,7 +341,26 @@ def load_model(
         )
         from ..v1.plugins.model_plugins.kernels.interface import apply_v1_kernels
 
-        model = apply_v1_kernels(model, use_v1_kernels=model_args.use_v1_kernels)
+        kernel_config = None
+        if finetuning_args.finetuning_type == "lora" and finetuning_args.lora_moe_rank > 0:
+            moe_r = finetuning_args.lora_moe_rank
+            moe_alpha = (
+                float(finetuning_args.lora_moe_alpha)
+                if finetuning_args.lora_moe_alpha is not None
+                else float(2 * moe_r)
+            )
+            moe_dropout = (
+                float(finetuning_args.lora_moe_dropout)
+                if finetuning_args.lora_moe_dropout is not None
+                else float(finetuning_args.lora_dropout)
+            )
+            kernel_config = {
+                "moe_lora_rank": moe_r,
+                "moe_lora_alpha": moe_alpha,
+                "moe_lora_dropout": moe_dropout,
+            }
+
+        model = apply_v1_kernels(model, use_v1_kernels=model_args.use_v1_kernels, kernel_config=kernel_config)
 
     trainable_params, all_param = count_parameters(model)
     if is_trainable:

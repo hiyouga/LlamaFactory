@@ -68,12 +68,16 @@ def apply_kernels(model: HFModel, config: dict[str, Any], require_logits: bool =
     return model
 
 
-def apply_v1_kernels(model: HFModel, use_v1_kernels: bool) -> HFModel:
+def apply_v1_kernels(model: HFModel, use_v1_kernels: bool, kernel_config: dict[str, Any] | None = None) -> HFModel:
     """Apply v1 automatic kernels for the transitional v0 ``use_v1_kernels`` option."""
     if not use_v1_kernels:
         return model
 
-    return apply_kernels(model, {"name": "auto"})
+    cfg: dict[str, Any] = {"name": "auto"}
+    if kernel_config:
+        cfg.update(kernel_config)
+
+    return apply_kernels(model, cfg)
 
 
 def apply_kernel(kernel_id: str, **kwargs) -> HFModel:
