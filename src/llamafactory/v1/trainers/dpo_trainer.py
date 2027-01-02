@@ -24,6 +24,7 @@ from ..config import InputArgument, TrainingArguments, get_args
 from ..core.base_trainer import BaseTrainer
 from ..core.data_engine import DataEngine
 from ..core.model_engine import ModelEngine
+from ..core.utils.attention import make_document_attention_mask
 from ..utils import logging
 from ..utils.constants import IGNORE_INDEX
 from ..utils.types import BatchInput, HFModel, Tensor
@@ -263,9 +264,10 @@ class DPOTrainer(BaseTrainer):
 
         We instead:
 
-        * pass ``token_type_ids`` as the attention mask so that Transformers v5
-          builds a **block-diagonal** causal mask (each document only attends to
-          itself — see :class:`RMTrainer` for the same pattern).
+        * build an explicit block-diagonal causal mask (see
+          :func:`~llamafactory.v1.core.utils.attention.make_document_attention_mask`) and pass it
+          as the 4D model attention mask, because a 2D mask is only read as a padding mask by
+          Transformers and would let the rejected answer attend to the chosen one.
         * compute ``position_ids`` that **reset at each document boundary** so
           that every document gets its own RoPE positions starting from 0.
         """
@@ -282,7 +284,7 @@ class DPOTrainer(BaseTrainer):
 
         return {
             "input_ids": input_ids,
-            "attention_mask": token_type_ids,  # block-diagonal doc mask (v5)
+            "attention_mask": make_document_attention_mask(token_type_ids),
             "position_ids": position_ids,
         }
 
