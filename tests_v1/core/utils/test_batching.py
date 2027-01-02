@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pytest
+
 from llamafactory.v1.config import DataArguments, ModelArguments, TrainingArguments
 from llamafactory.v1.core.data_engine import DataEngine
 from llamafactory.v1.core.model_engine import ModelEngine
@@ -80,6 +82,29 @@ def test_batching_plugin_data_provider_batch_sizes():
     assert BatchingPlugin("padding_free").get_data_provider_batch_size(batch_info) == 6
     assert BatchingPlugin("dynamic_batching").get_data_provider_batch_size(batch_info) == 1
     assert BatchingPlugin("dynamic_padding_free").get_data_provider_batch_size(batch_info) == 1
+
+
+@pytest.mark.parametrize(
+    ("strategy", "leftover"),
+    [("dynamic_batching", []), ("dynamic_padding_free", [40])],
+)
+def test_dynamic_fill_keeps_the_exact_budget_boundary(strategy, leftover):
+    batch_info = {"micro_batch_size": 1, "num_micro_batch": 2, "cutoff_len": 8}
+    buffer = StatefulBuffer()
+    buffer.put([_make_model_input(5)])
+    provider = iter([[_make_model_input(4, 10), _make_model_input(4, 20)], [_make_model_input(1, 40)]])
+    plugin = BatchingPlugin(strategy)
+
+    # A 4-token sample overflows the first batch. The two 4-token samples fill
+    # the second exactly, so only padding-free batching needs a lookahead.
+    plugin.fill_buffer(buffer, batch_info, lambda restart: next(provider))
+    batch = plugin.generate_batch(buffer, batch_info)
+
+    assert batch is not None and len(batch) == 2
+    assert batch[0]["input_ids"].flatten().tolist() == list(range(5))
+    assert batch[1]["input_ids"].flatten().tolist() == [10, 11, 12, 13, 20, 21, 22, 23]
+    assert [sample["input_ids"][0] for sample in buffer.samples] == leftover
+    assert buffer.size == len(leftover)
 
 
 def test_dynamic_batching():
