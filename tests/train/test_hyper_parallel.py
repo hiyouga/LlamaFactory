@@ -39,6 +39,7 @@ else:
         HyperParallelTrainer,
         _build_cp_shift_labels,
         _create_hyper_muon_optimizer,
+        _enable_cp_causal_lm_loss,
     )
     from llamafactory.train.hyper_parallel.workflow import _prepare_hp_args
 
@@ -190,6 +191,227 @@ def test_cp_shift_labels_preserve_cross_rank_causal_boundary():
 
     torch.testing.assert_close(rank0_labels, torch.tensor([[11, 12, 13, 14]]))
     torch.testing.assert_close(rank1_labels, torch.tensor([[15, 16, 17, -100]]))
+
+
+class _FakeCPMesh:
+    def __init__(self, cp_size: int, rank: int = 0):
+        self._size = cp_size
+        self._rank = rank
+
+    def size(self) -> int:
+        return self._size
+
+    def get_local_rank(self) -> int:
+        return self._rank
+
+    def get_group(self):
+        return None
+
+
+@pytest.mark.parametrize("model_type", ["llama", "qwen3_moe"])
+@pytest.mark.parametrize("seq_len,cp_size", [(6, 2), (5, 2), (7, 4), (2, 2)])
+def test_cp_batch_adapter_pads_global_labels_and_masks(model_type, seq_len, cp_size):
+    batch_size = 2
+    pad_len = (-seq_len) % (cp_size * 2)
+    padded_len = seq_len + pad_len
+    local_seq_len = padded_len // cp_size
+
+    input_ids = torch.arange(batch_size * seq_len).reshape(batch_size, seq_len)
+    labels = input_ids.clone()
+    attention_mask = torch.ones(batch_size, seq_len, dtype=torch.long)
+    orig_labels = labels.clone()
+    model_stub = SimpleNamespace(config=SimpleNamespace(model_type=model_type), modules=lambda: [])
+
+    for rank in range(cp_size):
+        inputs = {
+            "input_ids": input_ids.clone(),
+            "labels": labels.clone(),
+            "attention_mask": attention_mask.clone(),
+        }
+        sharded = get_cp_input_preparer(model_stub, _FakeCPMesh(cp_size, rank))(inputs)
+        assert sharded["input_ids"].shape == (batch_size, local_seq_len)
+        assert sharded["labels"].shape == (batch_size, padded_len)
+        torch.testing.assert_close(sharded["labels"][:, :seq_len], orig_labels)
+        torch.testing.assert_close(
+            sharded["labels"][:, seq_len:],
+            torch.full((batch_size, pad_len), -100, dtype=labels.dtype),
+        )
+        torch.testing.assert_close(inputs["labels"], orig_labels)
+
+        if model_type == "qwen3_moe":
+            assert sharded["attention_mask"].shape == (batch_size, 1, 1, padded_len)
+            assert sharded["attention_mask"].dtype == torch.bool
+            assert sharded["attention_mask"][:, :, :, :seq_len].all()
+            assert not sharded["attention_mask"][:, :, :, seq_len:].any()
+            assert sharded["attention_mask_kind"] == "padding"
+        else:
+            assert sharded["attention_mask"].shape == (batch_size, padded_len)
+            torch.testing.assert_close(sharded["attention_mask"][:, :seq_len], attention_mask)
+            torch.testing.assert_close(
+                sharded["attention_mask"][:, seq_len:], torch.zeros(batch_size, pad_len, dtype=torch.long)
+            )
+            assert "attention_mask_kind" not in sharded
+
+    if model_type == "qwen3_moe":
+        no_mask = get_cp_input_preparer(model_stub, _FakeCPMesh(cp_size, 0))(
+            {"input_ids": input_ids.clone(), "labels": labels.clone()}
+        )
+        assert no_mask["attention_mask"].shape == (batch_size, 1, 1, padded_len)
+        assert not no_mask["attention_mask"][:, :, :, seq_len:].any()
+        assert no_mask["labels"].shape == (batch_size, padded_len)
+
+
+@pytest.mark.parametrize("use_explicit_items", [False, True])
+@pytest.mark.parametrize("seq_len,cp_size", [(6, 2), (5, 2), (7, 4), (2, 2), (1, 2)])
+def test_cp_loss_matches_unsharded_causal_lm_loss_when_padded(seq_len, cp_size, use_explicit_items):
+    from transformers.loss.loss_utils import ForCausalLMLoss
+
+    gen = torch.Generator().manual_seed(42 + seq_len * 10 + cp_size)
+    batch_size = 2
+    vocab_size = 16
+    pad_len = (-seq_len) % (cp_size * 2)
+    padded_len = seq_len + pad_len
+    local_seq_len = padded_len // cp_size
+
+    input_ids = torch.randint(0, vocab_size, (batch_size, seq_len), generator=gen)
+    labels = torch.randint(0, vocab_size, (batch_size, seq_len), generator=gen)
+    if seq_len >= 3:
+        labels[0, :2] = -100  # prompt tokens masked with IGNORE_INDEX
+    attention_mask = torch.ones(batch_size, seq_len, dtype=torch.long)
+
+    # Full logits across padded length; unsharded reference sees only real [:seq_len] tokens.
+    base_logits = torch.randn(batch_size, padded_len, vocab_size, generator=gen)
+    ref_logits = base_logits[:, :seq_len, :].clone().requires_grad_(True)
+    ref_loss = ForCausalLMLoss(logits=ref_logits, labels=labels, vocab_size=vocab_size)
+    if torch.isnan(ref_loss):
+        # All shifted labels ignored (seq_len == 1): CP loss clamps denominator to 1 -> 0.0.
+        expected_loss = torch.tensor(0.0)
+        expected_grad = torch.zeros_like(ref_logits)
+    else:
+        ref_loss.backward()
+        expected_loss = ref_loss.detach()
+        expected_grad = ref_logits.grad.detach()
+
+    num_items = int((labels[:, 1:] != -100).sum().item())
+    model_stub = SimpleNamespace(config=SimpleNamespace(model_type="llama"), modules=lambda: [])
+    sharded_per_rank = [
+        (
+            _FakeCPMesh(cp_size, rank),
+            get_cp_input_preparer(model_stub, _FakeCPMesh(cp_size, rank))(
+                {"input_ids": input_ids.clone(), "labels": labels.clone(), "attention_mask": attention_mask.clone()}
+            ),
+        )
+        for rank in range(cp_size)
+    ]
+
+    # Pass 1 (all_reduce path only): collect the actual tensors each rank sends to dist.all_reduce.
+    reduced_payloads: list[torch.Tensor] = []
+    if not use_explicit_items:
+        per_rank_sent: list[list[torch.Tensor]] = []
+        for rank, (mesh, sharded) in enumerate(sharded_per_rank):
+            loss_model = torch.nn.Module()
+            loss_model.loss_function = ForCausalLMLoss
+            _enable_cp_causal_lm_loss(loss_model, mesh)
+            sent: list[torch.Tensor] = []
+
+            def _record_all_reduce(tensor, group=None, _sent=sent):
+                del group
+                _sent.append(tensor.detach().clone())
+
+            local_logits = base_logits[:, rank * local_seq_len : (rank + 1) * local_seq_len, :]
+            with (
+                torch.no_grad(),
+                patch("llamafactory.train.hyper_parallel.trainer.dist.all_reduce", side_effect=_record_all_reduce),
+            ):
+                loss_model.loss_function(
+                    logits=local_logits,
+                    labels=sharded["labels"],
+                    vocab_size=vocab_size,
+                    num_items_in_batch=None,
+                )
+            assert len(sent) == 2
+            per_rank_sent.append(sent)
+        reduced_payloads = [sum(rank_vals[i] for rank_vals in per_rank_sent) for i in range(2)]
+
+    # Pass 2: run real forward + backward on each rank with the exact reduced sums.
+    rank_losses = []
+    rank_grads = []
+    for rank, (mesh, sharded) in enumerate(sharded_per_rank):
+        loss_model = torch.nn.Module()
+        loss_model.loss_function = ForCausalLMLoss
+        _enable_cp_causal_lm_loss(loss_model, mesh)
+
+        local_logits = (
+            base_logits[:, rank * local_seq_len : (rank + 1) * local_seq_len, :].clone().requires_grad_(True)
+        )
+        replay_iter = iter(reduced_payloads)
+        all_reduce_calls = 0
+
+        def _replay_all_reduce(tensor, group=None):
+            nonlocal all_reduce_calls
+            del group
+            all_reduce_calls += 1
+            reduced = next(replay_iter, None)
+            if reduced is None:
+                raise AssertionError(f"Unexpected dist.all_reduce call #{all_reduce_calls}")
+            tensor.copy_(reduced.to(dtype=tensor.dtype))
+
+        with patch("llamafactory.train.hyper_parallel.trainer.dist.all_reduce", side_effect=_replay_all_reduce):
+            loss = loss_model.loss_function(
+                logits=local_logits,
+                labels=sharded["labels"],
+                vocab_size=vocab_size,
+                num_items_in_batch=num_items if use_explicit_items else None,
+            )
+        assert all_reduce_calls == (0 if use_explicit_items else 2)
+
+        # Hyper FSDP averages gradients across cp_size ranks; divide by cp_size to match mean grad.
+        (loss / cp_size).backward()
+        rank_losses.append(loss.detach())
+        rank_grads.append(local_logits.grad.detach())
+
+    full_grad = torch.cat(rank_grads, dim=1)
+    if use_explicit_items:
+        torch.testing.assert_close(sum(rank_losses) / cp_size, expected_loss, rtol=1e-5, atol=1e-5)
+    else:
+        for loss_r in rank_losses:
+            torch.testing.assert_close(loss_r, expected_loss, rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(full_grad[:, :seq_len, :], expected_grad, rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(
+        full_grad[:, seq_len:, :],
+        torch.zeros(batch_size, pad_len, vocab_size),
+        rtol=0,
+        atol=0,
+    )
+
+
+def test_cp_preparers_do_not_pad_when_cp_size_is_one():
+    mesh = _FakeCPMesh(1, 0)
+    inputs = {
+        "input_ids": torch.arange(5).unsqueeze(0),
+        "labels": torch.arange(5).unsqueeze(0),
+        "attention_mask": torch.ones(1, 5, dtype=torch.long),
+    }
+
+    text_model = SimpleNamespace(config=SimpleNamespace(model_type="llama"), modules=lambda: [])
+    sharded = get_cp_input_preparer(text_model, mesh)(inputs)
+    assert sharded["input_ids"].shape == (1, 5)
+    assert sharded["attention_mask"].shape == (1, 5)
+    assert sharded["labels"].shape == (1, 5)
+
+    qwen3_model = SimpleNamespace(config=SimpleNamespace(model_type="qwen3_moe"), modules=lambda: [])
+    qwen3_no_mask = get_cp_input_preparer(qwen3_model, mesh)(
+        {"input_ids": inputs["input_ids"], "labels": inputs["labels"]}
+    )
+    assert qwen3_no_mask["input_ids"].shape == (1, 5)
+    assert qwen3_no_mask["attention_mask"].shape == (1, 1, 1, 5)
+    assert qwen3_no_mask["labels"].shape == (1, 5)
+
+    vlm_model = SimpleNamespace(modules=lambda: [SimpleNamespace(_hp_cp_shards_inputs=True)])
+    padded = get_cp_input_preparer(vlm_model, mesh)(inputs)
+    assert padded["input_ids"].shape == (1, 5)
+    assert padded["attention_mask"].shape == (1, 5)
+    assert padded["labels"].shape == (1, 5)
 
 
 def test_model_parallel_batch_sampler_repeats_each_batch_for_tp_and_cp_peers():
