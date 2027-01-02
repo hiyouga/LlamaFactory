@@ -22,6 +22,12 @@ import torch.distributed as dist
 import torch.nn.functional as F
 from hyper_parallel.data.parallel import shard_batch_for_cp
 
+from ...extras.constants import IGNORE_INDEX
+
+
+def _compute_cp_pad_len(seq_len: int, cp_size: int) -> int:
+    return 0 if cp_size <= 1 else (-seq_len) % (cp_size * 2)
+
 
 def shard_inputs_for_cp(inputs: dict[str, Any], cp_mesh, *, prepare_4d_attention_mask: bool = False) -> dict[str, Any]:
     """Adapt HuggingFace batches to Hyper's existing CP batch contract."""
@@ -45,10 +51,10 @@ def shard_inputs_for_cp(inputs: dict[str, Any], cp_mesh, *, prepare_4d_attention
         and global_attention_mask.shape[-1] == seq_len
     )
     sharded = shard_batch_for_cp(inputs, cp_mesh)
-    pad_len = (-seq_len) % (cp_mesh.size() * 2)
+    pad_len = _compute_cp_pad_len(seq_len, cp_mesh.size())
     if preserve_attention_mask:
         if pad_len > 0:
-            global_attention_mask = torch.nn.functional.pad(global_attention_mask, (0, pad_len), value=0)
+            global_attention_mask = F.pad(global_attention_mask, (0, pad_len), value=0)
         if prepare_4d_attention_mask:
             # HF passes 4D masks through. GQA consumes this broadcast padding mask
             # after Ulysses restores the global query and key sequences.
@@ -67,7 +73,9 @@ def shard_inputs_for_cp(inputs: dict[str, Any], cp_mesh, *, prepare_4d_attention
             query_pad = pad_len if global_attention_mask.shape[-2] == seq_len else 0
             global_attention_mask = F.pad(global_attention_mask, (0, pad_len, 0, query_pad), value=pad_value)
         sharded["attention_mask"] = global_attention_mask
-    if isinstance(global_labels, torch.Tensor) and global_labels.shape[-1] == seq_len:
+    if isinstance(global_labels, torch.Tensor) and global_labels.ndim >= 1 and global_labels.shape[-1] == seq_len:
+        if pad_len > 0:
+            global_labels = F.pad(global_labels, (0, pad_len), value=IGNORE_INDEX)
         sharded["labels"] = global_labels
     return sharded
 
@@ -76,19 +84,19 @@ def pad_inputs_for_model_cp(inputs: dict[str, Any], cp_mesh) -> dict[str, Any]:
     """Pad only token-aligned fields when a multimodal model shards internally."""
     inputs = dict(inputs)
     seq_len = inputs["input_ids"].shape[1]
-    pad_len = (-seq_len) % (cp_mesh.size() * 2)
+    pad_len = _compute_cp_pad_len(seq_len, cp_mesh.size())
     if pad_len == 0:
         return inputs
 
     pad_values = {
         "input_ids": 0,
-        "labels": -100,
+        "labels": IGNORE_INDEX,
         "attention_mask": 0,
         "mm_token_type_ids": 0,
     }
     for name in ("input_ids", "labels", "attention_mask", "mm_token_type_ids", "position_ids"):
         value = inputs.get(name)
-        if not isinstance(value, torch.Tensor) or value.shape[-1] != seq_len:
+        if not isinstance(value, torch.Tensor) or value.ndim < 1 or value.shape[-1] != seq_len:
             continue
         if name == "position_ids":
             increment = torch.arange(1, pad_len + 1, device=value.device, dtype=value.dtype)
