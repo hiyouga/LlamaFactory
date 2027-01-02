@@ -21,7 +21,9 @@ Init Phase:
 
 """
 
+import math
 import types
+import weakref
 
 import torch
 import torch.nn.functional as F
@@ -320,6 +322,53 @@ class NpuMoeFusedV4:
         return next_states, router_logits
 
 
+def _inject_moe_expert_lora(
+    module: torch.nn.Module,
+    layer_idx: int,
+    rank: int,
+    alpha: float,
+    dropout: float,
+    adapter_name: str = "default",
+    peft_sentinel: torch.nn.Module | None = None,
+) -> int:
+    """Attach sparse 3D MoE Expert LoRA parameters to a Transformers v5 experts module."""
+    if hasattr(module, "lora_gate_up_A"):
+        return 0
+    if not (hasattr(module, "gate_up_proj") and hasattr(module, "down_proj")):
+        return 0
+
+    num_experts = int(module.num_experts)
+    hidden_dim = int(module.hidden_dim)
+    inter_dim = int(module.intermediate_dim)
+    device = module.gate_up_proj.device
+
+    gen = torch.Generator(device="cpu").manual_seed(42 + layer_idx * 17)
+    bound_gu = 1.0 / math.sqrt(hidden_dim)
+    bound_dn = 1.0 / math.sqrt(inter_dim)
+
+    a_gu = torch.empty((num_experts, rank, hidden_dim), dtype=torch.float32).uniform_(
+        -bound_gu, bound_gu, generator=gen
+    )
+    b_gu = torch.zeros((num_experts, 2 * inter_dim, rank), dtype=torch.float32)
+    a_dn = torch.empty((num_experts, rank, inter_dim), dtype=torch.float32).uniform_(
+        -bound_dn, bound_dn, generator=gen
+    )
+    b_dn = torch.zeros((num_experts, hidden_dim, rank), dtype=torch.float32)
+
+    module.lora_gate_up_A = torch.nn.ParameterDict({adapter_name: torch.nn.Parameter(a_gu.to(device=device))})
+    module.lora_gate_up_B = torch.nn.ParameterDict({adapter_name: torch.nn.Parameter(b_gu.to(device=device))})
+    module.lora_down_A = torch.nn.ParameterDict({adapter_name: torch.nn.Parameter(a_dn.to(device=device))})
+    module.lora_down_B = torch.nn.ParameterDict({adapter_name: torch.nn.Parameter(b_dn.to(device=device))})
+
+    module._moe_lora_adapter = adapter_name
+    module._moe_lora_r = rank
+    module._moe_lora_alpha = float(alpha)
+    module._moe_lora_scaling = float(alpha) / float(rank)
+    module._moe_lora_dropout = float(dropout)
+    module._peft_sentinel_ref = weakref.ref(peft_sentinel) if peft_sentinel is not None else None
+    return int(a_gu.numel() + b_gu.numel() + a_dn.numel() + b_dn.numel())
+
+
 class NpuMoeFusedV5:
     """Container for Transformers v5 NPU fused MoE forward functions."""
 
@@ -343,8 +392,45 @@ class NpuMoeFusedV5:
         gate_up_proj = self.gate_up_proj.transpose(1, 2)
         down_proj = self.down_proj.transpose(1, 2)
         intermediate_hidden_states = GmmFunction.apply(permuted_hidden_states, gate_up_proj, tokens_per_expert)
+
+        has_moe_lora = hasattr(self, "lora_gate_up_A") and self._moe_lora_adapter in self.lora_gate_up_A
+        if has_moe_lora:
+            sentinel_ref = getattr(self, "_peft_sentinel_ref", None)
+            sentinel = sentinel_ref() if sentinel_ref is not None else None
+            if sentinel is not None and getattr(sentinel, "_disable_adapters", False):
+                has_moe_lora = False
+
+        if has_moe_lora:
+            ad = self._moe_lora_adapter
+            scaling = self._moe_lora_scaling
+            drop_p = self._moe_lora_dropout
+            act_dtype = permuted_hidden_states.dtype
+            x_gu = (
+                F.dropout(permuted_hidden_states, p=drop_p, training=self.training)
+                if drop_p > 0.0
+                else permuted_hidden_states
+            )
+            a_gu = self.lora_gate_up_A[ad].to(act_dtype).transpose(1, 2)
+            b_gu = self.lora_gate_up_B[ad].to(act_dtype).transpose(1, 2)
+            mid_gu = GmmFunction.apply(x_gu, a_gu, tokens_per_expert)
+            delta_gu = GmmFunction.apply(mid_gu, b_gu, tokens_per_expert)
+            intermediate_hidden_states = intermediate_hidden_states + delta_gu * scaling
+
         intermediate_activations = torch_npu.npu_swiglu(intermediate_hidden_states, dim=-1)
         output = GmmFunction.apply(intermediate_activations, down_proj, tokens_per_expert)
+
+        if has_moe_lora:
+            x_dn = (
+                F.dropout(intermediate_activations, p=drop_p, training=self.training)
+                if drop_p > 0.0
+                else intermediate_activations
+            )
+            a_dn = self.lora_down_A[ad].to(act_dtype).transpose(1, 2)
+            b_dn = self.lora_down_B[ad].to(act_dtype).transpose(1, 2)
+            mid_dn = GmmFunction.apply(x_dn, a_dn, tokens_per_expert)
+            delta_dn = GmmFunction.apply(mid_dn, b_dn, tokens_per_expert)
+            output = output + delta_dn * scaling
+
         return torch_npu.npu_moe_token_unpermute(output, row_ids_map, probs=top_k_weights)
 
 
@@ -441,14 +527,52 @@ class NpuFusedMoEKernel(BaseKernel):
         if model_type not in _MODEL_TYPE_TO_PATCHES:
             return model
 
+        config = kwargs.get("config") or {}
+        moe_lora_r = int(config.get("moe_lora_rank") or 0)
+        moe_lora_alpha = float(
+            config["moe_lora_alpha"]
+            if config.get("moe_lora_alpha") is not None
+            else (2 * moe_lora_r if moe_lora_r > 0 else 0)
+        )
+        moe_lora_dropout = float(config.get("moe_lora_dropout") or 0.0)
+        moe_lora_adapter = str(config.get("moe_lora_adapter") or "default")
+
+        peft_sentinel = None
+        if moe_lora_r > 0:
+            for mod in model.modules():
+                if hasattr(mod, "_disable_adapters") and hasattr(mod, "lora_A"):
+                    peft_sentinel = mod
+                    break
+
         patched_count = 0
+        moe_lora_modules = 0
+        moe_lora_params = 0
         for module in model.modules():
             patch_forward = NpuFusedMoEKernel._get_patch_forward(model_type, module)
             if patch_forward is not None:
                 module.forward = types.MethodType(patch_forward, module)
+                if moe_lora_r > 0 and patch_forward is NpuMoeFusedV5.experts_forward:
+                    added = _inject_moe_expert_lora(
+                        module=module,
+                        layer_idx=patched_count,
+                        rank=moe_lora_r,
+                        alpha=moe_lora_alpha,
+                        dropout=moe_lora_dropout,
+                        adapter_name=moe_lora_adapter,
+                        peft_sentinel=peft_sentinel,
+                    )
+                    if added > 0:
+                        moe_lora_modules += 1
+                        moe_lora_params += added
                 patched_count += 1
 
         if patched_count:
             logger.info_rank0(f"Applied NPU fused MoE kernel to {patched_count} modules for model type: {model_type}.")
+        if moe_lora_modules:
+            logger.info_rank0(
+                f"Injected Sparse 3D MoE Expert LoRA into {moe_lora_modules} expert modules: "
+                f"r={moe_lora_r}, alpha={moe_lora_alpha}, scaling={moe_lora_alpha / moe_lora_r:.3f}, "
+                f"dropout={moe_lora_dropout}, added_params={moe_lora_params:,}."
+            )
 
         return model

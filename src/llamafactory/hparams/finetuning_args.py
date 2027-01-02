@@ -78,6 +78,23 @@ class LoraArguments:
         default=8,
         metadata={"help": "The intrinsic dimension for LoRA fine-tuning."},
     )
+    lora_moe_rank: int = field(
+        default=0,
+        metadata={
+            "help": (
+                "Rank for sparse 3D MoE Expert LoRA on Transformers v5 stacked expert weights "
+                "(requires `use_v1_kernels: true` on Ascend NPU; 0 disables it)."
+            )
+        },
+    )
+    lora_moe_alpha: int | None = field(
+        default=None,
+        metadata={"help": "Scale factor for sparse 3D MoE Expert LoRA (default: lora_moe_rank * 2)."},
+    )
+    lora_moe_dropout: float | None = field(
+        default=None,
+        metadata={"help": "Dropout rate for sparse 3D MoE Expert LoRA (default: lora_dropout)."},
+    )
     lora_target: str = field(
         default="all",
         metadata={
