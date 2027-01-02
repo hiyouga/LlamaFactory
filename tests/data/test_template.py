@@ -254,6 +254,36 @@ def test_qwen4_disabled_thinking_removes_multiturn_reasoning(enable_thinking, re
     assert [message["content"] for message in converted[1::2]] == ["2", "4"]
 
 
+def test_qwen4_function_turn_preserves_and_strips_reasoning():
+    template = deepcopy(TEMPLATES["qwen4"])
+    tool_call_json = '{"name": "lookup", "arguments": {"query": "ascend"}}'
+    messages = [
+        {"role": "user", "content": "Find Ascend docs."},
+        {"role": "function", "content": f"<think>Need to call lookup.</think>{tool_call_json}"},
+        {"role": "observation", "content": '{"result": "ok"}'},
+        {"role": "assistant", "content": "<think>Summarize result.</think>Done."},
+    ]
+
+    converted_keep = template._convert_messages(messages, system=None, strip_history_reasoning=False)
+    assert converted_keep[1]["role"] == "assistant"
+    assert converted_keep[1]["content"] is None
+    assert converted_keep[1]["reasoning_content"] == "Need to call lookup."
+    assert converted_keep[1]["tool_calls"] == [
+        {"type": "function", "function": {"name": "lookup", "arguments": {"query": "ascend"}}}
+    ]
+    assert converted_keep[3]["reasoning_content"] == "Summarize result."
+
+    converted_strip = template._convert_messages(messages, system=None, strip_history_reasoning=True)
+    assert converted_strip[1]["reasoning_content"] is None
+    assert converted_strip[1]["tool_calls"] == converted_keep[1]["tool_calls"]
+    assert converted_strip[3]["reasoning_content"] == "Summarize result."
+
+    template.enable_thinking = False
+    converted_off = template._convert_messages(messages, system=None, strip_history_reasoning=False)
+    assert converted_off[1]["reasoning_content"] is None
+    assert converted_off[3]["reasoning_content"] is None
+
+
 @pytest.mark.runs_on(["cpu", "mps", "xpu"])
 def test_encode_oneturn():
     tokenizer = AutoTokenizer.from_pretrained(TINY_LLAMA3)

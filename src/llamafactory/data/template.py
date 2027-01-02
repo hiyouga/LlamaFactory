@@ -762,8 +762,17 @@ class Qwen4ReasoningTemplate(ReasoningTemplate):
                 content = self._convert_multimodal_content(content)
                 converted.append({"role": "assistant", "reasoning_content": reasoning, "content": content})
             elif role == Role.FUNCTION:
+                reasoning, tool_content = self._split_reasoning(message["content"])
+                if thinking_disabled or (strip_history_reasoning and index < len(messages) - 1):
+                    reasoning = None
+
                 converted.append(
-                    {"role": "assistant", "content": None, "tool_calls": self._parse_tool_calls(message["content"])}
+                    {
+                        "role": "assistant",
+                        "reasoning_content": reasoning,
+                        "content": None,
+                        "tool_calls": self._parse_tool_calls(tool_content),
+                    }
                 )
             elif role == Role.OBSERVATION:
                 converted.append({"role": "tool", "content": message["content"]})
