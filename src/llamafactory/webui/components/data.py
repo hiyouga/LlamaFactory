@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import csv
 import json
 import os
 from typing import TYPE_CHECKING, Any
@@ -58,6 +59,10 @@ def can_preview(dataset_dir: str, dataset: list) -> "gr.Button":
 
 
 def _load_data_file(file_path: str) -> list[Any]:
+    if file_path.endswith(".csv"):
+        with open(file_path, encoding="utf-8-sig", newline="") as f:
+            return list(csv.DictReader(f))
+
     with open(file_path, encoding="utf-8") as f:
         if file_path.endswith(".json"):
             return json.load(f)
