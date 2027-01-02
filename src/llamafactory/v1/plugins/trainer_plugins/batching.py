@@ -13,7 +13,7 @@
 # limitations under the License.
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from math import ceil
 from typing import Any
 
@@ -57,65 +57,72 @@ class BaseBatcher(ABC):
     def generate_batch(buffer: StatefulBuffer, batch_info: BatchInfo) -> list[BatchInput] | None: ...
 
 
-def _get_dynamic_micro_batch_sizes(samples: list[ModelInput], batch_info: BatchInfo) -> list[int]:
+def _iter_buffered_samples(
+    buffer: StatefulBuffer, next_samples: Callable[[bool], list[ModelInput] | None]
+) -> Iterator[ModelInput]:
+    """Read the existing buffer first, then append provider batches only as the planner needs them."""
+    yield from buffer.samples
+    while True:
+        samples = next_samples(True)
+        if samples is None:
+            return
+
+        buffer.put(samples)
+        yield from samples
+
+
+def _get_dynamic_micro_batch_sizes(samples: Iterable[ModelInput], batch_info: BatchInfo) -> list[int]:
     """Return sample counts for micro batches formed by one padded-token budget."""
-    budget = batch_info["cutoff_len"] * batch_info["micro_batch_size"]
     cutoff_len = batch_info["cutoff_len"]
+    budget = cutoff_len * batch_info["micro_batch_size"]
+    num_micro_batch = batch_info["num_micro_batch"]
+    if num_micro_batch <= 0:
+        return []
+
     sizes = []
-    index = 0
-    while index < len(samples) and len(sizes) < batch_info["num_micro_batch"]:
-        max_sample_len = 0
-        used = 0
-        is_complete = False
-        while index + used < len(samples):
-            sample_len = min(len(samples[index + used]["input_ids"]), cutoff_len)
-            padded_tokens = max(max_sample_len, sample_len) * (used + 1)
-            if used > 0 and padded_tokens > budget:
-                is_complete = True
+    max_sample_len = used = 0
+    for sample in samples:
+        sample_len = min(len(sample["input_ids"]), cutoff_len)
+        if max(max_sample_len, sample_len) * (used + 1) > budget:
+            sizes.append(used)
+            if len(sizes) == num_micro_batch:
                 break
 
-            max_sample_len = max(max_sample_len, sample_len)
-            used += 1
-            if max_sample_len * used >= budget:
-                is_complete = True
+            max_sample_len = used = 0
+
+        max_sample_len = max(max_sample_len, sample_len)
+        used += 1
+        if max_sample_len * used == budget:
+            sizes.append(used)
+            if len(sizes) == num_micro_batch:
                 break
 
-        if used == 0 or not is_complete:
-            break
-
-        sizes.append(used)
-        index += used
+            max_sample_len = used = 0
 
     return sizes
 
 
-def _get_dynamic_padding_free_micro_batch_sizes(samples: list[ModelInput], batch_info: BatchInfo) -> list[int]:
-    budget = batch_info["cutoff_len"] * batch_info["micro_batch_size"]
+def _get_dynamic_padding_free_micro_batch_sizes(samples: Iterable[ModelInput], batch_info: BatchInfo) -> list[int]:
     cutoff_len = batch_info["cutoff_len"]
+    budget = cutoff_len * batch_info["micro_batch_size"]
+    num_micro_batch = batch_info["num_micro_batch"]
+    if num_micro_batch <= 0:
+        return []
+
     sizes = []
-    index = 0
-
-    while index < len(samples) and len(sizes) < batch_info["num_micro_batch"]:
-        current_tokens = 0
-        used = 0
-        is_complete = False
-
-        while index + used < len(samples):
-            sample = samples[index + used]
-            sample_len = min(len(sample["input_ids"]), cutoff_len)
-
-            if current_tokens + sample_len > budget:
-                is_complete = True
+    current_tokens = used = 0
+    for sample in samples:
+        sample_len = min(len(sample["input_ids"]), cutoff_len)
+        # Keep the overflow sample for the next micro batch, even after an exact fit.
+        if current_tokens + sample_len > budget:
+            sizes.append(used)
+            if len(sizes) == num_micro_batch:
                 break
 
-            current_tokens += sample_len
-            used += 1
+            current_tokens = used = 0
 
-        if used <= 0 or not is_complete:
-            break
-
-        sizes.append(used)
-        index += used
+        current_tokens += sample_len
+        used += 1
 
     return sizes
 
@@ -220,12 +227,7 @@ class DynamicBatcher(BaseBatcher):
         batch_info: BatchInfo,
         next_samples: Callable[[bool], list[ModelInput] | None],
     ) -> None:
-        while len(_get_dynamic_micro_batch_sizes(buffer.samples, batch_info)) < batch_info["num_micro_batch"]:
-            samples = next_samples(True)
-            if samples is None:
-                break
-
-            buffer.put(samples)
+        _get_dynamic_micro_batch_sizes(_iter_buffered_samples(buffer, next_samples), batch_info)
 
     @staticmethod
     def generate_batch(buffer: StatefulBuffer, batch_info: BatchInfo) -> list[BatchInput] | None:
@@ -259,14 +261,7 @@ class DynamicPaddingFreeBatcher(BaseBatcher):
         batch_info: BatchInfo,
         next_samples: Callable[[bool], list[ModelInput] | None],
     ) -> None:
-        while (
-            len(_get_dynamic_padding_free_micro_batch_sizes(buffer.samples, batch_info))
-            < batch_info["num_micro_batch"]
-        ):
-            samples = next_samples(True)
-            if samples is None:
-                break
-            buffer.put(samples)
+        _get_dynamic_padding_free_micro_batch_sizes(_iter_buffered_samples(buffer, next_samples), batch_info)
 
     @staticmethod
     def generate_batch(buffer: StatefulBuffer, batch_info: BatchInfo) -> list[BatchInput] | None:
