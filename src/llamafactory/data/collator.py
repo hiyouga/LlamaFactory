@@ -546,10 +546,33 @@ class SFTDataCollatorWith4DAttentionMask(MultiModalDataCollatorForSeq2Seq):
     def __call__(self, features: list[dict[str, Any]]) -> dict[str, "torch.Tensor"]:
         features = super().__call__(features)
         has_dummy_image = features.pop("has_dummy_image", False)
-        if self.block_diag_attn and self.attn_implementation != "flash_attention_2":
+        qwen4_varlen_pack = (
+            self.neat_packing
+            and self.model is not None
+            and getattr(self.model.config, "model_type", None) in ("qwen4_moe", "qwen4_moe_text")
+        )
+        if qwen4_varlen_pack:
+            assert features["input_ids"].shape[0] == 1, "bsz should be 1 for qwen4 neat packing"
+            if not has_dummy_image:
+                self._unpad_packed_features(features)
+
+            seg_ids = features["attention_mask"][0]
+            seq_len = seg_ids.numel()
+            change_pts = (seg_ids[1:] != seg_ids[:-1]).nonzero(as_tuple=False).flatten() + 1
+            features["cu_seq_lens_q"] = torch.cat(
+                [
+                    seg_ids.new_zeros(1, dtype=torch.int32),
+                    change_pts.to(torch.int32),
+                    torch.tensor([seq_len], dtype=torch.int32, device=seg_ids.device),
+                ]
+            )
+            features["attention_mask"] = None
+        elif self.block_diag_attn and self.attn_implementation != "flash_attention_2":
             features["attention_mask"] = prepare_4d_attention_mask(features["attention_mask"], self.compute_dtype)
 
-        if self.neat_packing and self.attn_implementation == "flash_attention_2":  # FIXME compatibility fa3/fa4
+        if (
+            not qwen4_varlen_pack and self.neat_packing and self.attn_implementation == "flash_attention_2"
+        ):  # FIXME compatibility fa3/fa4
             assert features["input_ids"].shape[0] == 1, "bsz should be 1 for neat packing"
             if not has_dummy_image:
                 self._unpad_packed_features(features)

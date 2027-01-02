@@ -123,20 +123,50 @@ class FlashLinearAttentionKernel(BaseKernel):
             logger.warning_rank0("Qwen4 Gated Delta Rule fusion requires the Ascend Triton backend.")
             return model
 
-        patched = 0
-        for module in model.modules():
-            if type(module).__name__ != "Qwen4MoeTextGatedDeltaNet":
-                continue
+        def _bind_ascend_gdn(root: torch.nn.Module) -> int:
+            count = 0
+            for module in root.modules():
+                if type(module).__name__ != "Qwen4MoeTextGatedDeltaNet":
+                    continue
 
-            # Transformers dispatches the module-level function through this
-            # per-layer wrapper. Leave other model instances and kernels alone.
-            kernel = getattr(module, "_kernel_funcs", {}).get(CHUNK_GATED_DELTA_RULE)
-            if kernel is not None and "forward" not in vars(kernel):
-                kernel.forward = MethodType(_ascend_chunk_gated_delta_rule, kernel)
-                patched += 1
+                # Transformers dispatches the module-level function through this
+                # per-layer wrapper. Leave other model instances and kernels alone.
+                kernel = getattr(module, "_kernel_funcs", {}).get(CHUNK_GATED_DELTA_RULE)
+                if (
+                    kernel is not None
+                    and getattr(kernel.forward, "__func__", None) is not _ascend_chunk_gated_delta_rule
+                ):
+                    kernel.forward = MethodType(_ascend_chunk_gated_delta_rule, kernel)
+                    count += 1
+            return count
 
+        patched = _bind_ascend_gdn(model)
         if patched:
-            logger.info_rank0(f"Applied Ascend Triton Gated Delta Rule to {patched} Qwen4 layers.")
+            # transformers>=5.27 PreTrainedModel.train()/eval() re-runs kernelize() when
+            # kernels_mode changes, wiping instance-level kernel.forward patches on the
+            # first evaluate() call. Wrap every module carrying `use_kernels` so the
+            # Ascend Triton GDN binding is immediately restored after mode switches.
+            wrapped_targets = 0
+            for sub in model.modules():
+                if hasattr(sub, "use_kernels") and not getattr(sub, "_reapply_ascend_triton_on_train", False):
+                    orig_train = sub.train
+
+                    def _make_wrapped_train(_orig):
+                        def _wrapped_train(self_mod, mode: bool = True):
+                            res = _orig(mode)
+                            _bind_ascend_gdn(self_mod)
+                            return res
+
+                        return _wrapped_train
+
+                    sub.train = MethodType(_make_wrapped_train(orig_train), sub)
+                    sub._reapply_ascend_triton_on_train = True
+                    wrapped_targets += 1
+
+            logger.info_rank0(
+                f"Applied Ascend Triton Gated Delta Rule to {patched} Qwen4 layers "
+                f"(eval/train persistence hook installed on {wrapped_targets} module(s))."
+            )
         return model
 
 
@@ -148,12 +178,15 @@ def _ascend_chunk_gated_delta_rule(self, query, key, value, g, beta, *args, **kw
         or query.dtype != torch.bfloat16
         or kwargs.get("initial_state") is not None
         or kwargs.get("output_final_state", False)
-        or kwargs.get("cu_seqlens") is not None
         or kwargs.get("chunk_size", 64) != 64
     ):
         return type(self).forward(self, query, key, value, g, beta, *args, **kwargs)
 
     from llamafactory.third_party.triton.chunk_gated_delta_rule import chunk_gated_delta_rule
+
+    cu_seqlens = kwargs.get("cu_seqlens")
+    if cu_seqlens is not None and cu_seqlens.dtype != torch.int64:
+        cu_seqlens = cu_seqlens.to(torch.int64)
 
     repeats = value.size(2) // key.size(2)
     return chunk_gated_delta_rule(
@@ -162,5 +195,6 @@ def _ascend_chunk_gated_delta_rule(self, query, key, value, g, beta, *args, **kw
         value,
         g,
         beta,
+        cu_seqlens=cu_seqlens,
         use_qk_l2norm_in_kernel=kwargs.get("use_qk_l2norm_in_kernel", False),
     )
